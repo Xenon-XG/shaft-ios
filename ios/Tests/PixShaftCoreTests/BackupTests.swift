@@ -1,0 +1,129 @@
+import Foundation
+import Testing
+
+@testable import PixShaftCore
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+@Test func appBackupRoundTripsPortableSettingsAndOptionalHistory() throws {
+  var filter = ContentFilter()
+  filter.aiVisibility = .exclude
+  filter.blockTag("Sample")
+  let artist = PinnedArtist(
+    Artist(id: 42, name: "Artist", handle: nil, avatar: nil, isFollowed: nil))
+  let preferences = ShaftBackup.Preferences(
+    appearance: "浅色", accent: "青绿", tabletTwoPane: true, recordHistory: false)
+  let searches = ["novel": [RememberedSearch(text: "小说", pinned: true)]]
+  let backup = ShaftBackup(
+    preferences: preferences, contentFilter: filter, pinnedArtists: [artist], searches: searches)
+  let compressed = try backup.encode(compressed: true)
+  #expect(compressed.starts(with: [0x1f, 0x8b]))
+  let restored = try ShaftBackup.read(compressed)
+  #expect(restored.preferences == preferences)
+  #expect(restored.contentFilter == filter)
+  #expect(restored.pinnedArtists == [artist])
+  #expect(restored.searches == searches)
+  #expect(restored.history == nil)
+  #expect(throws: ShaftBackupError.invalidBackup) {
+    _ = try ShaftBackup.read(Data(compressed.dropLast(3)))
+  }
+  #expect(throws: ShaftBackupError.unsupportedVersion) {
+    _ = try ShaftBackup.read(Data(#"{"pixShaftVersion":100}"#.utf8))
+  }
+}
+
+@Test func androidBackupReadsHistoryBlocklistPinsAndSearchRowsWithoutCredentials() throws {
+  let data = Data(
+    #"""
+    {"settings":{"aria2RpcSecret":"legacy-test-secret"},
+     "userEntityList":[{"refresh_token":"test-refresh-token"}],
+     "muteEntityList":[{"id":1,"type":0,"tagJson":"{\"name\":\"blocked\"}"}],
+     "illustHistoryEntityList":[{"illustID":12,"illustJson":"{\"title\":\"old artwork\"}","time":1234,"type":0}],
+     "pinnedUserEntityList":[{"id":22,"json":"{\"id\":22,\"name\":\"Artist\"}","entityType":2,"recordType":9,"updatedTime":2000}],
+     "searchEntityList":[{"keyword":"older","searchType":0,"searchTime":1000,"pinned":false},
+                        {"keyword":"artist","searchType":2,"searchTime":2000,"pinned":true},
+                        {"keyword":"latest","searchType":0,"searchTime":3000,"pinned":true}]}
+    """#.utf8)
+  let imported = try ShaftBackup.read(GzipBackup.encode(data))
+  #expect(imported.preferences == nil)
+  #expect(imported.contentFilter?.tags == ["blocked"])
+  #expect(imported.pinnedArtists?.map(\.id) == [22])
+  #expect(imported.history?.first?.title == "old artwork")
+  #expect(imported.history?.first?.date == Date(timeIntervalSince1970: 1.234))
+  #expect(imported.searches?["artwork"]?.map(\.text) == ["latest", "older"])
+  #expect(imported.searches?["artist"]?.first?.pinned == true)
+  let exported = String(decoding: try imported.encode(), as: UTF8.self)
+  #expect(!exported.contains("legacy-test-secret"))
+  #expect(!exported.contains("test-refresh-token"))
+}
+
+@Test func webDAVLimitsOperationsToTheConfiguredDirectory() async throws {
+  let location = try #require(
+    WebDAVLocation(endpoint: "https://dav.example.test/root", folder: "apps/Shaft"))
+  #expect(WebDAVLocation(endpoint: "http://dav.example.test/root", folder: "Shaft") == nil)
+  #expect(WebDAVLocation(endpoint: "https://dav.example.test/root", folder: "apps/../Shaft") == nil)
+  let androidName = "Shaft-Backup_20261130T010203Z_Android.json.gz"
+  let iOSName = "PixShaft-Backup_20261201T010203123Z_iOS_test.json.gz"
+  let xml = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <d:multistatus xmlns:d="DAV:">
+      <d:response><d:href>/root/apps/Shaft/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+      <d:response><d:href>/root/apps/Shaft/\(androidName)</d:href><d:propstat><d:prop><d:getcontentlength>42</d:getcontentlength></d:prop></d:propstat></d:response>
+      <d:response><d:href>https://dav.example.test/root/apps/Shaft/\(iOSName)</d:href></d:response>
+      <d:response><d:href>https://other.example.test/root/apps/Shaft/\(androidName)</d:href></d:response>
+      <d:response><d:href>/root/apps/other/\(androidName)</d:href></d:response>
+      <d:response><d:href>/root/apps/Shaft/extra/\(androidName)</d:href></d:response>
+    </d:multistatus>
+    """
+  let user = "fixture-user"
+  let password = "fixture-password"
+  let authorization = "Basic " + Data("\(user):\(password)".utf8).base64EncodedString()
+  let backup = ShaftBackup(searches: ["artist": [RememberedSearch(text: "pin", pinned: true)]])
+  let transport = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(url.host == "dav.example.test")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == authorization)
+    let status: Int
+    let bytes: Data
+    switch request.httpMethod {
+    case "PROPFIND":
+      let depth = request.value(forHTTPHeaderField: "Depth")
+      #expect(depth == "0" || depth == "1")
+      #expect(url.path == (depth == "0" ? "/root" : "/root/apps/Shaft"))
+      status = 207
+      bytes = Data(xml.utf8)
+    case "MKCOL":
+      #expect(["/root/apps", "/root/apps/Shaft"].contains(url.path))
+      status = 405
+      bytes = Data()
+    case "PUT":
+      #expect(url.deletingLastPathComponent().path == "/root/apps/Shaft")
+      #expect(url.lastPathComponent.hasSuffix(".json.gz"))
+      #expect(request.value(forHTTPHeaderField: "If-None-Match") == "*")
+      let body = try #require(request.httpBody)
+      #expect(try ShaftBackup.read(body).searches == backup.searches)
+      status = 201
+      bytes = Data()
+    case "GET":
+      #expect(url.path == "/root/apps/Shaft/" + iOSName)
+      status = 200
+      bytes = try backup.encode(compressed: true)
+    default:
+      throw PixivError.unexpectedResponse
+    }
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+    return (bytes, response)
+  }
+  let client = WebDAVBackupClient(
+    location: location, username: user, password: password, transport: transport)
+  try await client.checkConnection()
+  let files = try await client.backups()
+  #expect(files.map(\.name) == [iOSName, androidName])
+  #expect(files.last?.bytes == 42)
+  let file = try #require(files.first)
+  #expect(try await client.download(file).searches == backup.searches)
+  #expect(try await client.upload(backup).hasPrefix("PixShaft-Backup_"))
+}

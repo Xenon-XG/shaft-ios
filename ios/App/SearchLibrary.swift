@@ -1,16 +1,7 @@
 import Foundation
 import Observation
+import PixShaftCore
 import SwiftUI
-
-enum SearchScope: String {
-  case artwork, novel, artist
-}
-
-struct RememberedSearch: Codable, Identifiable {
-  let text: String
-  var pinned: Bool
-  var id: String { text }
-}
 
 @MainActor
 @Observable
@@ -28,6 +19,27 @@ final class SearchLibrary {
 
   func entries(in scope: SearchScope) -> [RememberedSearch] {
     saved[scope.rawValue] ?? []
+  }
+
+  func snapshot() -> [String: [RememberedSearch]] { saved }
+
+  func merge(_ imported: [String: [RememberedSearch]]) {
+    for scope in SearchScope.allCases {
+      guard let backup = imported[scope.rawValue] else { continue }
+      var combined: [RememberedSearch] = []
+      var indices: [String: Int] = [:]
+      for entry in entries(in: scope) + backup {
+        let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { continue }
+        if let index = indices[text] {
+          combined[index].pinned = combined[index].pinned || entry.pinned
+        } else {
+          indices[text] = combined.count
+          combined.append(RememberedSearch(text: text, pinned: entry.pinned))
+        }
+      }
+      store(combined, for: scope)
+    }
   }
 
   func record(_ query: String, in scope: SearchScope) {

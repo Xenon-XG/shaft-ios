@@ -78,13 +78,15 @@ struct Aria2View: View {
   }
 
   private func readSecret(for endpoint: URL) {
-    do { token = try Aria2Keychain.read(endpoint) } catch { feedback = error.localizedDescription }
+    do {
+      token = try EndpointKeychain.read(.aria2, account: endpoint.absoluteString)
+    } catch { feedback = error.localizedDescription }
   }
 
   private func saveConnection() {
     guard let rpc = Aria2Client(endpoint: endpoint) else { return }
     do {
-      try Aria2Keychain.write(token, endpoint: rpc.endpoint)
+      try EndpointKeychain.write(token, service: .aria2, account: rpc.endpoint.absoluteString)
       savedEndpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
       feedback = "连接设置已保存。"
     } catch {
@@ -121,9 +123,14 @@ struct Aria2View: View {
   }
 }
 
-private enum Aria2Keychain {
-  static func read(_ endpoint: URL) throws -> String {
-    var query = item(endpoint)
+enum EndpointKeychain {
+  enum Service: String {
+    case aria2 = "org.pixshaft.ios.aria2"
+    case webDAV = "org.pixshaft.ios.webdav"
+  }
+
+  static func read(_ service: Service, account: String) throws -> String {
+    var query = item(service, account: account)
     query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: CFTypeRef?
@@ -134,16 +141,16 @@ private enum Aria2Keychain {
     return String(decoding: data, as: UTF8.self)
   }
 
-  static func write(_ token: String, endpoint: URL) throws {
-    let query = item(endpoint)
-    if token.isEmpty {
+  static func write(_ secret: String, service: Service, account: String) throws {
+    let query = item(service, account: account)
+    if secret.isEmpty {
       let code = SecItemDelete(query as CFDictionary)
       guard code == errSecSuccess || code == errSecItemNotFound else {
         throw KeychainError(code: code)
       }
       return
     }
-    let bytes = Data(token.utf8)
+    let bytes = Data(secret.utf8)
     let changes = [kSecValueData as String: bytes]
     let status = SecItemUpdate(query as CFDictionary, changes as CFDictionary)
     if status == errSecSuccess { return }
@@ -155,16 +162,16 @@ private enum Aria2Keychain {
     guard code == errSecSuccess else { throw KeychainError(code: code) }
   }
 
-  private static func item(_ endpoint: URL) -> [String: Any] {
+  private static func item(_ service: Service, account: String) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "org.pixshaft.ios.aria2",
-      kSecAttrAccount as String: endpoint.absoluteString,
+      kSecAttrService as String: service.rawValue,
+      kSecAttrAccount as String: account,
     ]
   }
 
   private struct KeychainError: LocalizedError {
     let code: OSStatus
-    var errorDescription: String? { "无法访问 aria2 密钥（\(code)）。" }
+    var errorDescription: String? { "无法访问钥匙串中的服务凭据（\(code)）。" }
   }
 }

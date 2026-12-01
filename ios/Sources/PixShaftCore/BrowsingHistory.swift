@@ -64,13 +64,21 @@ public actor BrowsingHistory {
   }
 
   public func restore(_ data: Data) throws -> [HistoryEntry] {
+    try merge(Self.readBackup(data))
+  }
+
+  public func merge(_ records: [HistoryEntry]) throws -> [HistoryEntry] {
+    try persist(Self.merge(entries(), with: records))
+  }
+
+  public static func readBackup(_ data: Data) throws -> [HistoryEntry] {
     let decoder = JSONDecoder()
     if let native = try? decoder.decode(NativeBackup.self, from: data) {
-      return try persist(Self.merge(entries(), with: native.entries))
+      return native.entries
     }
     let android = try decoder.decode(AndroidBackup.self, from: data)
     guard android.containsHistory else { throw CocoaError(.fileReadCorruptFile) }
-    return try persist(Self.merge(entries(), with: android.entries))
+    return android.entries
   }
 
   private func persist(_ records: [HistoryEntry]) throws -> [HistoryEntry] {

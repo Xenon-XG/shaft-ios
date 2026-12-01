@@ -9,7 +9,8 @@ let package = Package(
         .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.20")
     ],
     targets: [
-        .target(name: "PixShaftCore", dependencies: ["ZIPFoundation"]),
+        .systemLibrary(name: "PixShaftZlib", providers: [.apt(["zlib1g-dev"])]),
+        .target(name: "PixShaftCore", dependencies: ["ZIPFoundation", "PixShaftZlib"]),
         .testTarget(name: "PixShaftCoreTests", dependencies: ["PixShaftCore"]),
     ]
 )

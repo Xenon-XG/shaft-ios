@@ -30,6 +30,13 @@ final class HistoryStore {
 
   func export() async throws -> Data { try await history.export() }
 
+  func snapshot() async throws -> [HistoryEntry] { try await history.entries() }
+
+  func merge(_ records: [HistoryEntry]) async throws {
+    entries = try await history.merge(records)
+    error = nil
+  }
+
   func restore(_ url: URL) async {
     await update {
       let bytes = try await Task.detached(priority: .utility) {

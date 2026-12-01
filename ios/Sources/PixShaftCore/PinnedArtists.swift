@@ -1,6 +1,6 @@
 import Foundation
 
-public struct PinnedArtist: Equatable, Identifiable, Sendable {
+public struct PinnedArtist: Codable, Equatable, Identifiable, Sendable {
   public let id: Int64
   public let name: String
   public let avatar: URL?
@@ -66,7 +66,7 @@ public enum PinnedArtistsBackup {
 
   public static func merge(_ artists: [PinnedArtist], with imported: [PinnedArtist]) -> [PinnedArtist] {
     var merged: [Int64: PinnedArtist] = [:]
-    for artist in artists + imported {
+    for artist in artists + imported where artist.id > 0 && !artist.name.isEmpty {
       if let current = merged[artist.id], current.updatedTime >= artist.updatedTime { continue }
       merged[artist.id] = artist
     }

@@ -32,6 +32,9 @@ struct SettingsView: View {
       Section("网络") {
         NavigationLink("连接与图片来源") { NetworkSettingsView() }
       }
+      Section("数据") {
+        NavigationLink("备份与恢复") { BackupSettingsView() }
+      }
       Section("内容") {
         Toggle("记录浏览历史", isOn: $recordHistory)
         Picker("AI 作品", selection: $preferences.filter.aiVisibility) {
