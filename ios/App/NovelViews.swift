@@ -17,6 +17,7 @@ struct NovelsView: View {
   @State private var rankingDate: Date?
   @State private var input = ""
   @State private var keyword = ""
+  @State private var options = SearchOptions()
   @State private var directID: Int64?
 
   private enum Section: String, CaseIterable {
@@ -28,7 +29,7 @@ struct NovelsView: View {
   var body: some View {
     VStack(spacing: 0) {
       if !keyword.isEmpty {
-        NovelFeedView(feed: .search(keyword), emptyMessage: "没有匹配的小说。")
+        NovelFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的小说。")
       } else {
         Picker("小说来源", selection: $section) {
           ForEach(Section.allCases, id: \.self) { section in
@@ -59,6 +60,7 @@ struct NovelsView: View {
     .navigationTitle("小说")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
+        SearchFiltersButton(options: $options, keyword: keyword, novel: true)
         SearchHistoryButton(scope: .novel) { query in
           input = query
           submit(query)
@@ -70,10 +72,7 @@ struct NovelsView: View {
         }
       }
     }
-    .searchable(text: $input, prompt: "标签、关键词或小说 ID")
-    .onSubmit(of: .search) {
-      submit(input)
-    }
+    .modifier(PixivSearchBar(text: $input, prompt: "标签、关键词或小说 ID", submit: submit))
     .onChange(of: input) { _, value in
       if value.isEmpty { keyword = "" }
     }

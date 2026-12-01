@@ -74,8 +74,8 @@ public struct PixivClient: Sendable {
       switch feed {
       case .ranking(let mode, let category, let date):
         return try await webRanking(mode, category: category, date: date, cursor: cursor)
-      case .search(let word, let category):
-        return try await webSearch(word, category: category, cursor: cursor)
+      case .search(let word, let category, let options):
+        return try await webSearch(word, options: options.using(category: category), cursor: cursor)
       case .latest, .bookmarks, .creator, .following, .related:
         throw PixivError.authenticationRequired
       case .recommendations:
@@ -86,8 +86,12 @@ public struct PixivClient: Sendable {
     let (path, parameters) = appFeed(feed, signedIn: access != nil)
     let url = try appPageURL(path: path, parameters: parameters, cursor: cursor)
     let result: AppFeedResponse = try await decode(fetch(request(url, access: access)))
-    return ArtworkBatch(
+    let batch = ArtworkBatch(
       items: result.illusts.compactMap(\.artwork), next: nextAppPage(result.nextURL, after: url))
+    if case .search(_, _, let options) = feed, options.hideBookmarked {
+      return batch.filtering { !$0.isBookmarked }
+    }
+    return batch
   }
 
   func appPageURL(
@@ -201,13 +205,11 @@ public struct PixivClient: Sendable {
     case .ranking(let mode, let category, let date):
       let suffix = category == .manga ? "_manga" : ""
       return ("/v1/illust/ranking", rankingParameters(mode: mode.appMode + suffix, date: date))
-    case .search(let word, let category):
-      var parameters = [
-        ("filter", "for_ios"), ("word", word),
-        ("sort", "date_desc"), ("search_target", "partial_match_for_tags"),
-      ]
-      if let category { parameters.append(("content_type", category.rawValue)) }
-      return ("/v1/search/illust", parameters)
+    case .search(let word, let category, let options):
+      return (
+        "/v1/search/illust",
+        options.using(category: category).appParameters(word: word, novel: false)
+      )
     case .bookmarks(let id, let isPrivate):
       return (
         "/v1/user/bookmarks/illust",
@@ -253,16 +255,12 @@ public struct PixivClient: Sendable {
   }
 
   private func webSearch(
-    _ word: String, category: ArtworkCategory?, cursor: PageCursor?
+    _ word: String, options: SearchOptions, cursor: PageCursor?
   ) async throws -> ArtworkBatch {
     let page = try webPage(cursor)
-    let type = category == .illustration ? "illust_and_ugoira" : (category?.rawValue ?? "all")
     let result: WebSearch = try await webBody(
       "/ajax/search/artworks/\(Self.encode(word))",
-      parameters: [
-        ("word", word), ("p", String(page)), ("order", "date_d"),
-        ("mode", "safe"), ("s_mode", "s_tag"), ("type", type),
-      ]
+      parameters: options.webParameters(word: word, page: page, novel: false)
     )
     guard let results = result.results else { throw PixivError.unexpectedResponse }
     let lastPage = results.lastPage ?? (max(results.total, 1) - 1) / 60 + 1

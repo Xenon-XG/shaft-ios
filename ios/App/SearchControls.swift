@@ -1,0 +1,295 @@
+import PixShaftCore
+import SwiftUI
+
+struct SearchFiltersButton: View {
+  @Binding var options: SearchOptions
+  let keyword: String
+  var novel = false
+  @State private var showFilters = false
+
+  var body: some View {
+    Button {
+      showFilters = true
+    } label: {
+      Label(
+        "搜索筛选",
+        systemImage: options == SearchOptions()
+          ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+    }
+    .sheet(isPresented: $showFilters) {
+      SearchFiltersSheet(options: $options, keyword: keyword, novel: novel)
+    }
+  }
+}
+
+private struct SearchFiltersSheet: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(SessionStore.self) private var session
+  @Binding private var options: SearchOptions
+  let keyword: String
+  let novel: Bool
+  @State private var draft: SearchOptions
+  @State private var startDate: Date
+  @State private var endDate: Date
+  @State private var hasStart: Bool
+  @State private var hasEnd: Bool
+  @State private var facets: SearchFacets?
+
+  init(options: Binding<SearchOptions>, keyword: String, novel: Bool) {
+    _options = options
+    self.keyword = keyword
+    self.novel = novel
+    let current = options.wrappedValue
+    _draft = State(initialValue: current)
+    _startDate = State(initialValue: current.startDate.flatMap(Self.date) ?? .now)
+    _endDate = State(initialValue: current.endDate.flatMap(Self.date) ?? .now)
+    _hasStart = State(initialValue: current.startDate != nil)
+    _hasEnd = State(initialValue: current.endDate != nil)
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("排序和匹配") {
+          Picker("排序", selection: $draft.sort) {
+            Text("最新优先").tag(SearchOptions.Sort.newest)
+            Text("最早优先").tag(SearchOptions.Sort.oldest)
+            if session.user != nil {
+              Text("人气（Pixiv 会员）").tag(SearchOptions.Sort.popular)
+              if !novel {
+                Text("男性用户人气（Pixiv 会员）").tag(SearchOptions.Sort.popularMale)
+                Text("女性用户人气（Pixiv 会员）").tag(SearchOptions.Sort.popularFemale)
+              }
+            }
+          }
+          Picker("匹配方式", selection: $draft.match) {
+            Text("标签部分匹配").tag(SearchOptions.Match.partialTag)
+            Text("标签完全匹配").tag(SearchOptions.Match.exactTag)
+            if novel {
+              Text("正文").tag(SearchOptions.Match.novelText)
+              if session.user != nil { Text("关键词").tag(SearchOptions.Match.novelKeyword) }
+            } else {
+              Text("标题和简介").tag(SearchOptions.Match.titleAndCaption)
+            }
+          }
+        }
+        Section("投稿期间") {
+          Toggle("指定起始日期", isOn: $hasStart)
+          if hasStart {
+            DatePicker(
+              "起始日期", selection: $startDate, in: ...Date.now, displayedComponents: .date)
+          }
+          Toggle("指定结束日期", isOn: $hasEnd)
+          if hasEnd {
+            DatePicker("结束日期", selection: $endDate, in: ...Date.now, displayedComponents: .date)
+          }
+        }
+        Section("收藏数") {
+          RangeFields(bounds: $draft.bookmarks)
+          if session.user != nil {
+            Toggle("隐藏已收藏作品", isOn: $draft.hideBookmarked)
+          }
+        }
+        if novel { novelFilters } else { artworkFilters }
+        if let facets, !facets.languages.isEmpty {
+          Section {
+            Picker("语言", selection: $draft.language) {
+              Text("不限").tag(nil as String?)
+              ForEach(facets.languages) { language in
+                Text(language.name).tag(Optional(language.code))
+              }
+            }
+          }
+        }
+        if session.user != nil {
+          Section {
+            Toggle("隐藏可能违反 Pixiv 方针的作品", isOn: $draft.hidePotentialViolations)
+          }
+        }
+        if !valid {
+          Text("起始日期和数值下限必须小于或等于上限。")
+            .foregroundStyle(Color.red)
+        }
+        Section {
+          Button("重置筛选") {
+            draft = SearchOptions()
+            hasStart = false
+            hasEnd = false
+            startDate = .now
+            endDate = .now
+          }
+        }
+      }
+      .navigationTitle("搜索筛选")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("取消") { dismiss() }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("应用") {
+            draft.startDate = hasStart ? rankingDay(startDate) : nil
+            draft.endDate = hasEnd ? rankingDay(endDate) : nil
+            options = draft
+            dismiss()
+          }
+          .disabled(!valid)
+        }
+      }
+    }
+    .task(id: session.revision) {
+      facets = nil
+      guard session.user != nil else { return }
+      let loaded: SearchFacets? = try? await session.request { access in
+        guard let access else { return nil }
+        return try await session.client.searchFacets(keyword, novel: novel, access: access)
+      }
+      if !Task.isCancelled { facets = loaded }
+    }
+  }
+
+  private var artworkFilters: some View {
+    Section("图片") {
+      Picker("作品类别", selection: $draft.media) {
+        Text("全部").tag(nil as SearchOptions.Media?)
+        Text("插画和动图").tag(Optional(SearchOptions.Media.illustrationsAndAnimations))
+        Text("插画").tag(Optional(SearchOptions.Media.illustrations))
+        Text("漫画").tag(Optional(SearchOptions.Media.manga))
+        Text("动图").tag(Optional(SearchOptions.Media.animations))
+      }
+      if session.user != nil {
+        Picker("画面比例", selection: $draft.shape) {
+          Text("不限").tag(nil as SearchOptions.Shape?)
+          Text("横向").tag(Optional(SearchOptions.Shape.landscape))
+          Text("纵向").tag(Optional(SearchOptions.Shape.portrait))
+          Text("正方形").tag(Optional(SearchOptions.Shape.square))
+        }
+        RangeFields(bounds: $draft.width, label: "宽度（像素）")
+        RangeFields(bounds: $draft.height, label: "高度（像素）")
+        if let facets, !facets.tools.isEmpty {
+          Picker("绘画工具", selection: $draft.drawingTool) {
+            Text("所有工具").tag(nil as String?)
+            ForEach(facets.tools, id: \.self) { tool in
+              Text(tool).tag(Optional(tool))
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private var novelFilters: some View {
+    Section("小说正文") {
+      Picker("长度单位", selection: $draft.lengthUnit) {
+        Text("字数").tag(SearchOptions.Length.characters)
+        Text("单词数").tag(SearchOptions.Length.words)
+        Text("阅读时间（分钟）").tag(SearchOptions.Length.minutes)
+      }
+      RangeFields(bounds: $draft.length)
+      Toggle("仅原创作品", isOn: $draft.originalOnly)
+      Toggle("仅支持单词替换的作品", isOn: $draft.replaceableOnly)
+      if let facets, !facets.genres.isEmpty {
+        Picker("小说类型", selection: $draft.novelGenre) {
+          Text("不限").tag(nil as Int?)
+          ForEach(facets.genres) { genre in
+            Text(genre.label).tag(Optional(genre.id))
+          }
+        }
+      }
+    }
+  }
+
+  private var valid: Bool {
+    (!hasStart || !hasEnd || rankingDay(startDate) <= rankingDay(endDate))
+      && [draft.bookmarks, draft.width, draft.height, draft.length].allSatisfy { range in
+        (range.minimum ?? 0) <= (range.maximum ?? Int.max)
+      }
+  }
+
+  private static func date(_ value: String) -> Date? {
+    let formatter = DateFormatter()
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = .current
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter.date(from: value)
+  }
+}
+
+private struct RangeFields: View {
+  @Binding var bounds: SearchOptions.Bounds
+  var label: String? = nil
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if let label { Text(label).font(.subheadline) }
+      HStack {
+        valueField("最少", value: $bounds.minimum)
+        Text("至").foregroundStyle(.secondary)
+        valueField("最多", value: $bounds.maximum)
+      }
+    }
+  }
+
+  private func valueField(_ title: String, value: Binding<Int?>) -> some View {
+    TextField(title, value: value, format: .number.grouping(.never))
+      .keyboardType(.numberPad)
+      .accessibilityLabel([label, title].compactMap { $0 }.joined(separator: " "))
+  }
+}
+
+struct PixivSearchBar: ViewModifier {
+  @Environment(SessionStore.self) private var session
+  @Binding var text: String
+  let prompt: String
+  let submit: (String) -> Void
+  @State private var searchPresented = false
+  @State private var results: [TrendingTag] = []
+  @State private var matchedRequest: Query?
+
+  private struct Query: Hashable {
+    let word: String
+    let session: UUID
+  }
+
+  func body(content: Content) -> some View {
+    let query = Query(
+      word: text.trimmingCharacters(in: .whitespacesAndNewlines), session: session.revision)
+    content
+      .searchable(text: $text, isPresented: $searchPresented, prompt: Text(prompt))
+      .searchSuggestions {
+        if query == matchedRequest {
+          ForEach(results.prefix(8)) { item in
+            Button {
+              text = item.name
+              submit(item.name)
+              searchPresented = false
+            } label: {
+              HStack {
+                Text(item.name)
+                if let translation = item.translation, translation != item.name {
+                  Text(translation).foregroundStyle(.secondary)
+                }
+              }
+            }
+          }
+        }
+      }
+      .onSubmit(of: .search) { submit(text) }
+      .task(id: query) {
+        guard session.user != nil, !query.word.isEmpty,
+          !query.word.contains("://"), Int64(query.word) == nil
+        else { return }
+        do {
+          try await Task.sleep(for: .milliseconds(350))
+          let tags = try await session.request { access in
+            guard let access else { return [TrendingTag]() }
+            return try await session.client.searchTags(query.word, access: access)
+          }
+          try Task.checkCancellation()
+          results = tags
+          matchedRequest = query
+        } catch {}
+      }
+  }
+}

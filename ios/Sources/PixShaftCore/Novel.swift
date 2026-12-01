@@ -38,7 +38,7 @@ public enum NovelFeed: Hashable, Sendable {
   case recommendations
   case latest
   case ranking(Ranking, date: String? = nil)
-  case search(String)
+  case search(String, options: SearchOptions = .init())
   case bookmarks(userID: Int64, isPrivate: Bool)
   case creator(Int64)
   case following(WorkVisibility)

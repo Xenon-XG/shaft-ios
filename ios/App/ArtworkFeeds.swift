@@ -146,7 +146,7 @@ struct SearchView: View {
   @Environment(SearchLibrary.self) private var history
   @State private var text = ""
   @State private var keyword = ""
-  @State private var category: ArtworkCategory?
+  @State private var options = SearchOptions()
   @State private var route: ArtworkRoute?
   @State private var artistRoute: ArtistRoute?
   @State private var novelID: Int64?
@@ -160,24 +160,14 @@ struct SearchView: View {
         )
         .frame(maxHeight: .infinity)
       } else {
-        VStack(spacing: 0) {
-          Picker("作品类别", selection: $category) {
-            Text("全部").tag(nil as ArtworkCategory?)
-            Text("插画").tag(Optional(ArtworkCategory.illustration))
-            Text("漫画").tag(Optional(ArtworkCategory.manga))
-          }
-          .pickerStyle(.segmented)
-          .frame(minHeight: 48)
-          .padding(.horizontal, 20)
-          .frame(maxWidth: 720)
-          ArtworkFeedView(feed: .search(keyword, category: category), emptyMessage: "没有匹配的作品。")
-        }
+        ArtworkFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的作品。")
       }
     }
     .background(ShaftTheme.background)
     .navigationTitle("搜索")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
+        SearchFiltersButton(options: $options, keyword: keyword)
         SearchHistoryButton(scope: .artwork) { query in
           text = query
           submit(query)
@@ -189,10 +179,7 @@ struct SearchView: View {
         }
       }
     }
-    .searchable(text: $text, prompt: "标签、关键词或作品 ID")
-    .onSubmit(of: .search) {
-      submit(text)
-    }
+    .modifier(PixivSearchBar(text: $text, prompt: "标签、关键词或作品 ID", submit: submit))
     .onChange(of: text) { _, value in
       if value.isEmpty { keyword = "" }
     }

@@ -5,8 +5,8 @@ extension PixivClient {
     _ feed: NovelFeed, cursor: PageCursor? = nil, access: PixivAccess? = nil
   ) async throws -> FeedBatch<Novel> {
     guard let access else {
-      if case .search(let word) = feed {
-        return try await searchWebNovels(word, cursor: cursor)
+      if case .search(let word, let options) = feed {
+        return try await searchWebNovels(word, options: options, cursor: cursor)
       }
       throw PixivError.authenticationRequired
     }
@@ -16,8 +16,12 @@ extension PixivClient {
     let (path, parameters) = appNovelFeed(feed)
     let url = try appPageURL(path: path, parameters: parameters, cursor: cursor)
     let response: AppNovels = try await decode(fetch(request(url, access: access)))
-    return FeedBatch(
+    let batch = FeedBatch(
       items: response.novels.compactMap(\.novel), next: nextAppPage(response.next_url, after: url))
+    if case .search(_, let options) = feed, options.hideBookmarked {
+      return batch.filtering { !$0.isBookmarked }
+    }
+    return batch
   }
 
   public func novel(id: Int64, access: PixivAccess? = nil) async throws -> Novel {
@@ -74,14 +78,8 @@ extension PixivClient {
       return ("/v1/novel/new", [("filter", "for_ios")])
     case .ranking(let mode, let date):
       return ("/v1/novel/ranking", rankingParameters(mode: mode.appMode, date: date))
-    case .search(let word):
-      return (
-        "/v1/search/novel",
-        [
-          ("filter", "for_ios"), ("word", word), ("search_target", "partial_match_for_tags"),
-          ("sort", "date_desc"),
-        ]
-      )
+    case .search(let word, let options):
+      return ("/v1/search/novel", options.appParameters(word: word, novel: true))
     case .bookmarks(let userID, let isPrivate):
       return (
         "/v1/user/bookmarks/novel",
@@ -99,15 +97,13 @@ extension PixivClient {
     }
   }
 
-  private func searchWebNovels(_ word: String, cursor: PageCursor?) async throws -> FeedBatch<Novel>
-  {
+  private func searchWebNovels(
+    _ word: String, options: SearchOptions, cursor: PageCursor?
+  ) async throws -> FeedBatch<Novel> {
     let page = try webPage(cursor)
     let result: WebNovels = try await webBody(
       "/ajax/search/novels/\(Self.encode(word))",
-      parameters: [
-        ("word", word), ("p", String(page)), ("mode", "safe"),
-        ("order", "date_d"), ("s_mode", "s_tag"), ("gs", "0"),
-      ])
+      parameters: options.webParameters(word: word, page: page, novel: true))
     let section = result.novel
     let lastPage = section.lastPage ?? ((max(section.total ?? 0, 1) - 1) / 60 + 1)
     let next: PageCursor? = !section.data.isEmpty && page < lastPage ? .web(page + 1) : nil
