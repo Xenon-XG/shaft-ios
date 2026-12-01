@@ -11,6 +11,7 @@ public struct Novel: Codable, Hashable, Identifiable, Sendable {
   public let textLength: Int?
   public let series: WorkSeries?
   public let isBookmarked: Bool
+  public let isAI: Bool?
 
   public var pixivURL: URL { Self.pixivURL(id: id) }
 
@@ -101,6 +102,7 @@ struct AppNovel: Decodable {
   let is_x_restricted: Bool?
   let is_muted: Bool?
   let is_bookmarked: Bool?
+  let novel_ai_type: Int?
 
   var novel: Novel? {
     guard id > 0, let title, !title.isEmpty, visible != false,
@@ -111,7 +113,7 @@ struct AppNovel: Decodable {
       cover: image_urls?.display,
       caption: caption ?? "", tags: tags?.compactMap(\.name) ?? [], textLength: text_length,
       series: series.flatMap { $0.id > 0 && !$0.title.isEmpty ? $0 : nil },
-      isBookmarked: is_bookmarked ?? false)
+      isBookmarked: is_bookmarked ?? false, isAI: novel_ai_type.map { $0 == 2 })
   }
 }
 
@@ -161,6 +163,7 @@ struct WebNovelThumbnail: Decodable {
   let description: String?
   let tags: [String]?
   let xRestrict: Int?
+  let aiType: Int?
   let isMasked: Bool?
   let textLength: Int?
 
@@ -173,7 +176,7 @@ struct WebNovelThumbnail: Decodable {
       id: id, title: title, creator: userName ?? "", creatorID: userId?.value,
       cover: image?.pixivImage,
       caption: description ?? "", tags: tags ?? [], textLength: textLength,
-      series: nil, isBookmarked: false)
+      series: nil, isBookmarked: false, isAI: aiType.map { $0 == 2 })
   }
 }
 
@@ -224,6 +227,7 @@ struct WebNovelDetail: Decodable {
   let description: String?
   let tags: Tags?
   let xRestrict: Int?
+  let aiType: Int?
   let sl: Int?
   let content: String?
   let seriesNavData: NovelWireNavigation?
@@ -236,7 +240,7 @@ struct WebNovelDetail: Decodable {
       id: id, title: title, creator: userName ?? "", creatorID: userId?.value,
       cover: coverUrl?.pixivImage,
       caption: description ?? "", tags: tags?.tags.map(\.tag) ?? [],
-      textLength: content?.count, series: nil, isBookmarked: false)
+      textLength: content?.count, series: nil, isBookmarked: false, isAI: aiType.map { $0 == 2 })
   }
 
   func document(id: Int64) throws -> NovelDocument {

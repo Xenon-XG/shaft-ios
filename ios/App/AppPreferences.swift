@@ -1,0 +1,163 @@
+import Foundation
+import LocalAuthentication
+import Observation
+import PixShaftCore
+import SwiftUI
+
+enum AppAppearance: String, CaseIterable, Identifiable {
+  case system = "跟随系统"
+  case light = "浅色"
+  case dark = "深色"
+  var id: Self { self }
+
+  var scheme: ColorScheme? {
+    switch self {
+    case .system: nil
+    case .light: .light
+    case .dark: .dark
+    }
+  }
+}
+
+enum AppAccent: String, CaseIterable, Identifiable {
+  case violet = "紫色"
+  case rose = "玫瑰"
+  case teal = "青绿"
+  case gold = "金色"
+  var id: Self { self }
+
+  func color(in scheme: ColorScheme) -> Color {
+    switch self {
+    case .violet: ShaftTheme.accent
+    case .rose:
+      scheme == .dark
+        ? Color(red: 0.99, green: 0.65, blue: 0.76) : Color(red: 0.63, green: 0.18, blue: 0.38)
+    case .teal:
+      scheme == .dark
+        ? Color(red: 0.43, green: 0.83, blue: 0.77) : Color(red: 0.02, green: 0.41, blue: 0.37)
+    case .gold:
+      scheme == .dark
+        ? Color(red: 1, green: 0.77, blue: 0.32) : Color(red: 0.55, green: 0.34, blue: 0.06)
+    }
+  }
+
+  func foreground(in scheme: ColorScheme) -> Color {
+    if self == .violet { return ShaftTheme.onAccent }
+    return scheme == .dark ? Color(red: 0.11, green: 0.09, blue: 0.11) : .white
+  }
+}
+
+@MainActor
+@Observable
+final class AppPreferences {
+  var appearance: AppAppearance {
+    didSet { UserDefaults.standard.set(appearance.rawValue, forKey: Keys.appearance) }
+  }
+  var accent: AppAccent {
+    didSet { UserDefaults.standard.set(accent.rawValue, forKey: Keys.accent) }
+  }
+  var filter: ContentFilter {
+    didSet {
+      if filter != oldValue {
+        filterRevision &+= 1
+        if let data = try? JSONEncoder().encode(filter) {
+          UserDefaults.standard.set(data, forKey: Keys.filter)
+        }
+      }
+    }
+  }
+
+  private(set) var filterRevision = 0
+  private(set) var lockEnabled: Bool
+  private(set) var locked: Bool
+  private(set) var authenticating = false
+
+  private enum Keys {
+    static let appearance = "appAppearance.v1"
+    static let accent = "appAccent.v1"
+    static let filter = "contentFilter.v1"
+    static let lock = "appLock.v1"
+  }
+
+  init() {
+    let defaults = UserDefaults.standard
+    appearance =
+      defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
+    accent = defaults.string(forKey: Keys.accent).flatMap(AppAccent.init(rawValue:)) ?? .violet
+    filter =
+      defaults.data(forKey: Keys.filter).flatMap {
+        try? JSONDecoder().decode(ContentFilter.self, from: $0)
+      } ?? ContentFilter()
+    let enablesLock = defaults.bool(forKey: Keys.lock)
+    lockEnabled = enablesLock
+    locked = enablesLock
+  }
+
+  func changeLock(to enabled: Bool) async throws {
+    guard lockEnabled != enabled else { return }
+    let reason = enabled ? "验证设备身份后启用 PixShaft 应用锁。" : "验证设备身份后关闭 PixShaft 应用锁。"
+    guard try await authenticate(reason) else { return }
+    lockEnabled = enabled
+    locked = false
+    UserDefaults.standard.set(enabled, forKey: Keys.lock)
+  }
+
+  func lockWhenBackgrounded() {
+    if lockEnabled { locked = true }
+  }
+
+  func unlock() async throws {
+    guard locked else { return }
+    if try await authenticate("验证设备身份以打开 PixShaft。") { locked = false }
+  }
+
+  private func authenticate(_ reason: String) async throws -> Bool {
+    guard !authenticating else { return false }
+    let context = LAContext()
+    var error: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+      throw (error as (any Error)?) ?? CocoaError(.featureUnsupported)
+    }
+    authenticating = true
+    defer { authenticating = false }
+    do {
+      return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+    } catch let error as LAError where error.code == .userCancel || error.code == .systemCancel {
+      return false
+    }
+  }
+}
+
+struct AppLockScreen: View {
+  @Environment(AppPreferences.self) private var preferences
+  @State private var error: String?
+
+  var body: some View {
+    VStack(spacing: 16) {
+      Image(systemName: "lock.circle.fill")
+        .font(.system(size: 42))
+        .accessibilityHidden(true)
+      Text("PixShaft 已锁定").font(ShaftTheme.title(23, relativeTo: .title2))
+      if let error {
+        Text(error).font(.subheadline).multilineTextAlignment(.center)
+      }
+      Button {
+        Task {
+          error = nil
+          do { try await preferences.unlock() } catch { self.error = error.localizedDescription }
+        }
+      } label: {
+        if preferences.authenticating {
+          ProgressView()
+        } else {
+          Label("解锁", systemImage: "lock.open")
+        }
+      }
+      .buttonStyle(ShaftPrimaryButton())
+      .disabled(preferences.authenticating)
+    }
+    .padding(24)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(ShaftTheme.background.ignoresSafeArea())
+  }
+}

@@ -1,0 +1,180 @@
+import PixShaftCore
+import SwiftUI
+
+struct SettingsView: View {
+  @Environment(AppPreferences.self) private var preferences
+  @Environment(\.colorScheme) private var scheme
+  @State private var lockError: String?
+
+  var body: some View {
+    @Bindable var preferences = preferences
+    Form {
+      Section("外观") {
+        Picker("界面", selection: $preferences.appearance) {
+          ForEach(AppAppearance.allCases) { appearance in
+            Text(appearance.rawValue).tag(appearance)
+          }
+        }
+        Picker("主题色", selection: $preferences.accent) {
+          ForEach(AppAccent.allCases) { accent in
+            Label(accent.rawValue, systemImage: "circle.fill")
+              .foregroundStyle(accent.color(in: scheme))
+              .tag(accent)
+          }
+        }
+      }
+      Section("内容") {
+        Picker("AI 作品", selection: $preferences.filter.aiVisibility) {
+          Text("不限").tag(ContentFilter.AIVisibility.all)
+          Text("隐藏 AI 作品").tag(ContentFilter.AIVisibility.exclude)
+          Text("仅显示 AI 作品").tag(ContentFilter.AIVisibility.only)
+        }
+        NavigationLink("屏蔽管理") { BlockedContentView() }
+      }
+      Section {
+        Toggle(
+          "应用锁",
+          isOn: Binding(
+            get: { preferences.lockEnabled },
+            set: { enabled in
+              Task {
+                do { try await preferences.changeLock(to: enabled) } catch {
+                  lockError = error.localizedDescription
+                }
+              }
+            }
+          )
+        )
+        .disabled(preferences.authenticating)
+      } footer: {
+        Text("启用后，重新打开 PixShaft 时需要使用面容、指纹或设备密码解锁。")
+      }
+    }
+    .navigationTitle("设置")
+    .alert(
+      "应用锁设置失败",
+      isPresented: Binding(
+        get: { lockError != nil }, set: { if !$0 { lockError = nil } }
+      )
+    ) {
+      Button("好", role: .cancel) { lockError = nil }
+    } message: {
+      Text(lockError ?? "")
+    }
+  }
+}
+
+private struct BlockedContentView: View {
+  @Environment(AppPreferences.self) private var preferences
+  @State private var tag = ""
+  @State private var artist = ""
+
+  var body: some View {
+    List {
+      Section("标签") {
+        HStack {
+          TextField("新增屏蔽标签", text: $tag).onSubmit(addTag)
+          Button("添加") { addTag() }.disabled(tag.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        ForEach(preferences.filter.tags.sorted(), id: \.self) { value in
+          entry(value) { preferences.filter.unblockTag(value) }
+        }
+      }
+      Section("画师") {
+        HStack {
+          TextField("画师 ID 或 Pixiv 链接", text: $artist)
+            .textInputAutocapitalization(.never)
+            .onSubmit(addCreator)
+          Button("添加") { addCreator() }.disabled(artistID == nil)
+        }
+        ForEach(preferences.filter.artists.sorted(), id: \.self) { id in
+          entry("画师 \(id)") { preferences.filter.artists.remove(id) }
+        }
+      }
+      if !preferences.filter.artworks.isEmpty {
+        Section("插画与漫画") {
+          ForEach(preferences.filter.artworks.sorted(), id: \.self) { id in
+            entry("作品 \(id)") { preferences.filter.artworks.remove(id) }
+          }
+        }
+      }
+      if !preferences.filter.novels.isEmpty {
+        Section("小说") {
+          ForEach(preferences.filter.novels.sorted(), id: \.self) { id in
+            entry("小说 \(id)") { preferences.filter.novels.remove(id) }
+          }
+        }
+      }
+    }
+    .navigationTitle("屏蔽管理")
+  }
+
+  private func entry(_ title: String, remove: @escaping () -> Void) -> some View {
+    HStack {
+      Text(title)
+      Spacer()
+      Button("解除屏蔽", action: remove)
+        .buttonStyle(.borderless)
+        .frame(minHeight: 44)
+    }
+  }
+
+  private var artistID: Int64? {
+    let input = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let id = Artist.id(fromLink: input) ?? Int64(input), id > 0 else { return nil }
+    return id
+  }
+
+  private func addTag() {
+    preferences.filter.blockTag(tag)
+    tag = ""
+  }
+
+  private func addCreator() {
+    guard let artistID else { return }
+    preferences.filter.artists.insert(artistID)
+    artist = ""
+  }
+}
+
+struct WorkFilterMenu: View {
+  @Environment(AppPreferences.self) private var preferences
+  let work: CommentWork
+  let creator: Int64?
+  let tags: [String]
+
+  var body: some View {
+    Menu {
+      switch work {
+      case .illustration(let id):
+        if preferences.filter.artworks.contains(id) {
+          Button("解除屏蔽此作品") { preferences.filter.artworks.remove(id) }
+        } else {
+          Button("屏蔽此作品") { preferences.filter.artworks.insert(id) }
+        }
+      case .novel(let id):
+        if preferences.filter.novels.contains(id) {
+          Button("解除屏蔽此小说") { preferences.filter.novels.remove(id) }
+        } else {
+          Button("屏蔽此小说") { preferences.filter.novels.insert(id) }
+        }
+      }
+      if let creator, creator > 0 {
+        if preferences.filter.artists.contains(creator) {
+          Button("解除屏蔽此画师") { preferences.filter.artists.remove(creator) }
+        } else {
+          Button("屏蔽此画师") { preferences.filter.artists.insert(creator) }
+        }
+      }
+      if !tags.isEmpty {
+        Menu("屏蔽标签") {
+          ForEach(Array(Set(tags)).sorted(), id: \.self) { tag in
+            Button(tag) { preferences.filter.blockTag(tag) }
+          }
+        }
+      }
+    } label: {
+      Label("屏蔽选项", systemImage: "line.3.horizontal.decrease.circle")
+    }
+  }
+}

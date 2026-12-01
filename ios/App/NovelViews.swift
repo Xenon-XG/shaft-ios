@@ -103,14 +103,19 @@ struct NovelsView: View {
 
 struct NovelFeedView: View {
   @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
   let feed: NovelFeed
   let emptyMessage: String
   var contentRevision = 0
 
   var body: some View {
     PagedFeedView(
-      feed: feed, emptyMessage: emptyMessage, contentRevision: contentRevision,
-      loadPage: session.client.novels
+      feed: feed, emptyMessage: emptyMessage,
+      contentRevision: contentRevision &+ preferences.filterRevision,
+      loadPage: { feed, cursor, access in
+        let page = try await session.client.novels(feed, cursor: cursor, access: access)
+        return page.filtering { preferences.filter.allows($0) }
+      }
     ) { novels in
       NovelList(novels: novels)
     }
@@ -237,6 +242,11 @@ struct NovelDetailView: View {
       ToolbarItem(placement: .topBarTrailing) {
         ShareLink(item: Novel.pixivURL(id: id)) {
           Label("分享小说", systemImage: "square.and.arrow.up")
+        }
+      }
+      if let novel = fetched ?? initial {
+        ToolbarItem(placement: .topBarTrailing) {
+          WorkFilterMenu(work: .novel(novel.id), creator: novel.creatorID, tags: novel.tags)
         }
       }
     }

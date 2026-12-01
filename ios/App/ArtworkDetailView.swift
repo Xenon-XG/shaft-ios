@@ -63,6 +63,9 @@ struct ArtworkDetailView: View {
             Label("分享作品", systemImage: "square.and.arrow.up")
           }
         }
+        ToolbarItem(placement: .topBarTrailing) {
+          WorkFilterMenu(work: .illustration(item.id), creator: item.creatorID, tags: item.tags)
+        }
       }
     }
     .fullScreenCover(item: $openingPage) { page in

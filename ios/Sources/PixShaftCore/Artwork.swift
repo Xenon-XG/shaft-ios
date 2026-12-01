@@ -13,6 +13,7 @@ public struct Artwork: Codable, Hashable, Identifiable, Sendable {
   public let kind: ArtworkKind?
   public let creatorID: Int64?
   public let series: WorkSeries?
+  public let isAI: Bool?
 
   public var pixivURL: URL {
     URL(string: "https://www.pixiv.net/artworks/\(id)")!
@@ -83,6 +84,10 @@ public enum ArtworkFeed: Hashable, Sendable {
 public struct FeedBatch<Item: Sendable>: Sendable {
   public let items: [Item]
   public let next: PageCursor?
+
+  public func filtering(_ include: (Item) -> Bool) -> Self {
+    Self(items: items.filter(include), next: next)
+  }
 }
 
 public typealias ArtworkBatch = FeedBatch<Artwork>
@@ -160,6 +165,7 @@ struct AppArtwork: Decodable {
   let is_muted: Bool?
   let is_bookmarked: Bool?
   let series: WorkSeries?
+  let illust_ai_type: Int?
 
   var artwork: Artwork? {
     guard id > 0, let title, !title.isEmpty, visible != false, is_muted != true,
@@ -187,7 +193,8 @@ struct AppArtwork: Decodable {
       caption: caption ?? "", tags: tags?.map(\.name) ?? [],
       isBookmarked: is_bookmarked ?? false, kind: type.flatMap(ArtworkKind.init(rawValue:)),
       creatorID: user?.id?.value,
-      series: series.flatMap { $0.id > 0 && !$0.title.isEmpty ? $0 : nil })
+      series: series.flatMap { $0.id > 0 && !$0.title.isEmpty ? $0 : nil },
+      isAI: illust_ai_type.map { $0 == 2 })
   }
 }
 
@@ -215,6 +222,7 @@ struct WebThumbnail: Decodable {
   let userName: String?
   let userId: WireID?
   let illustType: Int?
+  let aiType: Int?
   let url: URL?
   let pageCount: Int?
   let xRestrict: Int?
@@ -228,7 +236,7 @@ struct WebThumbnail: Decodable {
       id: id, title: title, creator: userName ?? "", thumbnail: thumbnail,
       pages: [], pageCount: max(1, pageCount ?? 1),
       caption: "", tags: [], isBookmarked: false, kind: ArtworkKind(webType: illustType),
-      creatorID: userId?.value, series: nil)
+      creatorID: userId?.value, series: nil, isAI: aiType.map { $0 == 2 })
   }
 }
 
@@ -248,7 +256,7 @@ struct WebRanking: Decodable {
         id: illust_id, title: title, creator: user_name, thumbnail: thumbnail,
         pages: [], pageCount: illust_page_count.flatMap(Int.init) ?? 1,
         caption: "", tags: [], isBookmarked: false, kind: ArtworkKind(webType: illust_type),
-        creatorID: user_id?.value, series: nil)
+        creatorID: user_id?.value, series: nil, isAI: nil)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -312,6 +320,7 @@ struct WebDetail: Decodable {
   let userName: String?
   let userId: WireID?
   let illustType: Int?
+  let aiType: Int?
   let description: String?
   let pageCount: Int?
   let xRestrict: Int?
@@ -330,6 +339,6 @@ struct WebDetail: Decodable {
       pages: [page], pageCount: max(1, pageCount ?? 1),
       caption: description ?? "", tags: tags?.tags.map(\.tag) ?? [],
       isBookmarked: false, kind: ArtworkKind(webType: illustType),
-      creatorID: userId?.value, series: nil)
+      creatorID: userId?.value, series: nil, isAI: aiType.map { $0 == 2 })
   }
 }

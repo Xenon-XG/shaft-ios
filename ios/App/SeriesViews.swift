@@ -9,6 +9,7 @@ struct SeriesRoute: Hashable {
 
 struct SeriesView: View {
   @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
   let route: SeriesRoute
   @State private var overview: SeriesOverview?
   @State private var latestID: Int64?
@@ -115,6 +116,7 @@ struct SeriesView: View {
     case .manga:
       PagedFeedView(
         feed: route.series, emptyMessage: "该系列暂时没有漫画章节。",
+        contentRevision: preferences.filterRevision,
         loadPage: { series, cursor, access in
           let revision = session.revision
           let batch = try await session.client.mangaSeries(series, cursor: cursor, access: access)
@@ -122,7 +124,7 @@ struct SeriesView: View {
             overview = batch.overview
             latestID = batch.latestID
           }
-          return batch.episodes
+          return batch.episodes.filtering { preferences.filter.allows($0) }
         }
       ) { episodes in
         ArtworkGrid(artworks: episodes)
@@ -130,6 +132,7 @@ struct SeriesView: View {
     case .novel:
       PagedFeedView(
         feed: route.series, emptyMessage: "该系列暂时没有小说章节。",
+        contentRevision: preferences.filterRevision,
         loadPage: { series, cursor, access in
           let revision = session.revision
           let batch = try await session.client.novelSeries(series, cursor: cursor, access: access)
@@ -137,7 +140,7 @@ struct SeriesView: View {
             overview = batch.overview
             latestID = batch.latestID
           }
-          return batch.episodes
+          return batch.episodes.filtering { preferences.filter.allows($0) }
         }
       ) { episodes in
         NovelList(novels: episodes)

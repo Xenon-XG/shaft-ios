@@ -220,14 +220,19 @@ struct SearchView: View {
 
 struct ArtworkFeedView: View {
   @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
   let feed: ArtworkFeed
   let emptyMessage: String
   var contentRevision: Int = 0
 
   var body: some View {
     PagedFeedView(
-      feed: feed, emptyMessage: emptyMessage, contentRevision: contentRevision,
-      loadPage: session.client.feed
+      feed: feed, emptyMessage: emptyMessage,
+      contentRevision: contentRevision &+ preferences.filterRevision,
+      loadPage: { feed, cursor, access in
+        let page = try await session.client.feed(feed, cursor: cursor, access: access)
+        return page.filtering { preferences.filter.allows($0) }
+      }
     ) { items in
       ArtworkGrid(artworks: items)
     }

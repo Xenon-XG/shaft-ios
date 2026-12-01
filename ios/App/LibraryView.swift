@@ -45,6 +45,15 @@ struct LibraryView: View {
     }
     .background(ShaftTheme.background)
     .navigationTitle("我的")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        NavigationLink {
+          SettingsView()
+        } label: {
+          Label("设置", systemImage: "gearshape")
+        }
+      }
+    }
     .confirmationDialog("退出 Pixiv 登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
       Button("退出登录", role: .destructive) { session.signOut() }
     } message: {

@@ -31,6 +31,9 @@ enum ShaftTheme {
 }
 
 struct ShaftPrimaryButton: ButtonStyle {
+  @Environment(AppPreferences.self) private var preferences
+  @Environment(\.colorScheme) private var scheme
+
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.headline)
@@ -38,8 +41,8 @@ struct ShaftPrimaryButton: ButtonStyle {
       .padding(.horizontal, 20)
       .padding(.vertical, 10)
       .frame(minHeight: 48)
-      .foregroundStyle(ShaftTheme.onAccent)
-      .background(ShaftTheme.accent, in: Capsule())
+      .foregroundStyle(preferences.accent.foreground(in: scheme))
+      .background(preferences.accent.color(in: scheme), in: Capsule())
       .opacity(configuration.isPressed ? 0.85 : 1)
   }
 }

@@ -3,33 +3,47 @@ import SwiftUI
 
 @main
 struct PixShaftApp: App {
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.colorScheme) private var systemScheme
   @State private var session = SessionStore()
   @State private var library = LibraryStore()
   @State private var novelLibrary = NovelLibraryStore()
   @State private var downloads = DownloadStore()
   @State private var searches = SearchLibrary()
+  @State private var preferences = AppPreferences()
 
   var body: some Scene {
     WindowGroup {
-      TabView {
-        AppNavigation { DiscoverView() }
-          .tabItem { Label("首页", systemImage: "square.grid.2x2") }
-        AppNavigation { RankingsView() }
-          .tabItem { Label("排行", systemImage: "chart.bar.xaxis") }
-        AppNavigation { NovelsView() }
-          .tabItem { Label("小说", systemImage: "book.closed") }
-        AppNavigation { SearchView() }
-          .tabItem { Label("搜索", systemImage: "magnifyingglass") }
-        AppNavigation { LibraryView() }
-          .tabItem { Label("我的", systemImage: "person.crop.circle") }
+      Group {
+        if preferences.locked {
+          AppLockScreen()
+        } else {
+          TabView {
+            AppNavigation { DiscoverView() }
+              .tabItem { Label("首页", systemImage: "square.grid.2x2") }
+            AppNavigation { RankingsView() }
+              .tabItem { Label("排行", systemImage: "chart.bar.xaxis") }
+            AppNavigation { NovelsView() }
+              .tabItem { Label("小说", systemImage: "book.closed") }
+            AppNavigation { SearchView() }
+              .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+            AppNavigation { LibraryView() }
+              .tabItem { Label("我的", systemImage: "person.crop.circle") }
+          }
+        }
       }
-      .tint(ShaftTheme.accent)
+      .tint(preferences.accent.color(in: preferences.appearance.scheme ?? systemScheme))
+      .preferredColorScheme(preferences.appearance.scheme)
       .environment(session)
       .environment(library)
       .environment(novelLibrary)
       .environment(downloads)
       .environment(searches)
+      .environment(preferences)
       .task { await downloads.start() }
+      .onChange(of: scenePhase) { _, phase in
+        if phase == .background { preferences.lockWhenBackgrounded() }
+      }
     }
   }
 }

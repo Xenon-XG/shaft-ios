@@ -33,6 +33,8 @@
     </array>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSFaceIDUsageDescription</key>
+    <string>用于验证设备身份并解锁 PixShaft。</string>
     <key>PixivClientID</key>
     <string>$(PIXIV_CLIENT_ID)</string>
     <key>PixivClientSecret</key>
