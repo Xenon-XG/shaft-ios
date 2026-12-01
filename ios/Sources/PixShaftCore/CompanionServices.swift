@@ -328,7 +328,7 @@ extension PixivClient {
     let url: URL
     switch cursor {
     case nil:
-      url = Self.url("api.fanbox.cc", path: path, parameters: [("limit", "20")])
+      url = Self.url("api.fanbox.cc", path: path, parameters: [("limit", "10")])
     case .app(let next) where next.isSecure(on: "api.fanbox.cc") && next.path == path
       && next.fragment == nil:
       url = next
@@ -405,11 +405,21 @@ extension PixivClient {
       let result: FanboxMessage<Body> = try await decode(fetch(request))
       return result.body
     } catch PixivError.authenticationRequired where access != nil {
-      throw FanboxSessionExpired()
+      throw FanboxRequestError.sessionExpired
+    } catch PixivError.http(let status) {
+      throw FanboxRequestError.http(status)
     }
   }
 }
 
-private struct FanboxSessionExpired: LocalizedError {
-  var errorDescription: String? { "FANBOX 会话已失效，请重新登录。" }
+private enum FanboxRequestError: LocalizedError {
+  case sessionExpired
+  case http(Int)
+
+  var errorDescription: String? {
+    switch self {
+    case .sessionExpired: "FANBOX 会话已失效，请重新登录。"
+    case .http(let status): "FANBOX 请求失败（HTTP \(status)）。"
+    }
+  }
 }

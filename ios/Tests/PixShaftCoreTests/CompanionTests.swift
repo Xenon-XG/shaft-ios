@@ -19,7 +19,7 @@ import Testing
     #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
     #expect(request.value(forHTTPHeaderField: "Origin") == "https://www.fanbox.cc")
     let data: Data
-    if url.query == "limit=20" {
+    if url.query == "limit=10" {
       data = Data(#"""
         {"body":{"items":[{"id":"42","creatorId":"artist","hasAdultContent":false},
         {"id":"43","creatorId":"artist","hasAdultContent":true}],
