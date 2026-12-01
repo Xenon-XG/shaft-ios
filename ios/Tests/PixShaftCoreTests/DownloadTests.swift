@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import ZIPFoundation
 
 @testable import PixShaftCore
 
@@ -90,7 +91,7 @@ private func artworkForDownload() throws -> Artwork {
     Artwork.self,
     from: Data(
       #"""
-      {"id":24,"title":"Artwork","creator":"Creator","pageCount":2,"caption":"","tags":[],"isBookmarked":false,
+      {"id":24,"title":"Artwork","creator":"Creator","pageCount":2,"caption":"First<br>Second &amp; third","tags":[],"isBookmarked":false,
        "pages":[
          {"image":"https://i.pximg.net/preview1.jpg","original":"https://i.pximg.net/raw1.jpg"},
          {"image":"https://i.pximg.net/preview2.jpg","original":"https://i.pximg.net/raw2.jpg"}
@@ -187,4 +188,37 @@ private func partialResponse(
       url: url, statusCode: 206, httpVersion: nil,
       headerFields: ["Content-Range": range, "ETag": etag]))
   return (bytes, response)
+}
+
+@Test func archiveExportsStableSafeNamesAndCaptionsWithoutChangingOfflineFiles() async throws {
+  let root = temporaryDownloadDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let ledger = ArtworkDownloadLedger(directory: root)
+  let plan = try downloadPlan()
+  try await ledger.add(plan)
+  _ = try await ledger.claimNext()
+  let output = root.appending(path: "selected.zip")
+
+  await #expect(throws: ArtworkDownloadError.incomplete) {
+    try await ledger.exportArchive(ids: [plan.id], template: "{title}", captions: true, to: output)
+  }
+  for _ in 0..<plan.pageCount {
+    let current = await ledger.nextPage(for: plan.id)
+    let page = try #require(current)
+    try await ledger.save(testImage, page: page, for: plan.id)
+  }
+  let originals = try await ledger.files(for: plan.id)
+  try await ledger.exportArchive(
+    ids: [plan.id], template: "../{title}/", captions: true, to: output)
+  let archive = try Archive(url: output, accessMode: .read)
+  let entries = Array(archive)
+  #expect(
+    entries.map(\.path) == [
+      "24 - Artwork/-Artwork-.jpg", "24 - Artwork/-Artwork--2.jpg", "24 - Artwork/caption.txt",
+    ])
+  let captionEntry = try #require(entries.last)
+  var caption = Data()
+  _ = try archive.extract(captionEntry, consumer: { caption.append($0) })
+  #expect(String(decoding: caption, as: UTF8.self).contains("First\nSecond & third"))
+  #expect(try await ledger.files(for: plan.id) == originals)
 }

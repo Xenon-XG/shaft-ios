@@ -59,6 +59,21 @@ final class DownloadStore {
     try await ledger.files(for: id)
   }
 
+  func exportArchive(ids: Set<Int64>, template: String, captions: Bool) async throws -> URL {
+    let directory = FileManager.default.temporaryDirectory.appending(
+      path: "PixShaftExport-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let output = directory.appending(path: "pixshaft-downloads.zip")
+    do {
+      try await ledger.exportArchive(ids: ids, template: template, captions: captions, to: output)
+      try Task.checkCancellation()
+      return output
+    } catch {
+      try? FileManager.default.removeItem(at: directory)
+      throw error
+    }
+  }
+
   private func updateList() async throws {
     downloads = try await ledger.downloads()
   }

@@ -1,4 +1,5 @@
 import Foundation
+import ZIPFoundation
 
 public enum ArtworkDownloadError: LocalizedError, Equatable {
   case originalsUnavailable
@@ -24,6 +25,7 @@ public struct ArtworkDownload: Codable, Identifiable, Sendable {
   public let id: Int64
   public let title: String
   public let creator: String
+  public let caption: String?
   fileprivate let originals: [URL]
   public fileprivate(set) var status: Status
   public fileprivate(set) var completedPages: Int
@@ -39,6 +41,7 @@ public struct ArtworkDownload: Codable, Identifiable, Sendable {
     id = artwork.id
     title = artwork.title
     creator = artwork.creator
+    caption = artwork.caption
     self.originals = originals
     status = .queued
     completedPages = 0
@@ -247,6 +250,28 @@ public actor ArtworkDownloadLedger {
     guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) })
     else { throw ArtworkDownloadError.incomplete }
     return files
+  }
+
+  public func exportArchive(
+    ids: Set<Int64>, template: String, captions: Bool, to destination: URL
+  ) throws {
+    try open()
+    let selected = records.filter { ids.contains($0.id) }
+    guard !selected.isEmpty, selected.count == ids.count,
+      selected.allSatisfy({ $0.status == .complete })
+    else { throw ArtworkDownloadError.incomplete }
+    let archive = try Archive(url: destination, accessMode: .create)
+    do {
+      for item in selected {
+        try Task.checkCancellation()
+        let images = try files(for: item.id)
+        try DownloadArchive.add(
+          item, images: images, template: template, captions: captions, to: archive)
+      }
+    } catch {
+      try? FileManager.default.removeItem(at: destination)
+      throw error
+    }
   }
 
   private func transition(

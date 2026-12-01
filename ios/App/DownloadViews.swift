@@ -35,6 +35,13 @@ struct DownloadsView: View {
     .scrollContentBackground(.hidden)
     .background(ShaftTheme.background)
     .navigationTitle("下载")
+    .toolbar {
+      if store.downloads.contains(where: { $0.status == .complete }) {
+        ToolbarItem(placement: .topBarTrailing) {
+          NavigationLink("批量导出") { DownloadExportView() }
+        }
+      }
+    }
     .task { await store.start() }
     .sheet(item: $presentation) { presentation in
       if presentation.share {
@@ -250,6 +257,101 @@ struct BatchDownloadsView: View {
       failures.isEmpty
       ? "\(added) 部作品已加入或已在队列中。"
       : "\(added) 部作品已加入或已在队列中。以下作品无法加入：\(failures.prefix(3).joined(separator: "、"))\(omitted)。"
+  }
+}
+
+private struct DownloadExportView: View {
+  @Environment(DownloadStore.self) private var store
+  @State private var selected: Set<Int64> = []
+  @AppStorage("downloadFilenameTemplate.v1") private var template = "{id}-p{page}"
+  @AppStorage("downloadCaptionExport.v1") private var captions = false
+  @State private var operation: Task<Void, Never>?
+  @State private var archive: URL?
+  @State private var sharing = false
+  @State private var error: String?
+
+  private var completed: [ArtworkDownload] {
+    store.downloads.filter { $0.status == .complete }
+  }
+
+  var body: some View {
+    Form {
+      Section {
+        TextField("文件命名模板", text: $template)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+        Toggle("包含作品说明 TXT", isOn: $captions)
+      } header: {
+        Text("归档选项")
+      } footer: {
+        Text("可用字段为 {id}、{title}、{artist}、{page}。图片扩展名会自动保留。")
+      }
+      Section("选择作品") {
+        Button("全选已下载作品") { selected = Set(completed.map(\.id)) }
+        ForEach(completed) { item in
+          Toggle(
+            item.title,
+            isOn: Binding(
+              get: { selected.contains(item.id) },
+              set: { value in
+                if value { selected.insert(item.id) } else { selected.remove(item.id) }
+              }))
+        }
+      }
+      if let error {
+        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+      }
+    }
+    .disabled(operation != nil)
+    .navigationTitle("批量导出")
+    .safeAreaInset(edge: .bottom) {
+      if operation != nil {
+        HStack {
+          ProgressView("正在准备 ZIP…")
+          Button("取消") { operation?.cancel() }
+        }
+        .padding()
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial)
+      } else {
+        Button("导出 \(selected.count) 部作品") { prepare() }
+          .buttonStyle(ShaftPrimaryButton())
+          .disabled(selected.isEmpty)
+          .padding(12)
+      }
+    }
+    .sheet(isPresented: $sharing, onDismiss: clearArchive) {
+      if let archive { DownloadsShareSheet(files: [archive]) }
+    }
+    .onDisappear {
+      operation?.cancel()
+      if !sharing { clearArchive() }
+    }
+  }
+
+  private func prepare() {
+    guard operation == nil, !selected.isEmpty else { return }
+    let ids = selected
+    let naming = template
+    let includeCaptions = captions
+    error = nil
+    operation = Task {
+      defer { operation = nil }
+      do {
+        archive = try await store.exportArchive(
+          ids: ids, template: naming, captions: includeCaptions)
+        sharing = true
+      } catch {
+        if !Task.isCancelled { self.error = error.localizedDescription }
+      }
+    }
+  }
+
+  private func clearArchive() {
+    if let archive {
+      try? FileManager.default.removeItem(at: archive.deletingLastPathComponent())
+      self.archive = nil
+    }
   }
 }
 
