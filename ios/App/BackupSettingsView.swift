@@ -158,7 +158,7 @@ struct BackupSettingsView: View {
   private func apply(_ backup: ShaftBackup) async throws {
     if let records = backup.history { try await history.merge(records) }
     if let pinned = backup.pinnedArtists { try artists.merge(pinned) }
-    if let keywords = backup.searches { searches.merge(keywords) }
+    if let keywords = backup.searches { try searches.merge(keywords) }
     if let filter = backup.contentFilter {
       preferences.filter.mergeBlocklist(filter)
       if backup.preferences != nil { preferences.filter.aiVisibility = filter.aiVisibility }

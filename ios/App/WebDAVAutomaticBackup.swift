@@ -101,7 +101,7 @@ final class WebDAVAutomaticBackup {
         appearance: preferences.appearance.rawValue, accent: preferences.accent.rawValue,
         tabletTwoPane: preferences.tabletTwoPane,
         recordHistory: UserDefaults.standard.object(forKey: "recordBrowsingHistory.v1") as? Bool ?? true),
-      contentFilter: preferences.filter, pinnedArtists: artists.artists, searches: searches.snapshot(),
+      contentFilter: preferences.filter, pinnedArtists: artists.artists, searches: try searches.backupSnapshot(),
       history: includeHistory ? try await history.snapshot() : nil)
   }
 

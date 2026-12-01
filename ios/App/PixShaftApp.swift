@@ -50,6 +50,14 @@ struct PixShaftApp: App {
       }
       .tint(preferences.accent.color(in: preferences.appearance.scheme ?? systemScheme))
       .preferredColorScheme(preferences.appearance.scheme)
+      .alert("搜索记录保存失败", isPresented: Binding(
+        get: { backups.searches.failure != nil },
+        set: { if !$0 { backups.searches.failure = nil } }
+      )) {
+        Button("好", role: .cancel) { backups.searches.failure = nil }
+      } message: {
+        Text(backups.searches.failure ?? "")
+      }
       .environment(session)
       .environment(library)
       .environment(backups.history)
@@ -72,6 +80,7 @@ struct PixShaftApp: App {
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { preferences.lockWhenBackgrounded() }
         if phase == .active {
+          backups.searches.loadIfNeeded()
           session.startChangeSync()
           backups.schedule()
         }
