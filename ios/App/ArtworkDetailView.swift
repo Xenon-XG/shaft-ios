@@ -26,6 +26,7 @@ struct ArtworkDetailView: View {
     let id: Int
     let pages: [ArtworkPage]
     let isManga: Bool
+    let series: WorkSeries?
   }
   private struct LoadKey: Hashable {
     let session: UUID
@@ -70,7 +71,9 @@ struct ArtworkDetailView: View {
       }
     }
     .fullScreenCover(item: $openingPage) { page in
-      ArtworkViewer(artworkID: id, pages: page.pages, firstPage: page.id, isManga: page.isManga)
+      ArtworkViewer(
+        artworkID: id, pages: page.pages, firstPage: page.id, isManga: page.isManga,
+        series: page.series)
     }
     .fullScreenCover(item: $animationArtwork) { item in
       UgoiraPlayer(artwork: item)
@@ -215,7 +218,8 @@ struct ArtworkDetailView: View {
   private func openPage(_ index: Int, for item: Artwork) {
     let pages = visiblePages
     guard pages.indices.contains(index) else { return }
-    openingPage = OpenPage(id: index, pages: pages, isManga: item.kind == .manga)
+    openingPage = OpenPage(
+      id: index, pages: pages, isManga: item.kind == .manga, series: item.series)
   }
 
   private func metadata(_ item: Artwork) -> some View {
@@ -346,10 +350,13 @@ private struct ArtworkViewer: View {
   @Environment(SessionStore.self) private var session
   @Environment(AppPreferences.self) private var preferences
   @Environment(LibraryStore.self) private var library
+  @Environment(HistoryStore.self) private var history
   @AppStorage("mangaReadingDirection") private var mangaDirection = ReadingDirection.rightToLeft
-  let artworkID: Int64
-  let pages: [ArtworkPage]
+  @AppStorage("mangaNightMode.v1") private var mangaNightMode = false
   let isManga: Bool
+  let series: WorkSeries?
+  @State private var artworkID: Int64
+  @State private var pages: [ArtworkPage]
   @State private var selection: Int
   @State private var scrollPage: Int?
   @State private var download: Task<Void, Never>?
@@ -358,6 +365,9 @@ private struct ArtworkViewer: View {
   @State private var error: String?
   @State private var showingOriginals: Set<Int> = []
   @State private var tool: ImageTool?
+  @State private var showingContents = false
+  @State private var chapterTask: Task<Void, Never>?
+  @State private var chapterError: String?
 
   private enum ImageTool: Identifiable {
     case editor(URL, filename: String)
@@ -375,10 +385,11 @@ private struct ArtworkViewer: View {
     }
   }
 
-  init(artworkID: Int64, pages: [ArtworkPage], firstPage: Int, isManga: Bool) {
-    self.artworkID = artworkID
-    self.pages = pages
+  init(artworkID: Int64, pages: [ArtworkPage], firstPage: Int, isManga: Bool, series: WorkSeries?) {
     self.isManga = isManga
+    self.series = series
+    _artworkID = State(initialValue: artworkID)
+    _pages = State(initialValue: pages)
     _selection = State(initialValue: firstPage)
     _scrollPage = State(initialValue: firstPage)
   }
@@ -394,17 +405,7 @@ private struct ArtworkViewer: View {
             Button("关闭") { dismiss() }
           }
           if isManga {
-            ToolbarItem(placement: .topBarTrailing) {
-              Menu {
-                Picker("阅读方向", selection: $mangaDirection) {
-                  ForEach(ReadingDirection.allCases) { direction in
-                    Text(direction.rawValue).tag(direction)
-                  }
-                }
-              } label: {
-                Label("阅读方向", systemImage: "book")
-              }
-            }
+            ToolbarItem(placement: .topBarTrailing) { mangaMenu }
           }
           ToolbarItem(placement: .topBarTrailing) {
             if download != nil {
@@ -424,6 +425,7 @@ private struct ArtworkViewer: View {
     .onChange(of: mangaDirection) { _, direction in
       if direction == .vertical { scrollPage = selection }
     }
+    .sheet(isPresented: $showingContents) { pageDirectory }
     .sheet(item: $tool) { tool in
       switch tool {
       case .editor(let url, let filename): ArtworkEditorView(url: url, filename: filename)
@@ -450,7 +452,181 @@ private struct ArtworkViewer: View {
     } message: {
       Text(error ?? "")
     }
-    .onDisappear { download?.cancel() }
+    .onDisappear {
+      download?.cancel()
+      chapterTask?.cancel()
+    }
+  }
+
+  private var mangaMenu: some View {
+    let marked = library.bookmarkedPages(for: artworkID).contains(selection)
+    return Menu {
+      Picker("阅读方向", selection: $mangaDirection) {
+        ForEach(ReadingDirection.allCases) { direction in
+          Text(direction.rawValue).tag(direction)
+        }
+      }
+      Toggle("反色夜间模式", isOn: $mangaNightMode)
+      Button {
+        library.toggleBookmark(at: selection, for: artworkID)
+      } label: {
+        Label(marked ? "移除此页书签" : "添加本页书签", systemImage: marked ? "bookmark.slash" : "bookmark")
+      }
+      Button {
+        showingContents = true
+      } label: {
+        Label("页码与书签", systemImage: "list.bullet")
+      }
+    } label: {
+      Label("漫画阅读选项", systemImage: "book")
+    }
+  }
+
+  private var pageDirectory: some View {
+    NavigationStack {
+      List {
+        if let series, session.user != nil {
+          Section("漫画系列") {
+            NavigationLink(series.title) { chapterDirectory(series) }
+          }
+        }
+        let bookmarks = library.bookmarkedPages(for: artworkID).filter {
+          pages.indices.contains($0)
+        }
+        if !bookmarks.isEmpty {
+          Section("书签") {
+            ForEach(bookmarks, id: \.self) { index in
+              pageLink(index)
+                .swipeActions {
+                  Button("移除书签", role: .destructive) {
+                    library.toggleBookmark(at: index, for: artworkID)
+                  }
+                }
+            }
+          }
+        }
+        Section("全部页码") {
+          ForEach(pages.indices, id: \.self) { index in
+            pageLink(index)
+          }
+        }
+      }
+      .navigationTitle("页码与书签")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭") {
+            chapterTask?.cancel()
+            showingContents = false
+          }
+        }
+      }
+    }
+  }
+
+  private func chapterDirectory(_ series: WorkSeries) -> some View {
+    VStack(spacing: 0) {
+      if chapterTask != nil {
+        ProgressView("加载章节…").padding(12)
+      }
+      if let chapterError {
+        Text(chapterError).font(.footnote).foregroundStyle(.secondary).padding(8)
+      }
+      PagedFeedView(
+        feed: series, emptyMessage: "系列暂时没有章节。",
+        contentRevision: preferences.filterRevision,
+        loadPage: { series, cursor, access in
+          let result = try await session.client.mangaSeries(series, cursor: cursor, access: access)
+          return result.episodes.filtering { preferences.filter.allows($0) }
+        }
+      ) { episodes in
+        LazyVStack(spacing: 8) {
+          ForEach(episodes) { chapter in
+            Button {
+              openChapter(chapter.id)
+            } label: {
+              HStack {
+                Text(chapter.title)
+                Spacer()
+                if chapter.id == artworkID {
+                  Image(systemName: "checkmark").accessibilityLabel("正在阅读")
+                }
+              }
+              .frame(minHeight: 48)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(chapterTask != nil)
+          }
+        }
+      }
+    }
+    .navigationTitle(series.title)
+    .navigationBarTitleDisplayMode(.inline)
+    .onDisappear { chapterTask?.cancel() }
+  }
+
+  private func openChapter(_ id: Int64) {
+    guard chapterTask == nil else { return }
+    if id == artworkID {
+      showingContents = false
+      return
+    }
+    chapterError = nil
+    let scope = session.revision
+    chapterTask = Task {
+      defer { chapterTask = nil }
+      do {
+        let chapter = try await session.request { access in
+          try await session.client.artwork(id: id, access: access)
+        }
+        let nextPages = try await session.client.pages(for: chapter)
+        try Task.checkCancellation()
+        guard session.revision == scope else { return }
+        guard !nextPages.isEmpty else { throw PixivError.missingPages }
+        let previous = library.readingPage(for: chapter.id) ?? 0
+        let index = nextPages.indices.contains(previous) ? previous : 0
+        artworkID = chapter.id
+        pages = nextPages
+        selection = index
+        scrollPage = index
+        showingOriginals = []
+        library.saveReadingPage(index, for: chapter.id)
+        showingContents = false
+        await history.visit(
+          HistoryEntry(
+            kind: .artwork, targetID: chapter.id, title: chapter.title, thumbnail: chapter.thumbnail
+          ))
+      } catch {
+        if !Task.isCancelled { chapterError = error.localizedDescription }
+      }
+    }
+  }
+
+  private func pageLink(_ index: Int) -> some View {
+    Button {
+      selection = index
+      if mangaDirection == .vertical { scrollPage = index }
+      showingContents = false
+    } label: {
+      HStack {
+        Text("第 \(index + 1) 页")
+        Spacer()
+        if selection == index {
+          Image(systemName: "checkmark").accessibilityLabel("正在阅读")
+        }
+      }
+      .frame(minHeight: 44)
+    }
+    .buttonStyle(.plain)
+  }
+
+  @ViewBuilder
+  private func readableImage(_ page: ArtworkPage, at index: Int, zoom: Bool) -> some View {
+    let image = PixivImage(
+      url: displayURL(page, at: index), maxPixels: zoom ? 3_200 : 2_000,
+      label: "第 \(index + 1) 页", showsRetry: true, allowsZoom: zoom)
+    if isManga && mangaNightMode { image.colorInvert() } else { image }
   }
 
   private var imageTools: some View {
@@ -496,9 +672,7 @@ private struct ArtworkViewer: View {
             Color.clear
               .aspectRatio(verticalRatio(page), contentMode: .fit)
               .overlay {
-                PixivImage(
-                  url: displayURL(page, at: index), maxPixels: 2000, label: "第 \(index + 1) 页",
-                  showsRetry: true)
+                readableImage(page, at: index, zoom: false)
               }
               .clipped()
               .id(index)
@@ -515,11 +689,7 @@ private struct ArtworkViewer: View {
     } else {
       TabView(selection: $selection) {
         ForEach(Array(pages.enumerated()), id: \.offset) { index, page in
-          PixivImage(
-            url: displayURL(page, at: index), maxPixels: 3200,
-            label: "第 \(index + 1) 页", showsRetry: true, allowsZoom: true
-          )
-          .tag(index)
+          readableImage(page, at: index, zoom: true).tag(index)
         }
       }
       .tabViewStyle(.page(indexDisplayMode: .never))
@@ -547,6 +717,7 @@ private struct ArtworkViewer: View {
 
   private func startExport(_ original: URL, page: Int) {
     guard download == nil else { return }
+    let sourceArtwork = artworkID
     download = Task {
       defer { download = nil }
       do {
@@ -555,7 +726,7 @@ private struct ArtworkViewer: View {
         export = OriginalExport(
           document: BinaryExportFile(data: data),
           type: UTType(filenameExtension: original.pathExtension) ?? .data,
-          filename: "pixiv-\(artworkID)-p\(page + 1)")
+          filename: "pixiv-\(sourceArtwork)-p\(page + 1)")
         isExporting = true
       } catch {
         if !Task.isCancelled { self.error = error.localizedDescription }
