@@ -208,7 +208,8 @@ struct UgoiraPlayer: View {
           filename: "pixiv-\(artwork.id)-frame-\(index + 1)")
         isExporting = true
       }
-      Button("导出 GIF") { prepareGIF(animation.frames, suffix: "") }
+      Button("导出 GIF") { prepareExport(animation.frames, as: .gif, suffix: "") }
+      Button("导出 MP4") { prepareExport(animation.frames, as: .mpeg4Movie, suffix: "") }
       if animation.frames.count > 1 {
         Section("片段") {
           Button("当前帧设为起点") {
@@ -225,7 +226,13 @@ struct UgoiraPlayer: View {
           }
           if let start = clipStart, let end = clipEnd, start < end {
             Button("导出片段 GIF") {
-              prepareGIF(Array(animation.frames[start...end]), suffix: "-\(start + 1)-\(end + 1)")
+              prepareExport(
+                Array(animation.frames[start...end]), as: .gif, suffix: "-\(start + 1)-\(end + 1)")
+            }
+            Button("导出片段 MP4") {
+              prepareExport(
+                Array(animation.frames[start...end]), as: .mpeg4Movie,
+                suffix: "-\(start + 1)-\(end + 1)")
             }
             Button("清除片段") {
               clipStart = nil
@@ -279,13 +286,17 @@ struct UgoiraPlayer: View {
     }
   }
 
-  private func prepareGIF(_ frames: [UgoiraFrame], suffix: String) {
+  private func prepareExport(_ frames: [UgoiraFrame], as type: UTType, suffix: String) {
     guard preparation == nil else { return }
     if let animation { pause(animation) }
     preparation = Task {
       defer { preparation = nil }
       let encoder = Task.detached(priority: .userInitiated) {
-        try UgoiraGIF.encode(frames)
+        if type == .gif { return try UgoiraGIF.encode(frames) }
+        let destination = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        try await UgoiraVideo.encode(frames, to: destination)
+        return try Data(contentsOf: destination, options: .mappedIfSafe)
       }
       do {
         let data = try await withTaskCancellationHandler {
@@ -295,7 +306,7 @@ struct UgoiraPlayer: View {
         }
         try Task.checkCancellation()
         export = FrameExport(
-          document: BinaryExportFile(data: data), type: .gif,
+          document: BinaryExportFile(data: data), type: type,
           filename: "pixiv-\(artwork.id)\(suffix)")
         isExporting = true
       } catch {
