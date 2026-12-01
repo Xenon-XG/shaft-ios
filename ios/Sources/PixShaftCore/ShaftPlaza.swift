@@ -166,3 +166,153 @@ public struct ShaftPlaza: Sendable {
     let nextBefore: Int64?
   }
 }
+
+public enum ShaftPlazaReportTarget: String, CaseIterable, Identifiable, Sendable {
+  case post, user
+  public var id: Self { self }
+}
+
+public enum ShaftPlazaReportReason: String, CaseIterable, Identifiable, Sendable {
+  case childSafety = "child_safety"
+  case sexual, violence, hate, harassment, privacy, advertising, spam, illegal, other
+  public var id: Self { self }
+}
+
+public struct ShaftPlazaReportReceipt: Decodable, Sendable {
+  public let id: Int64
+  public let status: String
+  public let duplicate: Bool
+}
+
+public struct ShaftPlazaBlockedUser: Decodable, Identifiable, Sendable {
+  public let uid: Int64
+  public let displayName: String
+  public var id: Int64 { uid }
+}
+
+extension ShaftPlaza {
+  public func report(
+    post id: Int64, target: ShaftPlazaReportTarget, reason: ShaftPlazaReportReason, details: String
+  ) async throws -> ShaftPlazaReportReceipt {
+    guard id > 0 else { throw Failure.invalidRequest }
+    let body = try JSONEncoder().encode(Report(
+      targetType: target.rawValue, reason: reason.rawValue,
+      details: details.trimmingCharacters(in: .whitespacesAndNewlines)))
+    let data = try await session.request("POST", path: Self.posts + "/\(id)/reports", body: body)
+    let receipt = try ShaftServiceSession.decode(ShaftPlazaReportReceipt.self, from: data)
+    guard receipt.id > 0, !receipt.status.isEmpty else { throw Failure.incompatibleResponse }
+    return receipt
+  }
+
+  public func blockedUsers() async throws -> [ShaftPlazaBlockedUser] {
+    let data = try await session.request("GET", path: "/v1/plaza/blocks")
+    let result = try ShaftServiceSession.decode(BlockedList.self, from: data)
+    var seen: Set<Int64> = []
+    return result.items.filter { $0.uid > 0 && $0.uid != session.accountID && seen.insert($0.uid).inserted }
+  }
+
+  public func setBlocked(_ blocked: Bool, user id: Int64) async throws {
+    guard id > 0, id != session.accountID else { throw Failure.invalidRequest }
+    let data = try await session.request(blocked ? "PUT" : "DELETE", path: "/v1/plaza/blocks/\(id)")
+    let result = try ShaftServiceSession.decode(Acknowledgement.self, from: data)
+    guard result.ok else { throw Failure.incompatibleResponse }
+  }
+
+  private struct Report: Encodable {
+    let targetType: String
+    let reason: String
+    let details: String
+    let mediaIds: [String] = []
+  }
+
+  private struct BlockedList: Decodable {
+    let items: [ShaftPlazaBlockedUser]
+  }
+
+}
+
+public enum ShaftPlazaReferenceKind: String, CaseIterable, Identifiable, Sendable {
+  case illustration = "illust"
+  case manga, novel
+  case artist = "user"
+
+  public var id: Self { self }
+}
+
+public struct ShaftPlazaDraft: Sendable {
+  public struct Reference: Sendable {
+    public let kind: ShaftPlazaReferenceKind
+    public let id: Int64
+
+    public init(kind: ShaftPlazaReferenceKind, id: Int64) {
+      self.kind = kind
+      self.id = id
+    }
+  }
+
+  public let requestID: UUID
+  public let title: String
+  public let text: String
+  public let replyTo: Int64?
+  public let reference: Reference?
+
+  public init(requestID: UUID, title: String, text: String, replyTo: Int64?, reference: Reference?) {
+    self.requestID = requestID
+    self.title = title
+    self.text = text
+    self.replyTo = replyTo
+    self.reference = reference
+  }
+
+  public var isValid: Bool {
+    let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return self.title.unicodeScalars.count <= 120 && self.text.unicodeScalars.count <= 2_000
+      && (!title.isEmpty || !text.isEmpty || reference != nil)
+      && (replyTo.map { $0 > 0 } ?? true)
+      && (reference.map { $0.id > 0 } ?? true)
+  }
+}
+
+extension ShaftPlaza {
+  public static let policyVersion = "2026-09-16"
+
+  public func publish(
+    _ draft: ShaftPlazaDraft, displayName: String, acceptedPolicy version: String
+  ) async throws -> ShaftPlazaPost {
+    guard draft.isValid, version == Self.policyVersion else { throw Failure.invalidRequest }
+    let request = Publish(
+      requestId: draft.requestID.uuidString, text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines),
+      displayName: displayName, objectId: draft.reference?.id, objectType: draft.reference?.kind.rawValue,
+      replyTo: draft.replyTo, title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
+      policyVersion: version)
+    let data = try await session.request("POST", path: Self.posts, body: JSONEncoder().encode(request))
+    let result = try ShaftServiceSession.decode(ShaftPlazaPost.self, from: data)
+    guard result.valid, result.uid == session.accountID, result.replyTo == draft.replyTo
+    else { throw Failure.incompatibleResponse }
+    return result
+  }
+
+  public func delete(_ post: ShaftPlazaPost) async throws {
+    guard post.id > 0, post.uid == session.accountID else { throw Failure.invalidRequest }
+    let data = try await session.request("DELETE", path: Self.posts + "/\(post.id)")
+    let acknowledgement = try ShaftServiceSession.decode(Acknowledgement.self, from: data)
+    guard acknowledgement.ok else { throw Failure.incompatibleResponse }
+  }
+
+  private struct Publish: Encodable {
+    let requestId: String
+    let text: String
+    let displayName: String
+    let mediaIds: [String] = []
+    let objectId: Int64?
+    let objectType: String?
+    let replyTo: Int64?
+    let title: String
+    let policyVersion: String
+  }
+
+  private struct Acknowledgement: Decodable {
+    let ok: Bool
+  }
+}
