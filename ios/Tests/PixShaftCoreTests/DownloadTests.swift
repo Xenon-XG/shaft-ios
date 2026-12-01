@@ -1,0 +1,100 @@
+import Foundation
+import Testing
+
+@testable import PixShaftCore
+
+@Test func downloadCanResumeAfterRelaunchWithoutDownloadingCompletedPagesAgain() async throws {
+  let root = temporaryDownloadDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let first = ArtworkDownloadLedger(directory: root)
+  let plan = try downloadPlan()
+  try await first.add(plan)
+  try await first.add(plan)
+  let initial = try await first.claimNext()
+  #expect(initial?.completedPages == 0)
+  let pending = await first.nextPage(for: plan.id)
+  let page = try #require(pending)
+  try await first.save(testImage, page: page, for: plan.id)
+
+  let relaunched = ArtworkDownloadLedger(directory: root)
+  let saved = try await relaunched.downloads()
+  #expect(saved.count == 1)
+  #expect(saved.first?.status == .queued)
+  #expect(saved.first?.completedPages == 1)
+  _ = try await relaunched.claimNext()
+  let outstanding = await relaunched.nextPage(for: plan.id)
+  let secondPage = try #require(outstanding)
+  #expect(secondPage.index == 1)
+  try await relaunched.save(testImage, page: secondPage, for: plan.id)
+  let output = try await relaunched.files(for: plan.id)
+  #expect(output.map(\.lastPathComponent) == ["pixiv-24-p1.jpg", "pixiv-24-p2.jpg"])
+  #expect(try Data(contentsOf: output[0]) == testImage)
+  try await relaunched.remove(plan.id)
+  #expect(try await relaunched.downloads().isEmpty)
+  #expect(!FileManager.default.fileExists(atPath: output[0].path))
+}
+
+@Test func pausedDownloadRejectsAnInFlightWriteButCanResume() async throws {
+  let root = temporaryDownloadDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let ledger = ArtworkDownloadLedger(directory: root)
+  let plan = try downloadPlan()
+  try await ledger.add(plan)
+  _ = try await ledger.claimNext()
+  let pending = await ledger.nextPage(for: plan.id)
+  let page = try #require(pending)
+  try await ledger.pause(plan.id)
+  await #expect(throws: CancellationError.self) {
+    try await ledger.save(testImage, page: page, for: plan.id)
+  }
+  #expect(try await ledger.claimNext() == nil)
+  try await ledger.resume(plan.id)
+  #expect(try await ledger.claimNext()?.id == plan.id)
+  await #expect(throws: ArtworkDownloadError.invalidImage) {
+    try await ledger.save(Data("<html>Access denied</html>".utf8), page: page, for: plan.id)
+  }
+  try await ledger.fail(plan.id, message: "test failure")
+  let failed = try await ledger.downloads().first
+  #expect(failed?.status == .failed)
+  #expect(failed?.completedPages == 0)
+  #expect(failed?.failure == "test failure")
+}
+
+@Test func downloadPlanRequiresEveryOriginalAndThePixivCDN() throws {
+  let artwork = try artworkForDownload()
+  #expect(throws: ArtworkDownloadError.originalsUnavailable) {
+    try ArtworkDownload(artwork: artwork, pages: Array(artwork.pages.prefix(1)))
+  }
+  let page = try #require(artwork.pages.first)
+  let wrong = ArtworkPage(
+    image: page.image, original: URL(string: "https://example.test/raw.jpg"),
+    width: nil, height: nil)
+  #expect(throws: ArtworkDownloadError.originalsUnavailable) {
+    try ArtworkDownload(artwork: artwork, pages: [page, wrong])
+  }
+}
+
+private let testImage = Data([0xFF, 0xD8, 0xFF, 0xD9])
+
+private func downloadPlan() throws -> ArtworkDownload {
+  let artwork = try artworkForDownload()
+  return try ArtworkDownload(artwork: artwork, pages: artwork.pages)
+}
+
+private func artworkForDownload() throws -> Artwork {
+  try JSONDecoder().decode(
+    Artwork.self,
+    from: Data(
+      #"""
+      {"id":24,"title":"Artwork","creator":"Creator","pageCount":2,"caption":"","tags":[],"isBookmarked":false,
+       "pages":[
+         {"image":"https://i.pximg.net/preview1.jpg","original":"https://i.pximg.net/raw1.jpg"},
+         {"image":"https://i.pximg.net/preview2.jpg","original":"https://i.pximg.net/raw2.jpg"}
+       ]}
+      """#.utf8))
+}
+
+private func temporaryDownloadDirectory() -> URL {
+  FileManager.default.temporaryDirectory.appendingPathComponent(
+    "PixShaftDownloads-\(UUID().uuidString)")
+}

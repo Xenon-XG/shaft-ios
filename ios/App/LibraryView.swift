@@ -16,6 +16,12 @@ struct LibraryView: View {
           Label("本地书库", systemImage: "books.vertical")
             .frame(minHeight: 48)
         }
+        NavigationLink {
+          DownloadsView()
+        } label: {
+          Label("下载", systemImage: "arrow.down.circle")
+            .frame(minHeight: 48)
+        }
         Text("稍后再看")
           .font(ShaftTheme.title(22, relativeTo: .title2))
           .accessibilityAddTraits(.isHeader)
@@ -24,6 +30,12 @@ struct LibraryView: View {
             title: "还没有保存的作品", icon: "clock",
             message: "在作品详情中点按「稍后再看」，即可在此找到作品。")
         } else {
+          NavigationLink {
+            BatchDownloadsView(artworks: library.artworks)
+          } label: {
+            Label("批量下载", systemImage: "square.and.arrow.down.on.square")
+              .frame(minHeight: 48)
+          }
           ArtworkGrid(artworks: library.artworks)
         }
       }

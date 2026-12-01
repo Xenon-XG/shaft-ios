@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct ArtworkDetailView: View {
   @Environment(SessionStore.self) private var session
   @Environment(LibraryStore.self) private var library
+  @Environment(DownloadStore.self) private var downloads
 
   let id: Int64
   let initial: Artwork?
@@ -14,6 +15,8 @@ struct ArtworkDetailView: View {
   @State private var isUpdatingBookmark = false
   @State private var error: String?
   @State private var bookmarkError: String?
+  @State private var downloadError: String?
+  @State private var addingDownload = false
   @State private var retry = 0
   @State private var openingPage: OpenPage?
   @State private var animationArtwork: Artwork?
@@ -78,6 +81,16 @@ struct ArtworkDetailView: View {
       Button("好", role: .cancel) { bookmarkError = nil }
     } message: {
       Text(bookmarkError ?? "")
+    }
+    .alert(
+      "无法加入下载队列",
+      isPresented: Binding(
+        get: { downloadError != nil }, set: { if !$0 { downloadError = nil } }
+      )
+    ) {
+      Button("好", role: .cancel) { downloadError = nil }
+    } message: {
+      Text(downloadError ?? "")
     }
     .task(id: LoadKey(session: session.revision, retry: retry)) { await load() }
   }
@@ -183,6 +196,22 @@ struct ArtworkDetailView: View {
 
   private func metadata(_ item: Artwork) -> some View {
     VStack(alignment: .leading, spacing: 12) {
+      if downloads.downloads.contains(where: { $0.id == item.id }) {
+        NavigationLink {
+          DownloadsView()
+        } label: {
+          Label("查看下载", systemImage: "arrow.down.circle")
+            .frame(minHeight: 48)
+        }
+      } else if item.kind != .animation, !visiblePages.isEmpty {
+        Button {
+          Task { await addDownload(item) }
+        } label: {
+          Label("下载整部作品原图", systemImage: "arrow.down.circle")
+            .frame(minHeight: 48)
+        }
+        .disabled(addingDownload)
+      }
       if let series = item.series {
         NavigationLink(value: SeriesRoute(kind: .manga, series: series, creatorID: item.creatorID))
         {
@@ -203,6 +232,17 @@ struct ArtworkDetailView: View {
         Label("在 Pixiv 打开", systemImage: "arrow.up.right")
           .frame(minHeight: 48)
       }
+    }
+  }
+
+  private func addDownload(_ item: Artwork) async {
+    guard !addingDownload else { return }
+    addingDownload = true
+    defer { addingDownload = false }
+    do {
+      try await downloads.add(item, pages: visiblePages)
+    } catch {
+      downloadError = error.localizedDescription
     }
   }
 

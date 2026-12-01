@@ -6,6 +6,7 @@ struct PixShaftApp: App {
   @State private var session = SessionStore()
   @State private var library = LibraryStore()
   @State private var novelLibrary = NovelLibraryStore()
+  @State private var downloads = DownloadStore()
 
   var body: some Scene {
     WindowGroup {
@@ -25,6 +26,8 @@ struct PixShaftApp: App {
       .environment(session)
       .environment(library)
       .environment(novelLibrary)
+      .environment(downloads)
+      .task { await downloads.start() }
     }
   }
 }

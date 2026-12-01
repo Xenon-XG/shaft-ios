@@ -1,0 +1,228 @@
+import Foundation
+
+public enum ArtworkDownloadError: LocalizedError, Equatable {
+  case originalsUnavailable
+  case invalidImage
+  case incomplete
+
+  public var errorDescription: String? {
+    switch self {
+    case .originalsUnavailable: "作品的部分原图不可用。请重新加载详情后再试。"
+    case .invalidImage: "图片服务器返回了无法识别的原图。"
+    case .incomplete: "这项下载还没有完成。"
+    }
+  }
+}
+
+public struct ArtworkDownload: Codable, Identifiable, Sendable {
+  public enum Status: String, Codable, Sendable {
+    case queued, downloading, paused, failed, complete
+  }
+
+  public let id: Int64
+  public let title: String
+  public let creator: String
+  fileprivate let originals: [URL]
+  public fileprivate(set) var status: Status
+  public fileprivate(set) var completedPages: Int
+  public fileprivate(set) var failure: String?
+
+  public var pageCount: Int { originals.count }
+
+  public init(artwork: Artwork, pages: [ArtworkPage]) throws {
+    let originals = pages.compactMap(\.original)
+    guard artwork.id > 0, !originals.isEmpty, originals.count == pages.count,
+      originals.count == artwork.pageCount, originals.allSatisfy(Self.supports)
+    else { throw ArtworkDownloadError.originalsUnavailable }
+    id = artwork.id
+    title = artwork.title
+    creator = artwork.creator
+    self.originals = originals
+    status = .queued
+    completedPages = 0
+  }
+
+  static func supports(_ url: URL) -> Bool {
+    url.pixivImage != nil
+      && ["jpg", "jpeg", "png", "webp", "gif", "avif"].contains(
+        url.pathExtension.lowercased())
+  }
+}
+
+public struct ArtworkDownloadPage: Sendable {
+  public let index: Int
+  public let source: URL
+}
+
+public actor ArtworkDownloadLedger {
+  private let root: URL
+  private var records: [ArtworkDownload] = []
+  private var opened = false
+
+  public init(directory: URL) {
+    root = directory
+  }
+
+  public func downloads() throws -> [ArtworkDownload] {
+    try open()
+    return records
+  }
+
+  public func add(_ download: ArtworkDownload) throws {
+    try open()
+    guard !records.contains(where: { $0.id == download.id }) else { return }
+    try persist(records + [download])
+  }
+
+  public func claimNext() throws -> ArtworkDownload? {
+    try open()
+    guard !records.contains(where: { $0.status == .downloading }),
+      let index = records.firstIndex(where: { $0.status == .queued })
+    else { return nil }
+    var updated = records
+    updated[index].status = .downloading
+    updated[index].failure = nil
+    try persist(updated)
+    return records[index]
+  }
+
+  public func nextPage(for id: Int64) -> ArtworkDownloadPage? {
+    guard let record = records.first(where: { $0.id == id }), record.status == .downloading,
+      record.originals.indices.contains(record.completedPages)
+    else { return nil }
+    return ArtworkDownloadPage(
+      index: record.completedPages, source: record.originals[record.completedPages])
+  }
+
+  public func save(_ data: Data, page: ArtworkDownloadPage, for id: Int64) throws {
+    try open()
+    guard let index = records.firstIndex(where: { $0.id == id }),
+      records[index].status == .downloading, records[index].completedPages == page.index,
+      records[index].originals.indices.contains(page.index),
+      records[index].originals[page.index] == page.source
+    else { throw CancellationError() }
+    guard Self.isImage(data, ext: page.source.pathExtension.lowercased()) else {
+      throw ArtworkDownloadError.invalidImage
+    }
+    try FileManager.default.createDirectory(at: folder(for: id), withIntermediateDirectories: true)
+    try data.write(to: fileURL(for: records[index], index: page.index), options: .atomic)
+    var updated = records
+    updated[index].completedPages += 1
+    if updated[index].completedPages == updated[index].pageCount {
+      updated[index].status = .complete
+    }
+    try persist(updated)
+  }
+
+  public func pause(_ id: Int64) throws {
+    try transition(id, from: [.queued, .downloading], to: .paused)
+  }
+
+  public func fail(_ id: Int64, message: String) throws {
+    try transition(id, from: [.downloading], to: .failed, failure: message)
+  }
+
+  public func resume(_ id: Int64) throws {
+    try transition(id, from: [.failed, .paused], to: .queued)
+  }
+
+  public func remove(_ id: Int64) throws {
+    try open()
+    guard records.contains(where: { $0.id == id }) else { return }
+    let folder = folder(for: id)
+    if FileManager.default.fileExists(atPath: folder.path) {
+      try FileManager.default.removeItem(at: folder)
+    }
+    try persist(records.filter { $0.id != id })
+  }
+
+  public func files(for id: Int64) throws -> [URL] {
+    try open()
+    guard let record = records.first(where: { $0.id == id }), record.status == .complete
+    else { throw ArtworkDownloadError.incomplete }
+    let files = record.originals.indices.map { fileURL(for: record, index: $0) }
+    guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) })
+    else { throw ArtworkDownloadError.incomplete }
+    return files
+  }
+
+  private func transition(
+    _ id: Int64, from current: [ArtworkDownload.Status], to next: ArtworkDownload.Status,
+    failure: String? = nil
+  ) throws {
+    try open()
+    guard let index = records.firstIndex(where: { $0.id == id }),
+      current.contains(records[index].status)
+    else { return }
+    var updated = records
+    updated[index].status = next
+    updated[index].failure = failure
+    try persist(updated)
+  }
+
+  private func open() throws {
+    guard !opened else { return }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    guard FileManager.default.fileExists(atPath: manifest.path) else {
+      opened = true
+      return
+    }
+    let saved = try JSONDecoder().decode([ArtworkDownload].self, from: Data(contentsOf: manifest))
+    var ids = Set<Int64>()
+    let verified = saved.filter {
+      $0.id > 0 && !$0.originals.isEmpty && $0.originals.allSatisfy(ArtworkDownload.supports)
+        && ids.insert($0.id).inserted
+    }.map(recover)
+    try persist(verified)
+    opened = true
+  }
+
+  private func recover(_ original: ArtworkDownload) -> ArtworkDownload {
+    var record = original
+    record.completedPages =
+      record.originals.indices.prefix { index in
+        let metadata = try? fileURL(for: record, index: index).resourceValues(forKeys: [
+          .fileSizeKey
+        ])
+        return (metadata?.fileSize ?? 0) > 0
+      }.count
+    if record.completedPages == record.pageCount {
+      record.status = .complete
+      record.failure = nil
+    } else if record.status == .downloading || record.status == .complete {
+      record.status = .queued
+      record.failure = nil
+    }
+    return record
+  }
+
+  private func persist(_ downloads: [ArtworkDownload]) throws {
+    let data = try JSONEncoder().encode(downloads)
+    try data.write(to: manifest, options: .atomic)
+    records = downloads
+  }
+
+  private var manifest: URL { root.appending(path: "queue.json") }
+
+  private func folder(for id: Int64) -> URL {
+    root.appending(path: String(id), directoryHint: .isDirectory)
+  }
+
+  private func fileURL(for record: ArtworkDownload, index: Int) -> URL {
+    let ext = record.originals[index].pathExtension.lowercased()
+    return folder(for: record.id).appending(path: "pixiv-\(record.id)-p\(index + 1).\(ext)")
+  }
+
+  private static func isImage(_ data: Data, ext: String) -> Bool {
+    switch ext {
+    case "jpg", "jpeg": data.starts(with: [0xFF, 0xD8, 0xFF])
+    case "png": data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    case "gif": data.starts(with: "GIF87a".utf8) || data.starts(with: "GIF89a".utf8)
+    case "webp": data.starts(with: "RIFF".utf8) && data.dropFirst(8).starts(with: "WEBP".utf8)
+    case "avif":
+      data.dropFirst(4).starts(with: "ftypavif".utf8)
+        || data.dropFirst(4).starts(with: "ftypavis".utf8)
+    default: false
+    }
+  }
+}
