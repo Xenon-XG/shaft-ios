@@ -16,6 +16,7 @@ struct ArtworkDetailView: View {
   @State private var bookmarkError: String?
   @State private var retry = 0
   @State private var openingPage: OpenPage?
+  @State private var animationArtwork: Artwork?
 
   private struct OpenPage: Identifiable {
     let id: Int
@@ -64,6 +65,9 @@ struct ArtworkDetailView: View {
     .fullScreenCover(item: $openingPage) { page in
       ArtworkViewer(artworkID: id, pages: page.pages, firstPage: page.id, isManga: page.isManga)
     }
+    .fullScreenCover(item: $animationArtwork) { item in
+      UgoiraPlayer(artwork: item)
+    }
     .alert(
       "收藏失败",
       isPresented: Binding(
@@ -91,6 +95,14 @@ struct ArtworkDetailView: View {
         Text(item.creator)
           .font(ShaftTheme.body(15, relativeTo: .subheadline))
           .foregroundStyle(ShaftTheme.muted)
+      }
+      if item.kind == .animation {
+        Button {
+          animationArtwork = item
+        } label: {
+          Label("播放动图", systemImage: "play")
+        }
+        .buttonStyle(ShaftPrimaryButton())
       }
       if item.kind == .manga, !visiblePages.isEmpty {
         let previous = library.readingPage(for: id).flatMap {
@@ -395,7 +407,7 @@ private struct ArtworkViewer: View {
         let data = try await session.client.image(at: original)
         try Task.checkCancellation()
         export = OriginalExport(
-          document: OriginalImage(data: data),
+          document: BinaryExportFile(data: data),
           type: UTType(filenameExtension: original.pathExtension) ?? .data,
           filename: "pixiv-\(artworkID)-p\(page + 1)")
         isExporting = true
@@ -406,26 +418,26 @@ private struct ArtworkViewer: View {
   }
 
   private struct OriginalExport {
-    let document: OriginalImage
+    let document: BinaryExportFile
     let type: UTType
     let filename: String
   }
+}
 
-  private struct OriginalImage: FileDocument {
-    static let readableContentTypes: [UTType] = [.data]
-    let data: Data
+struct BinaryExportFile: FileDocument {
+  static let readableContentTypes: [UTType] = [.data]
+  let data: Data
 
-    init(data: Data) { self.data = data }
+  init(data: Data) { self.data = data }
 
-    init(configuration: ReadConfiguration) throws {
-      guard let data = configuration.file.regularFileContents else {
-        throw CocoaError(.fileReadCorruptFile)
-      }
-      self.data = data
+  init(configuration: ReadConfiguration) throws {
+    guard let data = configuration.file.regularFileContents else {
+      throw CocoaError(.fileReadCorruptFile)
     }
+    self.data = data
+  }
 
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-      FileWrapper(regularFileWithContents: data)
-    }
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+    FileWrapper(regularFileWithContents: data)
   }
 }

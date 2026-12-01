@@ -31,7 +31,8 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 - 小说支持公开搜索和链接直达。登录后可浏览推荐、最新投稿、日周月榜、系列章节与收藏。
 - 小说阅读器提供目录、跳页、插图、进度记忆、本地书签、字号、行距和阅读主题。可保存正文到本地书库、导出 TXT，或从「文件」导入 TXT。正文可离线阅读，在线插图需要网络。
 - 漫画可按从左到右、从右到左或纵向滚动阅读，并在设备上记忆页码。登录后可打开漫画与小说系列目录，添加或取消追更，从追更列表打开最新章节。
-- 当前版本展示全年龄作品。动图播放、FANBOX、社区、批量下载和 Android 专属能力仍待移植。
+- Pixiv 动图支持按帧时长播放、变速、逐帧查看、标记、导出单帧，以及导出完整或片段 GIF。
+- 当前版本展示全年龄作品。动图 MP4 导出、FANBOX、社区、批量下载和 Android 专属能力仍待移植。
 
 ## 可选的 Pixiv 登录配置
 
@@ -53,5 +54,6 @@ PIXIV_CLIENT_HASH_SALT = …
 4. 如已配置 OAuth，在「我的」登录，检查私密收藏的新增、移除与退出。确认深色、大字体及横屏布局可用。
 5. 从「小说」打开本地书库并导入 TXT。打开阅读器，改变字号或主题，添加书签，再退出重开确认进度保留。有 Pixiv 登录时可进一步验证在线小说系列和收藏。
 6. 打开多页漫画，切换阅读方向，再关闭查看器并用「继续阅读」回到之前的页码。有 Pixiv 登录时可打开系列目录，在「我的 → 追更」检查添加与移除。
+7. 打开 Pixiv 动图，暂停并逐帧检查位置，导出单帧或 GIF 到「文件」。
 
-iOS 构建工作流位于 [ios.yml](../.github/workflows/ios.yml)。项目遵循仓库的 [GPL v2](../LICENSE)，随应用打包的字体使用 [SIL OFL 1.1](App/Fonts/OFL-Montserrat.txt)。
+iOS 构建工作流位于 [ios.yml](../.github/workflows/ios.yml)。项目遵循仓库的 [GPL v2](../LICENSE)，随应用打包的字体使用 [SIL OFL 1.1](App/Fonts/OFL-Montserrat.txt)，动图 ZIP 解包使用 MIT 许可的 [ZIPFoundation](App/Licenses/ZIPFoundation.txt)。
