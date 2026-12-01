@@ -9,12 +9,14 @@ struct DiscoverView: View {
     case recommendations = "推荐"
     case latestArt = "最新插画"
     case latestManga = "最新漫画"
+    case shaft = "Shaft"
 
-    var feed: ArtworkFeed {
+    var feed: ArtworkFeed? {
       switch self {
       case .recommendations: .recommendations
       case .latestArt: .latest(.illustration)
       case .latestManga: .latest(.manga)
+      case .shaft: nil
       }
     }
   }
@@ -30,11 +32,15 @@ struct DiscoverView: View {
       .frame(minHeight: 48)
       .padding(.horizontal, 20)
       .frame(maxWidth: 720)
-      if session.user == nil && section != .recommendations {
-        ShaftStatus(title: "登录后浏览最新投稿", icon: "person.crop.circle")
-          .frame(maxHeight: .infinity)
+      if let feed = section.feed {
+        if session.user == nil && section != .recommendations {
+          ShaftStatus(title: "登录后浏览最新投稿", icon: "person.crop.circle")
+            .frame(maxHeight: .infinity)
+        } else {
+          ArtworkFeedView(feed: feed, emptyMessage: "暂时没有作品。")
+        }
       } else {
-        ArtworkFeedView(feed: section.feed, emptyMessage: "暂时没有作品。")
+        ShaftDiscoveryView()
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)

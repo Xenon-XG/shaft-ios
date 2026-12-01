@@ -209,3 +209,34 @@ import Testing
   query.content = .novel
   _ = try await charts.feed(query)
 }
+
+@Test func shaftDiscoveryLoadsBothShelvesWithoutAccountStateAndKeepsOnlyValidArtworks() async throws {
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(url.path == "/compat/api/v1/discover")
+    #expect(url.query == nil)
+    #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
+    let body = #"""
+      {
+        "site":{"items":[
+          {"target_id":11,"bean":{"id":11,"title":"Site","x_restrict":0,"is_bookmarked":true,"image_urls":{"medium":"https://i.pximg.net/a.jpg"}}},
+          {"target_id":11,"bean":{"id":11,"title":"Duplicate","x_restrict":0,"image_urls":{"medium":"https://i.pximg.net/a.jpg"}}},
+          {"target_id":12,"bean":{"id":13,"title":"Wrong ID","x_restrict":0,"image_urls":{"medium":"https://i.pximg.net/b.jpg"}}}
+        ]},
+        "recent":{"items":[
+          {"target_id":17,"bean":{"id":17,"title":"Recent","x_restrict":0,"image_urls":{"medium":"https://i.pximg.net/c.jpg"}}},
+          {"target_id":18,"bean":{"id":18,"title":"Restricted","x_restrict":1,"image_urls":{"medium":"https://i.pximg.net/d.jpg"}}}
+        ]}
+      }
+      """#
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (Data(body.utf8), response)
+  }
+  let charts = try #require(ShaftCharts(endpoint: "https://example.test/compat/", client: client))
+  let overview = try await charts.discover()
+  #expect(overview.recommended.map(\.id) == [11])
+  #expect(overview.recommended.first?.isBookmarked == false)
+  #expect(overview.recent.map(\.id) == [17])
+}

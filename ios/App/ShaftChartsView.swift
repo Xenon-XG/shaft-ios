@@ -238,6 +238,96 @@ struct ShaftChartsView: View {
   }
 }
 
+struct ShaftDiscoveryView: View {
+  @AppStorage("shaftChartsEndpoint.v1") private var endpoint = ""
+
+  var body: some View {
+    if let charts = ShaftCharts(endpoint: endpoint) {
+      ShaftDiscoveryShelves(charts: charts).id(endpoint)
+    } else {
+      VStack(spacing: 12) {
+        ShaftStatus(
+          title: "设置 Shaft 榜单服务", icon: "server.rack",
+          message: "连接兼容的 HTTPS 服务后即可浏览站长推荐和实时热榜。")
+        NavigationLink("设置榜单服务") { ShaftChartsView() }
+          .frame(minHeight: 44)
+      }
+      .padding(20)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+}
+
+private struct ShaftDiscoveryShelves: View {
+  @Environment(AppPreferences.self) private var preferences
+  let charts: ShaftCharts
+  @State private var snapshot: ShaftDiscovery?
+  @State private var failure: String?
+  @State private var loading = false
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 20) {
+        if let failure {
+          ShaftStatus(title: "Shaft 发现加载失败", icon: "wifi.exclamationmark", message: failure) {
+            Task { await load() }
+          }
+        } else if snapshot == nil {
+          ProgressView("加载 Shaft 推荐…").frame(maxWidth: .infinity, minHeight: 200)
+        }
+        if let snapshot {
+          shelf("站长推荐", artworks: snapshot.recommended, chart: .trending)
+          shelf("实时热榜", artworks: snapshot.recent, chart: .recent)
+        }
+      }
+      .padding(20)
+      .frame(maxWidth: 720, alignment: .leading)
+      .frame(maxWidth: .infinity)
+    }
+    .task { await load() }
+    .refreshable { await load() }
+  }
+
+  private func shelf(
+    _ title: String, artworks: [Artwork], chart: ShaftChartQuery.Chart
+  ) -> some View {
+    let works = Array(artworks.lazy.filter { preferences.filter.allows($0) }.prefix(6))
+    var query = ShaftChartQuery()
+    query.chart = chart
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+        Spacer()
+        NavigationLink {
+          ShaftChartsView(query: query)
+        } label: {
+          Text("查看全部").frame(minHeight: 44)
+        }
+        .accessibilityLabel("查看全部\(title)")
+      }
+      if works.isEmpty {
+        Text("暂无符合筛选条件的作品。").font(.subheadline).foregroundStyle(.secondary)
+      } else {
+        ArtworkGrid(artworks: works)
+      }
+    }
+  }
+
+  private func load() async {
+    guard !loading else { return }
+    loading = true
+    failure = nil
+    defer { loading = false }
+    do {
+      let loaded = try await charts.discover()
+      try Task.checkCancellation()
+      snapshot = loaded
+    } catch {
+      if !Task.isCancelled { failure = error.localizedDescription }
+    }
+  }
+}
+
 private struct ShaftChartRow: View {
   @Environment(\.openWorkInSplitPane) private var openWork
   let entry: ShaftChartEntry

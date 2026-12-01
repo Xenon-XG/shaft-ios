@@ -122,6 +122,11 @@ public struct ShaftChartEntry: Identifiable, Sendable {
   public let count: Int
 }
 
+public struct ShaftDiscovery: Sendable {
+  public let recommended: [Artwork]
+  public let recent: [Artwork]
+}
+
 public struct ShaftCharts: Sendable {
   private let endpoint: URL
   private let client: PixivClient
@@ -172,6 +177,21 @@ public struct ShaftCharts: Sendable {
     return FeedBatch(items: items, next: nextPage(next, current: url, first: first))
   }
 
+  public func discover() async throws -> ShaftDiscovery {
+    let (data, _, _) = try await fetchPage(path: "/api/v1/discover", parameters: [], cursor: nil)
+    let result: DiscoveryResponse = try client.decode(data)
+    let query = ShaftChartQuery()
+    func artworks(in shelf: DiscoveryResponse.Shelf?) -> [Artwork] {
+      var seen = Set<Int64>()
+      return (shelf?.items ?? []).compactMap { item in
+        guard case .artwork(let artwork) = item.entry(for: query)?.work,
+          seen.insert(artwork.id).inserted else { return nil }
+        return artwork
+      }
+    }
+    return ShaftDiscovery(recommended: artworks(in: result.site), recent: artworks(in: result.recent))
+  }
+
   public func periods(
     _ period: ShaftChartPeriod, content: ShaftChartQuery.Content
   ) async throws -> [ShaftChartPeriodBucket] {
@@ -209,7 +229,9 @@ public struct ShaftCharts: Sendable {
       throw PixivError.invalidURL
     }
     parts.percentEncodedPath += path
-    parts.queryItems = parameters.map { URLQueryItem(name: $0.0, value: $0.1) }
+    if !parameters.isEmpty {
+      parts.queryItems = parameters.map { URLQueryItem(name: $0.0, value: $0.1) }
+    }
     guard let first = parts.url else { throw PixivError.invalidURL }
     let url: URL
     if let cursor {
@@ -297,6 +319,15 @@ public struct ShaftChartTag: Decodable, Identifiable, Sendable {
 private struct ChartTagResponse: Decodable {
   let tags: [ShaftChartTag]?
   let next_url: URL?
+}
+
+private struct DiscoveryResponse: Decodable {
+  struct Shelf: Decodable {
+    let items: [ChartResponse.Entry]?
+  }
+
+  let site: Shelf?
+  let recent: Shelf?
 }
 
 private struct ChartPeriodResponse: Decodable {
