@@ -49,7 +49,7 @@
     {
       let size = tileSize
       let inputArray = try MLMultiArray(
-        shape: [3, NSNumber(value: size), NSNumber(value: size)], dataType: .float32)
+        shape: [1, 3, NSNumber(value: size), NSNumber(value: size)], dataType: .float32)
       let features = try MLDictionaryFeatureProvider(dictionary: ["data": inputArray])
       var result = Bitmap(width: input.width * 2, height: input.height * 2)
       for y in Swift.stride(from: 0, to: input.height, by: stride) {
@@ -59,7 +59,8 @@
             fill(inputArray, from: input, x: x, y: y)
             let prediction = try model.prediction(from: features)
             guard let values = prediction.featureValue(for: "output")?.multiArrayValue,
-              values.dataType == .float32, values.shape.map(\.intValue) == [3, size * 2, size * 2]
+              values.dataType == .float32,
+              values.shape.map(\.intValue) == [1, 3, size * 2, size * 2]
             else { throw UpscaleError.invalidPrediction }
             stitch(
               values, into: &result, source: input, x: x, y: y,
@@ -79,11 +80,11 @@
         for col in 0..<tileSize {
           let inputCol = min(max(0, x + col - margin), bitmap.width - 1)
           let pixel = (inputRow * bitmap.width + inputCol) * 4
-          let inputIndex = row * stride[1] + col * stride[2]
+          let inputIndex = row * stride[2] + col * stride[3]
           let alpha = Float(bitmap.bytes[pixel + 3])
           let reciprocal = alpha > 0 ? 1 / alpha : 0
           for channel in 0..<3 {
-            values[inputIndex + channel * stride[0]] =
+            values[inputIndex + channel * stride[1]] =
               Float(bitmap.bytes[pixel + channel]) * reciprocal
           }
         }
@@ -101,10 +102,10 @@
         for col in 0..<(columns * 2) {
           let original = (((y + row / 2) * source.width) + x + col / 2) * 4
           let pixel = (((y * 2 + row) * output.width) + x * 2 + col) * 4
-          let sample = (row + halo) * stride[1] + (col + halo) * stride[2]
+          let sample = (row + halo) * stride[2] + (col + halo) * stride[3]
           let alpha = source.bytes[original + 3]
           for channel in 0..<3 {
-            let value = values[sample + channel * stride[0]]
+            let value = values[sample + channel * stride[1]]
             let color = value.isFinite ? min(max(0, value), 1) : 0
             output.bytes[pixel + channel] = UInt8((color * Float(alpha)).rounded())
           }

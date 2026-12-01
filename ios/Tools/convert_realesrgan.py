@@ -21,8 +21,8 @@ def read_array(stream, count, dtype):
 
 def convert(parameters, weights, output):
     network = NeuralNetworkBuilder(
-        [("data", datatypes.Array(3, TILE, TILE))],
-        [("output", datatypes.Array(3, TILE * 2, TILE * 2))],
+        [("data", datatypes.Array(1, 3, TILE, TILE))],
+        [("output", datatypes.Array(1, 3, TILE * 2, TILE * 2))],
         disable_rank5_shape_mapping=True,
         use_float_arraytype=True,
     )
