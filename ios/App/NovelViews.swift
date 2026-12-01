@@ -113,9 +113,18 @@ struct NovelFeedView: View {
   let emptyMessage: String
   var contentRevision = 0
 
+  private var searchFilter: ContentFilter {
+    var filter = preferences.filter
+    if case .search(_, let options) = feed, let visibility = options.aiVisibility {
+      filter.aiVisibility = visibility
+    }
+    return filter
+  }
+
   var body: some View {
     let key = feed.snapshotKey(accountID: session.user?.id)
     let revision = session.revision
+    let filter = searchFilter
     PagedFeedView(
       feed: feed, emptyMessage: emptyMessage,
       contentRevision: contentRevision &+ preferences.filterRevision,
@@ -123,7 +132,7 @@ struct NovelFeedView: View {
       snapshot: key.map { key in
         {
           let cached: [Novel] = await session.snapshots.load(for: key)
-          return cached.filter { preferences.filter.allows($0) }
+          return cached.filter { filter.allows($0) }
         }
       },
       loadPage: { feed, cursor, access in
@@ -131,7 +140,7 @@ struct NovelFeedView: View {
         if cursor == nil, let key, session.revision == revision, !Task.isCancelled {
           await session.snapshots.save(page.items, for: key)
         }
-        return page.filtering { preferences.filter.allows($0) }
+        return page.filtering { filter.allows($0) }
       }
     ) { novels in
       NovelList(novels: novels)

@@ -5,7 +5,7 @@ extension PixivClient {
     _ feed: NovelFeed, cursor: PageCursor? = nil, access: PixivAccess? = nil
   ) async throws -> FeedBatch<Novel> {
     guard let access else {
-      if case .search(let word, let options) = feed {
+      if case .search(let word, let options) = feed, options.sort != .popularPreview {
         return try await searchWebNovels(word, options: options, cursor: cursor)
       }
       throw PixivError.authenticationRequired
@@ -76,7 +76,7 @@ extension PixivClient {
     case .ranking(let mode, let date):
       return ("/v1/novel/ranking", rankingParameters(mode: mode.appMode, date: date))
     case .search(let word, let options):
-      return ("/v1/search/novel", options.appParameters(word: word, novel: true))
+      return (options.appPath(novel: true), options.appParameters(word: word, novel: true))
     case .bookmarks(let id, let isPrivate, let tag):
       var parameters = [
         ("filter", "for_ios"), ("user_id", String(id)),
@@ -98,7 +98,7 @@ extension PixivClient {
   ) async throws -> FeedBatch<Novel> {
     let page = try webPage(cursor)
     let result: WebNovels = try await webBody(
-      "/ajax/search/novels/\(Self.encode(word))",
+      "/ajax/search/novels/\(Self.encode(options.taggedWord(word)))",
       parameters: options.webParameters(word: word, page: page, novel: true))
     let section = result.novel
     let lastPage = section.lastPage ?? ((max(section.total ?? 0, 1) - 1) / 60 + 1)

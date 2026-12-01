@@ -55,6 +55,7 @@ private struct SearchFiltersSheet: View {
             Text("最新优先").tag(SearchOptions.Sort.newest)
             Text("最早优先").tag(SearchOptions.Sort.oldest)
             if session.user != nil {
+              Text("人气预览").tag(SearchOptions.Sort.popularPreview)
               Text("人气（Pixiv 会员）").tag(SearchOptions.Sort.popular)
               if !novel {
                 Text("男性用户人气（Pixiv 会员）").tag(SearchOptions.Sort.popularMale)
@@ -86,6 +87,12 @@ private struct SearchFiltersSheet: View {
         }
         Section("收藏数") {
           RangeFields(bounds: $draft.bookmarks)
+          Picker("收藏量标签", selection: $draft.bookmarkTagMinimum) {
+            Text("不限").tag(nil as Int?)
+            ForEach([100, 300, 500, 1_000, 5_000, 10_000], id: \.self) { minimum in
+              Text("\(minimum.formatted()) 收藏").tag(Optional(minimum))
+            }
+          }
           if session.user != nil {
             Toggle("隐藏已收藏作品", isOn: $draft.hideBookmarked)
           }
@@ -101,8 +108,14 @@ private struct SearchFiltersSheet: View {
             }
           }
         }
-        if session.user != nil {
-          Section {
+        Section("内容") {
+          Picker("AI 作品", selection: $draft.aiVisibility) {
+            Text("跟随设置").tag(nil as ContentFilter.AIVisibility?)
+            Text("不限").tag(Optional(ContentFilter.AIVisibility.all))
+            Text("隐藏 AI").tag(Optional(ContentFilter.AIVisibility.exclude))
+            Text("仅显示 AI").tag(Optional(ContentFilter.AIVisibility.only))
+          }
+          if session.user != nil {
             Toggle("隐藏可能违反 Pixiv 方针的作品", isOn: $draft.hidePotentialViolations)
           }
         }

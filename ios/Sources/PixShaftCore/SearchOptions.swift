@@ -4,6 +4,7 @@ public struct SearchOptions: Hashable, Sendable {
   public enum Sort: String, CaseIterable, Sendable {
     case newest = "date_desc"
     case oldest = "date_asc"
+    case popularPreview = "popular_preview"
     case popular = "popular_desc"
     case popularMale = "popular_male_desc"
     case popularFemale = "popular_female_desc"
@@ -12,7 +13,7 @@ public struct SearchOptions: Hashable, Sendable {
       switch self {
       case .newest: "date_d"
       case .oldest: "date"
-      case .popular: "popular_d"
+      case .popularPreview, .popular: "popular_d"
       case .popularMale: "popular_male_d"
       case .popularFemale: "popular_female_d"
       }
@@ -82,6 +83,8 @@ public struct SearchOptions: Hashable, Sendable {
   public var startDate: String?
   public var endDate: String?
   public var bookmarks = Bounds()
+  public var bookmarkTagMinimum: Int?
+  public var aiVisibility: ContentFilter.AIVisibility?
   public var language: String?
   public var hideBookmarked = false
   public var hidePotentialViolations = false
@@ -100,11 +103,23 @@ public struct SearchOptions: Hashable, Sendable {
 
   public init() {}
 
+  func taggedWord(_ word: String) -> String {
+    guard let bookmarkTagMinimum, bookmarkTagMinimum > 0 else { return word }
+    return word + " \(bookmarkTagMinimum)users入り"
+  }
+
+  func appPath(novel: Bool) -> String {
+    "/v1/search/" + (sort == .popularPreview ? "popular-preview/" : "")
+      + (novel ? "novel" : "illust")
+  }
+
   func appParameters(word: String, novel: Bool) -> [(String, String)] {
     var query = [
-      ("filter", "for_ios"), ("word", word), ("sort", sort.rawValue),
+      ("filter", "for_ios"), ("word", taggedWord(word)),
       ("include_translated_tag_results", "true"), ("merge_plain_keyword_results", "true"),
     ]
+    if sort != .popularPreview { query.append(("sort", sort.rawValue)) }
+    if aiVisibility == .exclude { query.append(("search_ai_type", "1")) }
     if match != .partialTag || novel { query.append(("search_target", match.rawValue)) }
     if let startDate { query.append(("start_date", startDate)) }
     if let endDate { query.append(("end_date", endDate)) }
@@ -128,9 +143,10 @@ public struct SearchOptions: Hashable, Sendable {
 
   func webParameters(word: String, page: Int, novel: Bool) -> [(String, String)] {
     var query = [
-      ("word", word), ("p", String(page)), ("mode", "safe"),
+      ("word", taggedWord(word)), ("p", String(page)), ("mode", "safe"),
       ("order", sort.webValue), ("s_mode", match.webValue),
     ]
+    if aiVisibility == .exclude { query.append(("ai_type", "1")) }
     if let startDate { query.append(("scd", startDate)) }
     if let endDate { query.append(("ecd", endDate)) }
     query += bookmarks.parameters("blt", "bgt")

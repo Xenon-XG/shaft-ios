@@ -102,3 +102,32 @@ import Testing
   let items = URLComponents(url: ranking, resolvingAgainstBaseURL: false)?.queryItems ?? []
   #expect(items.contains(URLQueryItem(name: "date", value: "20250103")))
 }
+
+@Test func popularPreviewsUseThePixivPreviewEndpointAndSearchFilters() async throws {
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    #expect(params.contains(URLQueryItem(name: "word", value: "猫 1000users入り")))
+    #expect(params.contains(URLQueryItem(name: "search_ai_type", value: "1")))
+    #expect(!params.contains { $0.name == "sort" })
+    let body: String
+    switch url.path {
+    case "/v1/search/popular-preview/illust": body = #"{"illusts":[]}"#
+    case "/v1/search/popular-preview/novel": body = #"{"novels":[]}"#
+    default: throw URLError(.unsupportedURL)
+    }
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (Data(body.utf8), response)
+  }
+  let access = PixivAccess(token: "fake-token", clientTime: "time", clientHash: "hash")
+  var options = SearchOptions()
+  options.sort = .popularPreview
+  options.bookmarkTagMinimum = 1_000
+  options.aiVisibility = .exclude
+  _ = try await client.feed(.search("猫", options: options), access: access)
+  _ = try await client.novels(.search("猫", options: options), access: access)
+  await #expect(throws: PixivError.authenticationRequired) {
+    try await client.feed(.search("猫", options: options))
+  }
+}

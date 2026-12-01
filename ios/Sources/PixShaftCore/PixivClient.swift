@@ -75,6 +75,7 @@ public struct PixivClient: Sendable {
       case .ranking(let mode, let category, let date):
         return try await webRanking(mode, category: category, date: date, cursor: cursor)
       case .search(let word, let category, let options):
+        guard options.sort != .popularPreview else { throw PixivError.authenticationRequired }
         return try await webSearch(word, options: options.using(category: category), cursor: cursor)
       case .latest, .bookmarks, .creator, .following, .related:
         throw PixivError.authenticationRequired
@@ -205,7 +206,7 @@ public struct PixivClient: Sendable {
       return ("/v1/illust/ranking", rankingParameters(mode: mode.appMode + suffix, date: date))
     case .search(let word, let category, let options):
       return (
-        "/v1/search/illust",
+        options.appPath(novel: false),
         options.using(category: category).appParameters(word: word, novel: false)
       )
     case .bookmarks(let id, let isPrivate, let tag):
@@ -256,7 +257,7 @@ public struct PixivClient: Sendable {
   ) async throws -> ArtworkBatch {
     let page = try webPage(cursor)
     let result: WebSearch = try await webBody(
-      "/ajax/search/artworks/\(Self.encode(word))",
+      "/ajax/search/artworks/\(Self.encode(options.taggedWord(word)))",
       parameters: options.webParameters(word: word, page: page, novel: false)
     )
     guard let results = result.results else { throw PixivError.unexpectedResponse }

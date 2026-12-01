@@ -9,7 +9,8 @@ extension ArtworkFeed {
       return PixivClient.url("www.pixiv.net", path: "/ranking.php", parameters: parameters)
     case .search(let word, let category, let options):
       let route = options.media == .manga || category == .manga ? "manga" : "artworks"
-      return PixivClient.url("www.pixiv.net", path: "/tags/\(PixivClient.encode(word))/\(route)")
+      return PixivClient.url(
+        "www.pixiv.net", path: "/tags/\(PixivClient.encode(options.taggedWord(word)))/\(route)")
     default:
       return nil
     }
@@ -19,8 +20,9 @@ extension ArtworkFeed {
 extension NovelFeed {
   public var pixivWebURL: URL? {
     switch self {
-    case .search(let word, _):
-      PixivClient.url("www.pixiv.net", path: "/tags/\(PixivClient.encode(word))/novels")
+    case .search(let word, let options):
+      PixivClient.url(
+        "www.pixiv.net", path: "/tags/\(PixivClient.encode(options.taggedWord(word)))/novels")
     default:
       nil
     }
