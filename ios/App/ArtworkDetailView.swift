@@ -268,9 +268,7 @@ struct ArtworkDetailView: View {
           .textSelection(.enabled)
       }
       if !item.tags.isEmpty {
-        Text(item.tags.map { "#\($0)" }.joined(separator: "  "))
-          .font(.subheadline)
-          .foregroundStyle(ShaftTheme.muted)
+        WorkTagsView(tags: item.tags)
       }
       Link(destination: item.pixivURL) {
         Label("在 Pixiv 打开", systemImage: "arrow.up.right")

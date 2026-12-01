@@ -17,6 +17,12 @@ struct ArtistProfileView: View {
   @State private var updating = false
   @State private var works: ArtistWorks = .illustrations
   @State private var retry = 0
+  @State private var openExtra: Extra?
+
+  private enum Extra: String, Identifiable {
+    case mangaSeries, novelSeries, artworkBookmarks, novelBookmarks
+    var id: Self { self }
+  }
 
   private enum ArtistWorks: String, CaseIterable {
     case illustrations = "插画"
@@ -69,6 +75,26 @@ struct ArtistProfileView: View {
       Text(actionError ?? "")
     }
     .task(id: LoadKey(session: session.revision, retry: retry)) { await load() }
+    .navigationDestination(item: $openExtra) { extra in
+      switch extra {
+      case .mangaSeries:
+        ArtistSeriesView(query: ArtistSeriesQuery(artistID: route.id, kind: .manga))
+      case .novelSeries:
+        ArtistSeriesView(query: ArtistSeriesQuery(artistID: route.id, kind: .novel))
+      case .artworkBookmarks:
+        ArtworkFeedView(
+          feed: .bookmarks(userID: route.id, isPrivate: false),
+          emptyMessage: "这位画师没有公开收藏的作品。"
+        )
+        .navigationTitle("公开作品收藏")
+      case .novelBookmarks:
+        NovelFeedView(
+          feed: .bookmarks(userID: route.id, isPrivate: false),
+          emptyMessage: "这位画师没有公开收藏的小说。"
+        )
+        .navigationTitle("公开小说收藏")
+      }
+    }
   }
 
   private func card(_ profile: ArtistProfile) -> some View {
@@ -144,6 +170,14 @@ struct ArtistProfileView: View {
         ArtistListScreen(title: "粉丝", feed: .followers(route.id))
       } label: {
         Text("粉丝").frame(minHeight: 48)
+      }
+      Menu {
+        Button("漫画系列") { openExtra = .mangaSeries }
+        Button("小说系列") { openExtra = .novelSeries }
+        Button("公开作品收藏") { openExtra = .artworkBookmarks }
+        Button("公开小说收藏") { openExtra = .novelBookmarks }
+      } label: {
+        Label("更多画师内容", systemImage: "ellipsis.circle").frame(minHeight: 48)
       }
     }
     Link(destination: Artist.pixivURL(id: route.id)) {
@@ -363,5 +397,46 @@ struct FollowingWorksView: View {
     }
     .background(ShaftTheme.background)
     .navigationTitle("关注动态")
+  }
+}
+
+private struct ArtistSeriesView: View {
+  @Environment(SessionStore.self) private var session
+  let query: ArtistSeriesQuery
+
+  var body: some View {
+    PagedFeedView(
+      feed: query, emptyMessage: "这位画师暂时没有系列。", loadPage: session.client.artistSeries
+    ) { entries in
+      LazyVStack(spacing: 10) {
+        ForEach(entries) { entry in
+          NavigationLink(
+            value: SeriesRoute(kind: query.kind, series: entry.series, creatorID: query.artistID)
+          ) {
+            HStack(spacing: 14) {
+              if let cover = entry.cover {
+                PixivImage(url: cover, maxPixels: 144, label: "", contentMode: .fill)
+                  .frame(width: 64, height: 64)
+                  .clipShape(RoundedRectangle(cornerRadius: 10))
+                  .accessibilityHidden(true)
+              }
+              VStack(alignment: .leading, spacing: 4) {
+                Text(entry.series.title).font(.headline)
+                if let count = entry.count {
+                  Text("\(count) 篇").font(.footnote).foregroundStyle(.secondary)
+                }
+              }
+              Spacer()
+            }
+            .padding(12)
+            .frame(minHeight: 58)
+            .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        }
+      }
+    }
+    .navigationTitle(query.kind == .manga ? "漫画系列" : "小说系列")
   }
 }

@@ -8,6 +8,12 @@ struct DownloadsView: View {
   @State private var deleting: ArtworkDownload?
   @State private var presentation: Presentation?
   @State private var error: String?
+  @State private var selectedOption: Option?
+
+  private enum Option: String, Identifiable {
+    case export, aria2
+    var id: Self { self }
+  }
 
   private struct Presentation: Identifiable {
     let id = UUID()
@@ -39,9 +45,9 @@ struct DownloadsView: View {
       if !store.downloads.isEmpty {
         ToolbarItem(placement: .topBarTrailing) {
           Menu {
-            NavigationLink("发送到 aria2") { Aria2View() }
+            Button("发送到 aria2") { selectedOption = .aria2 }
             if store.downloads.contains(where: { $0.status == .complete }) {
-              NavigationLink("批量导出") { DownloadExportView() }
+              Button("批量导出") { selectedOption = .export }
             }
           } label: {
             Label("下载选项", systemImage: "ellipsis.circle")
@@ -50,6 +56,12 @@ struct DownloadsView: View {
       }
     }
     .task { await store.start() }
+    .navigationDestination(item: $selectedOption) { option in
+      switch option {
+      case .export: DownloadExportView()
+      case .aria2: Aria2View()
+      }
+    }
     .sheet(item: $presentation) { presentation in
       if presentation.share {
         DownloadsShareSheet(files: presentation.files)

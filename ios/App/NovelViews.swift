@@ -222,9 +222,7 @@ struct NovelDetailView: View {
               .textSelection(.enabled)
           }
           if !novel.tags.isEmpty {
-            Text(novel.tags.map { "#\($0)" }.joined(separator: "  "))
-              .font(.subheadline)
-              .foregroundStyle(ShaftTheme.muted)
+            WorkTagsView(tags: novel.tags, novel: true)
           }
           if let series = novel.series {
             NavigationLink(value: SeriesRoute(kind: .novel, series: series)) {

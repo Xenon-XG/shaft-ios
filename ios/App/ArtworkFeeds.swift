@@ -406,3 +406,62 @@ private struct ArtworkCard: View {
     .accessibilityElement(children: .combine)
   }
 }
+
+struct WorkTagsView: View {
+  @Environment(SearchLibrary.self) private var history
+  let tags: [String]
+  var novel = false
+
+  private var scope: SearchScope { novel ? .novel : .artwork }
+
+  var body: some View {
+    ScrollView(.horizontal) {
+      HStack(spacing: 8) {
+        ForEach(tags.indices, id: \.self) { index in
+          let tag = tags[index]
+          NavigationLink {
+            search(tag).navigationTitle("#" + tag)
+          } label: {
+            Text("#" + tag)
+              .font(.subheadline)
+              .lineLimit(1)
+              .padding(.horizontal, 12)
+              .frame(minHeight: 44)
+              .background(ShaftTheme.surface, in: Capsule())
+          }
+          .buttonStyle(.plain)
+          .contextMenu {
+            let stored = history.entries(in: scope).first { $0.text == tag }
+            Button(stored?.pinned == true ? "取消固定搜索" : "固定到搜索历史") {
+              if let stored {
+                history.togglePin(stored, in: scope)
+              } else {
+                history.record(tag, in: scope)
+                if let added = history.entries(in: scope).first(where: { $0.text == tag }) {
+                  history.togglePin(added, in: scope)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    .scrollIndicators(.hidden)
+  }
+
+  @ViewBuilder
+  private func search(_ tag: String) -> some View {
+    let options = exactTagOptions
+    if novel {
+      NovelFeedView(feed: .search(tag, options: options), emptyMessage: "没有带此标签的小说。")
+    } else {
+      ArtworkFeedView(feed: .search(tag, options: options), emptyMessage: "没有带此标签的作品。")
+    }
+  }
+
+  private var exactTagOptions: SearchOptions {
+    var settings = SearchOptions()
+    settings.match = .exactTag
+    return settings
+  }
+}

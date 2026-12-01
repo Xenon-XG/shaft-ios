@@ -118,3 +118,35 @@ private func seriesClient() -> PixivClient {
     return (Data(text.utf8), response)
   }
 }
+
+@Test func artistSeriesUsesTheCorrectCollectionsAndRequiresAnAccount() async throws {
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(url.query == "user_id=44")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fake-token")
+    let body: String
+    switch url.path {
+    case "/v1/user/illust-series":
+      body =
+        #"{"illust_series_details":[{"id":7,"title":"Manga","series_work_count":2,"cover_image_urls":{"medium":"https://i.pximg.net/cover.jpg"}}]}"#
+    case "/v1/user/novel-series":
+      body = #"{"novel_series_details":[{"id":8,"title":"Novel","content_count":3}]}"#
+    default: throw URLError(.unsupportedURL)
+    }
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (Data(body.utf8), response)
+  }
+  let access = PixivAccess(token: "fake-token", clientTime: "time", clientHash: "hash")
+  let mangaQuery = ArtistSeriesQuery(artistID: 44, kind: .manga)
+  await #expect(throws: PixivError.authenticationRequired) {
+    try await client.artistSeries(mangaQuery)
+  }
+  let manga = try await client.artistSeries(mangaQuery, access: access)
+  let novel = try await client.artistSeries(
+    ArtistSeriesQuery(artistID: 44, kind: .novel), access: access)
+  #expect(manga.items.first?.series.title == "Manga")
+  #expect(manga.items.first?.cover?.lastPathComponent == "cover.jpg")
+  #expect(novel.items.first?.series.id == 8)
+  #expect(novel.items.first?.count == 3)
+}
