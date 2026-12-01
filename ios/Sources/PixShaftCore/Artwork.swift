@@ -14,6 +14,7 @@ public struct Artwork: Codable, Hashable, Identifiable, Sendable {
   public let creatorID: Int64?
   public let series: WorkSeries?
   public let isAI: Bool?
+  public internal(set) var tagTranslations: [String: [String]]? = nil
 
   public var pixivURL: URL {
     URL(string: "https://www.pixiv.net/artworks/\(id)")!
@@ -135,7 +136,6 @@ struct AppArtwork: Decodable {
     let id: WireID?
     let name: String?
   }
-  struct Tag: Decodable { let name: String }
   struct Images: Decodable {
     let square_medium: URL?
     let medium: URL?
@@ -154,7 +154,7 @@ struct AppArtwork: Decodable {
   let user: Creator?
   let image_urls: Images?
   let caption: String?
-  let tags: [Tag]?
+  let tags: [AppWorkTag]?
   let width: Int?
   let height: Int?
   let page_count: Int?
@@ -193,12 +193,12 @@ struct AppArtwork: Decodable {
     return Artwork(
       id: id, title: title, creator: user?.name ?? "", thumbnail: thumbnail,
       pages: pages, pageCount: max(page_count ?? 1, pages.count),
-      caption: caption ?? "", tags: tags?.map(\.name) ?? [],
+      caption: caption ?? "", tags: tags?.compactMap(\.name) ?? [],
       isBookmarked: bookmark ?? is_bookmarked ?? false,
       kind: type.flatMap(ArtworkKind.init(rawValue:)),
       creatorID: user?.id?.value,
       series: series.flatMap { $0.id > 0 && !$0.title.isEmpty ? $0 : nil },
-      isAI: illust_ai_type.map { $0 == 2 })
+      isAI: illust_ai_type.map { $0 == 2 }, tagTranslations: AppWorkTag.translations(tags))
   }
 }
 
@@ -315,11 +315,6 @@ struct WebPage: Decodable {
 }
 
 struct WebDetail: Decodable {
-  struct Tags: Decodable {
-    struct Tag: Decodable { let tag: String }
-    let tags: [Tag]
-  }
-
   let illustTitle: String
   let userName: String?
   let userId: WireID?
@@ -332,7 +327,7 @@ struct WebDetail: Decodable {
   let width: Int?
   let height: Int?
   let urls: WebPage.Images?
-  let tags: Tags?
+  let tags: WebWorkTags?
 
   func artwork(id: Int64) -> Artwork? {
     guard xRestrict == 0, (sl ?? 0) <= 4,
@@ -343,6 +338,7 @@ struct WebDetail: Decodable {
       pages: [page], pageCount: max(1, pageCount ?? 1),
       caption: description ?? "", tags: tags?.tags.map(\.tag) ?? [],
       isBookmarked: false, kind: ArtworkKind(webType: illustType),
-      creatorID: userId?.value, series: nil, isAI: aiType.map { $0 == 2 })
+      creatorID: userId?.value, series: nil, isAI: aiType.map { $0 == 2 },
+      tagTranslations: tags?.translations)
   }
 }

@@ -237,7 +237,7 @@ struct NovelDetailView: View {
               .textSelection(.enabled)
           }
           if !novel.tags.isEmpty {
-            WorkTagsView(tags: novel.tags, novel: true)
+            WorkTagsView(tags: novel.tags, translations: novel.tagTranslations, novel: true)
           }
           if let series = novel.series {
             NavigationLink(value: SeriesRoute(kind: .novel, series: series)) {
@@ -363,7 +363,9 @@ struct NovelDetailView: View {
           .disabled(updatingBookmark)
         }
         if let change { ChangeIndicator(change: change) }
-        BookmarkEditorButton(content: .novel, id: id, workTags: novel.tags) {
+        BookmarkEditorButton(
+          content: .novel, id: id, workTags: novel.tags, translations: novel.tagTranslations
+        ) {
           bookmark = true
         }
       }

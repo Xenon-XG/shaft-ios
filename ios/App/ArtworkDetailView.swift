@@ -256,7 +256,9 @@ struct ArtworkDetailView: View {
         }
       }
       if session.user != nil {
-        BookmarkEditorButton(content: .artwork, id: item.id, workTags: item.tags) {
+        BookmarkEditorButton(
+          content: .artwork, id: item.id, workTags: item.tags, translations: item.tagTranslations
+        ) {
           isBookmarked = true
         }
         NavigationLink(value: CommentRoute(work: .illustration(item.id))) {
@@ -276,7 +278,7 @@ struct ArtworkDetailView: View {
           .textSelection(.enabled)
       }
       if !item.tags.isEmpty {
-        WorkTagsView(tags: item.tags)
+        WorkTagsView(tags: item.tags, translations: item.tagTranslations)
       }
       Link(destination: item.pixivURL) {
         Label("在 Pixiv 打开", systemImage: "arrow.up.right")

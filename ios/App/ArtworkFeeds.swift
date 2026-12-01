@@ -445,12 +445,40 @@ private struct ArtworkCard: View {
 
 struct WorkTagsView: View {
   @Environment(SearchLibrary.self) private var history
+  @Environment(TagSynonymStore.self) private var synonyms
   let tags: [String]
+  var translations: [String: [String]]? = nil
   var novel = false
 
   private var scope: SearchScope { novel ? .novel : .artwork }
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      tagLinks
+      let matched = synonyms.matches(tags: tags, translations: translations)
+      if !matched.isEmpty {
+        DisclosureGroup("同义标签") {
+          VStack(alignment: .leading, spacing: 12) {
+            ForEach(matched) { target in
+              VStack(alignment: .leading, spacing: 4) {
+                NavigationLink(target.name) { search(target.name).navigationTitle(target.name) }
+                  .font(.subheadline.weight(.semibold))
+                ForEach(target.synonyms) { alias in
+                  Text(alias.remark.map { "\(alias.name) · \($0)" } ?? alias.name)
+                    .font(.caption).foregroundStyle(ShaftTheme.muted)
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+            }
+          }
+          .padding(.top, 8)
+        }
+        .font(.subheadline)
+      }
+    }
+  }
+
+  private var tagLinks: some View {
     ScrollView(.horizontal) {
       HStack(spacing: 8) {
         ForEach(tags.indices, id: \.self) { index in

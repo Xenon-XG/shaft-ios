@@ -12,6 +12,7 @@ struct PixShaftApp: App {
   @State private var downloads = DownloadStore()
   @State private var searches = SearchLibrary()
   @State private var pinnedArtists = PinnedArtistStore()
+  @State private var synonyms = TagSynonymStore()
   @State private var preferences = AppPreferences()
   @State private var link: PixivWorkLink?
 
@@ -57,7 +58,11 @@ struct PixShaftApp: App {
       .environment(downloads)
       .environment(searches)
       .environment(pinnedArtists)
+      .environment(synonyms)
       .environment(preferences)
+      .task(id: synonyms.enabled) {
+        if synonyms.enabled { await synonyms.load() }
+      }
       .task {
         downloads.imageRoute = preferences.imageRoute
         session.startChangeSync()

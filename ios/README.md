@@ -42,6 +42,7 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 - FANBOX 支持无需登录的创作者推荐、主页查询、公开投稿列表和赞助方案。公开投稿可在应用内阅读正文、图片、附件链接和服务端提供的评论。遇到赞助限制或接口暂时无法提供正文时可打开官方页面。pixiv COMIC 登录后提供首页推荐和近期更新，阅读入口打开官方页面。
 - 登录后可保存多个 Pixiv 账号，在「我的 → 账号管理」切换或移除；访客模式可保留已添加的账号。登录后可浏览 Pixiv 通知、展开分组和按分类查看公告。应用可直接打开 `pixshaft://illusts/作品ID`、`pixshaft://novels/小说ID` 和 `pixshaft://users/画师ID` 链接。
 - 设置支持系统/浅色/深色外观、四种主题色、iPad 横屏双栏、AI 作品筛选和屏蔽标签、画师或单件作品。屏蔽列表可用 JSON 导出和合并，支持 Android Shaft 备份。应用锁使用设备的面容、指纹或密码验证。网络设置包括 DNS、Pixiv、图片下载和 FANBOX 检查，可选官方图片来源、三个镜像或自定义 HTTPS 反代。
+- 「设置 → 同义词词典」提供原版的 Google Play 词典，可编辑目标标签、同义词和备注，也可导入或导出兼容 Android Shaft 的 `Shaft-SynonymDict.json`。启用后，作品详情和收藏编辑会匹配作品的原文与译文标签。
 - 「设置 → 备份与恢复」可导出本地 JSON 或将 gzip 备份传到自己配置的 HTTPS WebDAV，随后从文件或 WebDAV 列表恢复。备份包括外观、屏蔽、搜索、置顶画师和可选的浏览记录。可读取 Android Shaft 的 JSON 和 `.json.gz` 中保存的屏蔽、历史、搜索和置顶画师。iOS 导出使用自己的格式，WebDAV 密码保存在设备钥匙串中。
 - 「排行 → Shaft 扩展榜单」支持收藏、浏览量、趋势、壁纸、画师和系列排名，需配置兼容 Shaft API V2 的 HTTPS 服务。可按年份、月份、标签和 AI 作品筛选收藏榜。
 - 当前版本展示全年龄作品。FANBOX 登录后的原生关注流、Shaft 社区和私信、历史云同步以及部分 Android 专属功能仍待移植。

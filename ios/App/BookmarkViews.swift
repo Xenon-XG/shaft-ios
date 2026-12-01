@@ -5,6 +5,7 @@ struct BookmarkEditorButton: View {
   let content: BookmarkContent
   let id: Int64
   let workTags: [String]
+  var translations: [String: [String]]? = nil
   let onSave: () -> Void
 
   @State private var showingEditor = false
@@ -17,7 +18,8 @@ struct BookmarkEditorButton: View {
         .frame(minHeight: 48)
     }
     .sheet(isPresented: $showingEditor) {
-      BookmarkEditor(content: content, id: id, workTags: workTags, onSave: onSave)
+      BookmarkEditor(
+        content: content, id: id, workTags: workTags, translations: translations, onSave: onSave)
     }
   }
 }
@@ -25,9 +27,11 @@ struct BookmarkEditorButton: View {
 private struct BookmarkEditor: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(SessionStore.self) private var session
+  @Environment(TagSynonymStore.self) private var synonyms
   let content: BookmarkContent
   let id: Int64
   let workTags: [String]
+  let translations: [String: [String]]?
   let onSave: () -> Void
   @State private var visibility = WorkVisibility.privateOnly
   @State private var selected: Set<String> = []
@@ -58,7 +62,7 @@ private struct BookmarkEditor: View {
             Button("添加") { addTag() }.disabled(cleanTag.isEmpty)
           }
           if loading { ProgressView("获取现有标签…") }
-          ForEach(Set(workTags).union(suggested).union(selected).sorted(), id: \.self) { tag in
+          ForEach(availableTags, id: \.self) { tag in
             Toggle(
               tag,
               isOn: Binding(
@@ -89,6 +93,11 @@ private struct BookmarkEditor: View {
   }
 
   private var cleanTag: String { field.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  private var availableTags: [String] {
+    let matched = synonyms.matches(tags: workTags, translations: translations).map(\.name)
+    return Set(workTags).union(suggested).union(selected).union(matched).sorted()
+  }
 
   private func addTag() {
     guard !cleanTag.isEmpty else { return }

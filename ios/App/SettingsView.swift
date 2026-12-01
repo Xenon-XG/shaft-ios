@@ -43,6 +43,7 @@ struct SettingsView: View {
           Text("仅显示 AI 作品").tag(ContentFilter.AIVisibility.only)
         }
         NavigationLink("屏蔽管理") { BlockedContentView() }
+        NavigationLink("同义词词典") { TagSynonymSettingsView() }
       }
       Section {
         Toggle(

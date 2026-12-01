@@ -12,6 +12,7 @@ public struct Novel: Codable, Hashable, Identifiable, Sendable {
   public let series: WorkSeries?
   public let isBookmarked: Bool
   public let isAI: Bool?
+  public internal(set) var tagTranslations: [String: [String]]? = nil
 
   public var pixivURL: URL { Self.pixivURL(id: id) }
 
@@ -89,14 +90,12 @@ public enum NovelText: Equatable, Sendable {
 }
 
 struct AppNovel: Decodable {
-  struct Tag: Decodable { let name: String? }
-
   let id: Int64
   let title: String?
   let user: AppArtwork.Creator?
   let image_urls: AppArtwork.Images?
   let caption: String?
-  let tags: [Tag]?
+  let tags: [AppWorkTag]?
   let text_length: Int?
   let series: WorkSeries?
   let visible: Bool?
@@ -117,7 +116,8 @@ struct AppNovel: Decodable {
       cover: image_urls?.display,
       caption: caption ?? "", tags: tags?.compactMap(\.name) ?? [], textLength: text_length,
       series: series.flatMap { $0.id > 0 && !$0.title.isEmpty ? $0 : nil },
-      isBookmarked: bookmark ?? is_bookmarked ?? false, isAI: novel_ai_type.map { $0 == 2 })
+      isBookmarked: bookmark ?? is_bookmarked ?? false, isAI: novel_ai_type.map { $0 == 2 },
+      tagTranslations: AppWorkTag.translations(tags))
   }
 }
 
@@ -218,18 +218,13 @@ struct NovelWireNavigation: Decodable {
 }
 
 struct WebNovelDetail: Decodable {
-  struct Tags: Decodable {
-    struct Tag: Decodable { let tag: String }
-    let tags: [Tag]
-  }
-
   let id: WireID?
   let title: String?
   let userName: String?
   let userId: WireID?
   let coverUrl: URL?
   let description: String?
-  let tags: Tags?
+  let tags: WebWorkTags?
   let xRestrict: Int?
   let aiType: Int?
   let sl: Int?
@@ -244,7 +239,8 @@ struct WebNovelDetail: Decodable {
       id: id, title: title, creator: userName ?? "", creatorID: userId?.value,
       cover: coverUrl?.pixivImage,
       caption: description ?? "", tags: tags?.tags.map(\.tag) ?? [],
-      textLength: content?.count, series: nil, isBookmarked: false, isAI: aiType.map { $0 == 2 })
+      textLength: content?.count, series: nil, isBookmarked: false, isAI: aiType.map { $0 == 2 },
+      tagTranslations: tags?.translations)
   }
 
   func document(id: Int64) throws -> NovelDocument {

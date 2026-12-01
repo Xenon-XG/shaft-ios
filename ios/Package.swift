@@ -10,7 +10,10 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "PixShaftZlib", providers: [.apt(["zlib1g-dev"])]),
-        .target(name: "PixShaftCore", dependencies: ["ZIPFoundation", "PixShaftZlib"]),
+        .target(
+            name: "PixShaftCore", dependencies: ["ZIPFoundation", "PixShaftZlib"],
+            resources: [.copy("Resources/Shaft-SynonymDict.json")]
+        ),
         .testTarget(name: "PixShaftCoreTests", dependencies: ["PixShaftCore"]),
     ]
 )
