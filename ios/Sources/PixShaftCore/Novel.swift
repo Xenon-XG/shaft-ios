@@ -104,7 +104,9 @@ struct AppNovel: Decodable {
   let is_bookmarked: Bool?
   let novel_ai_type: Int?
 
-  var novel: Novel? {
+  var novel: Novel? { novel(assumingBookmarked: nil) }
+
+  func novel(assumingBookmarked bookmark: Bool?) -> Novel? {
     guard id > 0, let title, !title.isEmpty, visible != false,
       is_muted != true, is_x_restricted != true, x_restrict == 0 || x_restrict == nil
     else { return nil }
@@ -113,7 +115,7 @@ struct AppNovel: Decodable {
       cover: image_urls?.display,
       caption: caption ?? "", tags: tags?.compactMap(\.name) ?? [], textLength: text_length,
       series: series.flatMap { $0.id > 0 && !$0.title.isEmpty ? $0 : nil },
-      isBookmarked: is_bookmarked ?? false, isAI: novel_ai_type.map { $0 == 2 })
+      isBookmarked: bookmark ?? is_bookmarked ?? false, isAI: novel_ai_type.map { $0 == 2 })
   }
 }
 

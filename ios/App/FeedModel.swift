@@ -24,7 +24,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
 
   func load(
     _ feed: Source, session: SessionStore, contentRevision: Int, snapshot: SnapshotReader?,
-    using loader: Loader
+    usesAccount: Bool, using loader: Loader
   ) async {
     let revision = session.revision
     if currentFeed != feed || currentSession != revision
@@ -52,7 +52,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     }
 
     do {
-      let batch = try await session.request { access in
+      let batch = try await fetch(session: session, usesAccount: usesAccount) { access in
         try await loader(feed, nil, access)
       }
       try Task.checkCancellation()
@@ -64,7 +64,9 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     }
   }
 
-  func loadMore(_ feed: Source, session: SessionStore, using loader: Loader) async {
+  func loadMore(
+    _ feed: Source, session: SessionStore, usesAccount: Bool, using loader: Loader
+  ) async {
     guard !isLoading, !isLoadingMore, let cursor, let revision = currentSession,
       currentFeed == feed, revision == session.revision
     else { return }
@@ -74,7 +76,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     defer { if requestID == id { isLoadingMore = false } }
 
     do {
-      let batch = try await session.request { access in
+      let batch = try await fetch(session: session, usesAccount: usesAccount) { access in
         try await loader(feed, cursor, access)
       }
       try Task.checkCancellation()
@@ -85,6 +87,14 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       guard requestID == id, session.revision == revision, !Task.isCancelled else { return }
       pagingError = error.localizedDescription
     }
+  }
+
+  private func fetch(
+    session: SessionStore, usesAccount: Bool,
+    _ operation: (PixivAccess?) async throws -> FeedBatch<Item>
+  ) async throws -> FeedBatch<Item> {
+    if usesAccount { return try await session.request(operation) }
+    return try await operation(nil)
   }
 
   private func merge(_ batch: FeedBatch<Item>, replacing: Bool) {

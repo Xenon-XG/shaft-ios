@@ -99,6 +99,7 @@ extension FeedBatch where Item == Artwork {
 public enum PageCursor: Hashable, Sendable {
   case app(URL)
   case web(Int)
+  case shaft(URL)
 }
 
 extension URL {
@@ -167,7 +168,9 @@ struct AppArtwork: Decodable {
   let series: WorkSeries?
   let illust_ai_type: Int?
 
-  var artwork: Artwork? {
+  var artwork: Artwork? { artwork(assumingBookmarked: nil) }
+
+  func artwork(assumingBookmarked bookmark: Bool?) -> Artwork? {
     guard id > 0, let title, !title.isEmpty, visible != false, is_muted != true,
       x_restrict == 0, (sanity_level ?? 0) <= 4,
       let thumbnail = image_urls?.thumbnail ?? image_urls?.display
@@ -191,7 +194,8 @@ struct AppArtwork: Decodable {
       id: id, title: title, creator: user?.name ?? "", thumbnail: thumbnail,
       pages: pages, pageCount: max(page_count ?? 1, pages.count),
       caption: caption ?? "", tags: tags?.map(\.name) ?? [],
-      isBookmarked: is_bookmarked ?? false, kind: type.flatMap(ArtworkKind.init(rawValue:)),
+      isBookmarked: bookmark ?? is_bookmarked ?? false,
+      kind: type.flatMap(ArtworkKind.init(rawValue:)),
       creatorID: user?.id?.value,
       series: series.flatMap { $0.id > 0 && !$0.title.isEmpty ? $0 : nil },
       isAI: illust_ai_type.map { $0 == 2 })

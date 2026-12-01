@@ -79,6 +79,15 @@ struct RankingsView: View {
     }
     .background(ShaftTheme.background)
     .navigationTitle("排行榜")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        NavigationLink {
+          ShaftChartsView()
+        } label: {
+          Label("Shaft 扩展榜单", systemImage: "chart.bar")
+        }
+      }
+    }
   }
 }
 
@@ -242,6 +251,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   let feed: Source
   let emptyMessage: String
   var contentRevision: Int = 0
+  var usesAccount = true
   var snapshot: FeedModel<Source, Item>.SnapshotReader? = nil
   let loadPage: FeedModel<Source, Item>.Loader
   @ViewBuilder let content: ([Item]) -> Content
@@ -286,7 +296,10 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
             Text(message).font(.footnote).foregroundStyle(ShaftTheme.muted)
           }
           Button(model.pagingError == nil ? "加载更多" : "重试下一页") {
-            Task { await model.loadMore(feed, session: session, using: loadPage) }
+            Task {
+              await model.loadMore(
+                feed, session: session, usesAccount: usesAccount, using: loadPage)
+            }
           }
           .buttonStyle(ShaftPrimaryButton())
         }
@@ -305,7 +318,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
 
   private func refresh() async {
     await model.load(
-      feed, session: session, contentRevision: contentRevision, snapshot: snapshot, using: loadPage)
+      feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
+      usesAccount: usesAccount, using: loadPage)
   }
 }
 
