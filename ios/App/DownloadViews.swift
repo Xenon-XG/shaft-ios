@@ -3,6 +3,7 @@ import PixShaftCore
 import QuickLook
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct DownloadsView: View {
   @Environment(DownloadStore.self) private var store
@@ -316,6 +317,8 @@ private struct DownloadExportView: View {
   @State private var operation: Task<Void, Never>?
   @State private var archive: URL?
   @State private var sharing = false
+  @State private var choosingFolder = false
+  @State private var exportedFolder: String?
   @State private var error: String?
 
   private var completed: [ArtworkDownload] {
@@ -330,7 +333,7 @@ private struct DownloadExportView: View {
           .autocorrectionDisabled()
         Toggle("包含作品说明 TXT", isOn: $captions)
       } header: {
-        Text("归档选项")
+        Text("导出选项")
       } footer: {
         Text("可用字段为 {id}、{title}、{artist}、{page}。图片扩展名会自动保留。")
       }
@@ -349,23 +352,34 @@ private struct DownloadExportView: View {
       if let error {
         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
       }
+      if let exportedFolder {
+        Label("已保存到 \(exportedFolder)", systemImage: "checkmark.circle")
+      }
     }
     .disabled(operation != nil)
     .navigationTitle("批量导出")
     .safeAreaInset(edge: .bottom) {
       if operation != nil {
         HStack {
-          ProgressView("正在准备 ZIP…")
+          ProgressView("正在导出…")
           Button("取消") { operation?.cancel() }
         }
         .padding()
         .frame(maxWidth: .infinity)
         .background(.regularMaterial)
       } else {
-        Button("导出 \(selected.count) 部作品") { prepare() }
-          .buttonStyle(ShaftPrimaryButton())
-          .disabled(selected.isEmpty)
-          .padding(12)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 16) { exportButtons }
+          VStack(spacing: 8) { exportButtons }
+        }
+        .disabled(selected.isEmpty)
+        .padding(12)
+      }
+    }
+    .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+      switch result {
+      case .success(let directory): save(to: directory)
+      case .failure(let failure): error = failure.localizedDescription
       }
     }
     .sheet(isPresented: $sharing, onDismiss: clearArchive) {
@@ -377,18 +391,44 @@ private struct DownloadExportView: View {
     }
   }
 
+  @ViewBuilder private var exportButtons: some View {
+    Button("导出 ZIP（\(selected.count)）") { prepare() }
+      .buttonStyle(ShaftPrimaryButton())
+    Button("存到文件夹") { choosingFolder = true }.frame(minHeight: 48)
+  }
+
   private func prepare() {
     guard operation == nil, !selected.isEmpty else { return }
     let ids = selected
     let naming = template
     let includeCaptions = captions
     error = nil
+    exportedFolder = nil
     operation = Task {
       defer { operation = nil }
       do {
         archive = try await store.exportArchive(
           ids: ids, template: naming, captions: includeCaptions)
         sharing = true
+      } catch {
+        if !Task.isCancelled { self.error = error.localizedDescription }
+      }
+    }
+  }
+
+  private func save(to directory: URL) {
+    guard operation == nil, !selected.isEmpty else { return }
+    let ids = selected
+    let naming = template
+    let includeCaptions = captions
+    error = nil
+    exportedFolder = nil
+    operation = Task {
+      defer { operation = nil }
+      do {
+        let output = try await store.exportFolder(
+          ids: ids, template: naming, captions: includeCaptions, inside: directory)
+        exportedFolder = output.lastPathComponent
       } catch {
         if !Task.isCancelled { self.error = error.localizedDescription }
       }

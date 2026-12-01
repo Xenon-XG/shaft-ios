@@ -36,11 +36,7 @@ enum DownloadArchive {
       try archive.addEntry(with: folder + "/" + name, fileURL: url)
     }
     if captions {
-      let lines = [
-        item.title, item.creator, "https://www.pixiv.net/artworks/\(item.id)",
-        item.caption?.plainPixivCaption,
-      ].compactMap { $0 }.filter { !$0.isEmpty }
-      let data = Data((lines.joined(separator: "\n\n") + "\n").utf8)
+      let data = captionData(for: item)
       try archive.addEntry(
         with: folder + "/caption.txt", type: .file, uncompressedSize: Int64(data.count)
       ) { offset, length in
@@ -49,6 +45,29 @@ enum DownloadArchive {
         return data.subdata(in: start..<(start + length))
       }
     }
+  }
+
+  static func copyToFolder(
+    _ item: ArtworkDownload, images: [URL], template: String, captions: Bool, inside parent: URL
+  ) throws {
+    let directory = parent.appending(path: folder(for: item), directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    for (name, source) in zip(names(for: item, files: images, template: template), images) {
+      try Task.checkCancellation()
+      try FileManager.default.copyItem(at: source, to: directory.appending(path: name))
+    }
+    if captions {
+      try Task.checkCancellation()
+      try captionData(for: item).write(to: directory.appending(path: "caption.txt"), options: .atomic)
+    }
+  }
+
+  private static func captionData(for item: ArtworkDownload) -> Data {
+    let lines = [
+      item.title, item.creator, "https://www.pixiv.net/artworks/\(item.id)",
+      item.caption?.plainPixivCaption,
+    ].compactMap { $0 }.filter { !$0.isEmpty }
+    return Data((lines.joined(separator: "\n\n") + "\n").utf8)
   }
 
   private static func render(_ template: String, values: [String: String]) -> String {

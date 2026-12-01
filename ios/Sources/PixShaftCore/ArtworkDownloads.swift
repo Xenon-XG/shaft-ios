@@ -260,11 +260,7 @@ public actor ArtworkDownloadLedger {
   public func exportArchive(
     ids: Set<Int64>, template: String, captions: Bool, to destination: URL
   ) throws {
-    try open()
-    let selected = records.filter { ids.contains($0.id) }
-    guard !selected.isEmpty, selected.count == ids.count,
-      selected.allSatisfy({ $0.status == .complete })
-    else { throw ArtworkDownloadError.incomplete }
+    let selected = try exportSelection(ids)
     let archive = try Archive(url: destination, accessMode: .create)
     do {
       for item in selected {
@@ -277,6 +273,54 @@ public actor ArtworkDownloadLedger {
       try? FileManager.default.removeItem(at: destination)
       throw error
     }
+  }
+
+  public func exportFolder(
+    ids: Set<Int64>, template: String, captions: Bool, inside directory: URL
+  ) throws -> URL {
+    let selected = try exportSelection(ids).map { item in
+      (item, try files(for: item.id))
+    }
+    let name = "PixShaft-\(UUID().uuidString.prefix(8))"
+    func write(_ parent: URL) throws -> URL {
+      try Task.checkCancellation()
+      let output = parent.appending(path: name, directoryHint: .isDirectory)
+      try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+      do {
+        for (item, images) in selected {
+          try Task.checkCancellation()
+          try DownloadArchive.copyToFolder(
+            item, images: images, template: template, captions: captions, inside: output)
+        }
+        try Task.checkCancellation()
+        return output
+      } catch {
+        try? FileManager.default.removeItem(at: output)
+        throw error
+      }
+    }
+
+    #if canImport(Darwin)
+      let coordinator = NSFileCoordinator(filePresenter: nil)
+      var coordinationError: NSError?
+      var result: Result<URL, any Error>?
+      coordinator.coordinate(writingItemAt: directory, options: [], error: &coordinationError) { resolved in
+        result = Result { try write(resolved) }
+      }
+      if let result { return try result.get() }
+      throw (coordinationError as (any Error)?) ?? CocoaError(.fileWriteUnknown)
+    #else
+      return try write(directory)
+    #endif
+  }
+
+  private func exportSelection(_ ids: Set<Int64>) throws -> [ArtworkDownload] {
+    try open()
+    let selected = records.filter { ids.contains($0.id) }
+    guard !selected.isEmpty, selected.count == ids.count,
+      selected.allSatisfy({ $0.status == .complete })
+    else { throw ArtworkDownloadError.incomplete }
+    return selected
   }
 
   private func transition(

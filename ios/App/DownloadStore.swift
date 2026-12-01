@@ -88,6 +88,14 @@ final class DownloadStore {
     }
   }
 
+  func exportFolder(
+    ids: Set<Int64>, template: String, captions: Bool, inside directory: URL
+  ) async throws -> URL {
+    let access = directory.startAccessingSecurityScopedResource()
+    defer { if access { directory.stopAccessingSecurityScopedResource() } }
+    return try await ledger.exportFolder(ids: ids, template: template, captions: captions, inside: directory)
+  }
+
   private func updateList() async throws {
     downloads = try await ledger.downloads()
   }

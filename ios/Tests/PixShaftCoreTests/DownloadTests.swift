@@ -261,6 +261,43 @@ private func partialResponse(
   #expect(try await ledger.files(for: plan.id) == originals)
 }
 
+@Test func folderExportCopiesSelectedImagesWithoutReplacingExistingFiles() async throws {
+  let root = temporaryDownloadDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let destination = root.appending(path: "Files", directoryHint: .isDirectory)
+  try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+  let existing = destination.appending(path: "keep.txt")
+  let originalText = Data("Keep this file".utf8)
+  try originalText.write(to: existing)
+  let ledger = ArtworkDownloadLedger(directory: root.appending(path: "Downloads"))
+  let plan = try downloadPlan()
+  try await ledger.add(plan)
+  _ = try await ledger.claimNext()
+  await #expect(throws: ArtworkDownloadError.incomplete) {
+    _ = try await ledger.exportFolder(
+      ids: [plan.id], template: "{title}", captions: true, inside: destination)
+  }
+  for _ in 0..<plan.pageCount {
+    let pending = await ledger.nextPage(for: plan.id)
+    let page = try #require(pending)
+    try await ledger.save(testImage, page: page, for: plan.id)
+  }
+  let first = try await ledger.exportFolder(
+    ids: [plan.id], template: "../{title}/", captions: true, inside: destination)
+  let second = try await ledger.exportFolder(
+    ids: [plan.id], template: "../{title}/", captions: false, inside: destination)
+  #expect(first != second)
+  let firstWork = first.appending(path: "24 - Artwork")
+  let secondWork = second.appending(path: "24 - Artwork")
+  #expect(try Data(contentsOf: firstWork.appending(path: "-Artwork-.jpg")) == testImage)
+  #expect(try Data(contentsOf: firstWork.appending(path: "-Artwork--2.jpg")) == testImage)
+  let caption = try String(contentsOf: firstWork.appending(path: "caption.txt"), encoding: .utf8)
+  #expect(caption.contains("First\nSecond & third"))
+  #expect(!FileManager.default.fileExists(atPath: secondWork.appending(path: "caption.txt").path))
+  #expect(try Data(contentsOf: existing) == originalText)
+  #expect(try await ledger.files(for: plan.id).count == 2)
+}
+
 @Test func aria2ReceivesExplicitJobsWithASecretAndThePixivImageReferer() async throws {
   let plan = try downloadPlan()
   let job = try #require(plan.aria2Jobs(template: "{id}-p{page}").first)
