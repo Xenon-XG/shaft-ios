@@ -40,6 +40,94 @@ import Testing
   #expect(page.works.first?.url.path == "/works/5")
 }
 
+@Test func fanboxPublicPostKeepsBlockOrderAndGuestComments() async throws {
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(url.host == "api.fanbox.cc")
+    #expect(request.value(forHTTPHeaderField: "Origin") == "https://www.fanbox.cc")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
+    let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+    #expect(query.contains(URLQueryItem(name: "postId", value: "12")))
+    let body: String
+    if url.path == "/post.info" {
+      body = #"""
+        {"body":{"post":{"id":"12","creatorId":"sample-user","hasAdultContent":false,
+          "isRestricted":false,"coverImageUrl":"https://downloads.fanbox.cc/cover.png",
+          "body":{"blocks":[
+            {"type":"header","text":"作品"},
+            {"type":"p","text":"🎨 Read","links":[{"offset":3,"length":4,"url":"https://www.pixiv.net/"},
+              {"offset":1,"length":1,"url":"https://www.pixiv.net/"}]},
+            {"type":"image","imageId":"one"},{"type":"image","imageId":"unknown"},
+            {"type":"file","fileId":"pdf"},{"type":"url_embed","urlEmbedId":"bad"}],
+          "imageMap":{"one":{"thumbnailUrl":"https://downloads.fanbox.cc/small.png", "originalUrl":"https://downloads.fanbox.cc/large.png"}},
+          "fileMap":{"pdf":{"name":"notes.pdf","url":"https://downloads.fanbox.cc/notes.pdf"}},
+          "urlEmbedMap":{"bad":{"url":"javascript:alert(1)"}}}}}}
+        """#
+    } else {
+      #expect(url.path == "/post.getComments")
+      body = #"""
+        {"body":{"viewMode":"LOGIN_REQUIRED","commentList":{"items":[{"id":"1","body":"Nice",
+           "user":{"name":"Viewer"},"replies":[{"id":"2","body":"Thanks"}]}]}}}
+        """#
+    }
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (Data(body.utf8), response)
+  }
+  let post = try await client.fanboxPost(id: 12)
+  #expect(post.image?.lastPathComponent == "cover.png")
+  let content = post.content
+  try #require(content.count == 4)
+  guard case .text(let title, heading: true) = content[0],
+    case .text(let paragraph, heading: false) = content[1],
+    case .image(let preview, let original) = content[2],
+    case .link(let filename, _) = content[3]
+  else {
+    Issue.record("Unexpected FANBOX content layout")
+    return
+  }
+  #expect(String(title.characters) == "作品")
+  let link = try #require(paragraph.runs.first { $0.link != nil })
+  #expect(String(paragraph[link.range].characters) == "Read")
+  #expect(link.link?.host == "www.pixiv.net")
+  #expect(preview.lastPathComponent == "small.png")
+  #expect(original.lastPathComponent == "large.png")
+  #expect(filename == "notes.pdf")
+  let comments = try await client.fanboxComments(for: post)
+  #expect(comments.first?.author == "Viewer")
+  #expect(comments.first?.responses.first?.body == "Thanks")
+}
+
+@Test func fanboxFallsBackToMetadataAndHonorsPostRestrictions() async throws {
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    let status: Int
+    let body: String
+    switch url.path {
+    case "/post.info":
+      status = 403
+      body = ""
+    case "/post.get":
+      status = 200
+      body = #"""
+        {"body":{"post":{"id":23,"creatorId":"sample-user","hasAdultContent":false,
+          "isRestricted":true,"body":{"text":"Restricted"}}}}
+        """#
+    default:
+      Issue.record("Unexpected request for restricted FANBOX post")
+      throw PixivError.unexpectedResponse
+    }
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+    return (Data(body.utf8), response)
+  }
+  let post = try await client.fanboxPost(id: 23)
+  #expect(post.isRestricted == true)
+  #expect(post.content.isEmpty)
+  #expect(try await client.fanboxComments(for: post).isEmpty)
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["PIXSHAFT_LIVE_TEST"] == "1"))
 func liveGuestCanBrowseFanboxCreatorsAndPublicFeed() async throws {
   let client = PixivClient()
@@ -49,4 +137,22 @@ func liveGuestCanBrowseFanboxCreatorsAndPublicFeed() async throws {
   let posts = try await client.fanboxPosts(creatorID: creator.id)
   let plans = try await client.fanboxPlans(creatorID: creator.id)
   #expect(!posts.isEmpty || !plans.isEmpty)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["PIXSHAFT_LIVE_TEST"] == "1"))
+func liveGuestCanReadPublicFanboxPost() async throws {
+  let client = PixivClient()
+  let creators = try await client.fanboxRecommendations()
+  for creator in creators.prefix(3) {
+    let posts = try await client.fanboxPosts(creatorID: creator.id)
+    for summary in posts.filter({ $0.isRestricted == false }).prefix(3) {
+      let post = try await client.fanboxPost(id: summary.id)
+      if !post.content.isEmpty {
+        #expect(post.url?.host == "www.fanbox.cc")
+        _ = try await client.fanboxComments(for: post)
+        return
+      }
+    }
+  }
+  Issue.record("FANBOX recommendations supplied no public posts with readable content")
 }

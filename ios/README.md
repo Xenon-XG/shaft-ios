@@ -18,7 +18,7 @@ xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-真实网络冒烟检查会加载 Pixiv 的访客推荐与缩略图，并请求 FANBOX 的公开创作者、投稿与赞助方案：
+真实网络冒烟检查会加载 Pixiv 的访客推荐与缩略图，并请求 FANBOX 的公开创作者、投稿列表、正文、评论与赞助方案：
 
 ```sh
 PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
@@ -38,7 +38,7 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 - 插画与漫画可整部下载原图，也可从「稍后再看」批量加入队列。队列支持暂停、重试、离线查看和分享，重新打开应用后会从尚未完成的页继续；图片服务器支持带版本验证的范围请求时，同一页也可断点续传。已完成的作品可存到「照片」，也可按模板批量命名、附带说明 TXT 并导出 ZIP。下载列表可将选中作品发送给用户配置的 aria2 服务。
 - 支持画师主页、画师搜索、插画/漫画/小说分类、公开收藏与作品系列、公开或私密关注、关注动态和粉丝列表。登录后可查看相关插画，以及浏览、发表、回复和删除自己的 Pixiv 作品评论。
 - 发现页提供热门标签与 Pixivision 特辑。插画、小说与画师搜索各自保留本地历史，可固定常用搜索或删除记录。作品和画师浏览记录保存在本机，可导出 JSON，也能导入 Android Shaft 的浏览记录备份和旧版 Shaft-Backup.json。
-- FANBOX 支持无需登录的创作者推荐、主页查询、公开投稿列表和赞助方案。pixiv COMIC 登录后提供首页推荐和近期更新。阅读、登录或赞助会打开相应服务的官方页面。
+- FANBOX 支持无需登录的创作者推荐、主页查询、公开投稿列表和赞助方案。公开投稿可在应用内阅读正文、图片、附件链接和服务端提供的评论。遇到赞助限制或接口暂时无法提供正文时可打开官方页面。pixiv COMIC 登录后提供首页推荐和近期更新，阅读入口打开官方页面。
 - 登录后可保存多个 Pixiv 账号，在「我的 → 账号管理」切换或移除；访客模式可保留已添加的账号。登录后可浏览 Pixiv 通知、展开分组和按分类查看公告。应用可直接打开 `pixshaft://illusts/作品ID`、`pixshaft://novels/小说ID` 和 `pixshaft://users/画师ID` 链接。
 - 设置支持系统/浅色/深色外观、四种主题色、iPad 横屏双栏、AI 作品筛选和屏蔽标签、画师或单件作品。屏蔽列表可用 JSON 导出和合并，支持 Android Shaft 备份。应用锁使用设备的面容、指纹或密码验证。网络设置包括 DNS、Pixiv、图片下载和 FANBOX 检查，可选官方图片来源、三个镜像或自定义 HTTPS 反代。
 - 「排行 → Shaft 扩展榜单」支持收藏、浏览量、趋势、壁纸、画师和系列排名，需配置兼容 Shaft API V2 的 HTTPS 服务。可按年份、月份、标签和 AI 作品筛选收藏榜。
@@ -67,7 +67,7 @@ PIXIV_CLIENT_HASH_SALT = …
 7. 打开 Pixiv 动图，暂停并逐帧检查位置，导出单帧、GIF 或 MP4 到「文件」，检查整段和自定义片段。
 8. 从作品详情开始下载整部作品，在「我的 → 下载」暂停后重试。关闭应用再打开，确认已完成的页不会重新下载。使用「稍后再看 → 批量下载」验证多部作品排队。
 9. 登录后从作品进入画师主页，验证作品分类、关注与动态。打开作品评论，检查回复列表和本人评论的操作。
-10. 从「发现 → 热门与特辑」打开 FANBOX 与 COMIC。试用 FANBOX 推荐和创作者查询，并用已登录的账号验证 COMIC 首页列表。
+10. 从「发现 → 热门与特辑」打开 FANBOX 与 COMIC。试用 FANBOX 推荐和创作者查询，打开一条公开投稿验证正文，再试用赞助投稿的官方入口。用已登录的账号验证 COMIC 首页列表。
 
 iOS 构建工作流位于 [ios.yml](../.github/workflows/ios.yml)。项目遵循仓库的 [GPL v2](../LICENSE)，随应用打包的字体使用 [SIL OFL 1.1](App/Fonts/OFL-Montserrat.txt)，动图 ZIP 解包使用 MIT 许可的 [ZIPFoundation](App/Licenses/ZIPFoundation.txt)。
 
@@ -78,6 +78,6 @@ Core ML 模型源自移植基线中的 `app/src/main/assets/models/Real-ESRGANv3
 ## 联调范围
 
 - CI 运行协议和数据处理测试，编译模拟器与真机目标，并在 iPhone 模拟器检查应用能否启动。
-- 访客推荐、图片 CDN 和 FANBOX 公开列表有真实网络检查。登录后的收藏、关注、评论、通知、追更和小说书签使用测试响应验证。
+- 访客推荐、图片 CDN、FANBOX 公开列表和正文有真实网络检查。登录后的收藏、关注、评论、通知、追更和小说书签使用测试响应验证。
 - Pixiv 登录端到端验收需要获准的 OAuth 测试配置。Shaft 扩展榜单需要兼容的 HTTPS 服务地址。社区、私信与云历史需要支持对应账号授权的 Shaft 后端。
-- FANBOX 与 pixiv COMIC 的阅读和付费入口使用官方网页。漫画自动翻译需要 iOS 18 及可用的 Apple 语言模型。应用使用 Vision 光流补帧和 Core ML 版 Real-ESRGAN。
+- FANBOX 赞助内容和 pixiv COMIC 的阅读入口使用官方网页。漫画自动翻译需要 iOS 18 及可用的 Apple 语言模型。应用使用 Vision 光流补帧和 Core ML 版 Real-ESRGAN。

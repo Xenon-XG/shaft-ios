@@ -147,14 +147,12 @@ private struct FanboxProfileView: View {
           Text("最新投稿").font(ShaftTheme.title(21, relativeTo: .title2))
           LazyVStack(spacing: 12) {
             ForEach(posts) { post in
-              if let url = post.url {
-                Button {
-                  browser = BrowserPage(url: url)
-                } label: {
-                  postCard(post)
-                }
-                .buttonStyle(.plain)
+              NavigationLink {
+                FanboxPostView(post: post)
+              } label: {
+                postCard(post)
               }
+              .buttonStyle(.plain)
             }
           }
         } else if !loading && error == nil {
@@ -229,6 +227,165 @@ private struct FanboxProfileView: View {
       plans = result
     } catch {
       if !Task.isCancelled { self.error = error.localizedDescription }
+    }
+  }
+}
+
+private struct FanboxPostView: View {
+  @Environment(SessionStore.self) private var session
+  let post: FanboxPost
+  @State private var detail: FanboxPost?
+  @State private var comments: [FanboxComment] = []
+  @State private var commentsFailed = false
+  @State private var failure: String?
+  @State private var retry = 0
+  @State private var loading = false
+  @State private var browser: BrowserPage?
+
+  private var current: FanboxPost { detail ?? post }
+
+  var body: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 16) {
+        header
+        if detail == nil && failure == nil {
+          ProgressView("加载投稿…").frame(maxWidth: .infinity, minHeight: 120)
+        }
+        if let failure {
+          ShaftStatus(title: "投稿加载失败", icon: "wifi.exclamationmark", message: failure) {
+            retry += 1
+          }
+        }
+        let content = current.content
+        if current.isRestricted == true {
+          Label("赞助后阅读", systemImage: "lock")
+        } else if content.isEmpty, let excerpt = current.excerpt, !excerpt.isEmpty {
+          Text(excerpt).textSelection(.enabled)
+        } else {
+          ForEach(content.indices, id: \.self) { index in
+            contentView(content[index])
+          }
+        }
+        if let url = current.url ?? post.url {
+          Button {
+            browser = BrowserPage(url: url)
+          } label: {
+            Label("在 FANBOX 打开", systemImage: "safari").frame(minHeight: 48)
+          }
+        }
+        if current.isRestricted == false && (!comments.isEmpty || commentsFailed) {
+          Text("评论").font(ShaftTheme.title(21, relativeTo: .title2))
+          if commentsFailed {
+            ShaftStatus(title: "评论加载失败", icon: "bubble.left") {
+              retry += 1
+            }
+          }
+          ForEach(comments) { comment in
+            VStack(alignment: .leading, spacing: 10) {
+              commentRow(comment)
+              ForEach(comment.responses) { reply in
+                commentRow(reply).padding(.leading, 18)
+              }
+            }
+            .padding(.vertical, 6)
+          }
+        }
+      }
+      .padding(20)
+      .frame(maxWidth: 720)
+      .frame(maxWidth: .infinity)
+    }
+    .background(ShaftTheme.background)
+    .navigationTitle("FANBOX 投稿")
+    .navigationBarTitleDisplayMode(.inline)
+    .sheet(item: $browser) { item in
+      ServiceBrowser(url: item.url) { browser = nil }.ignoresSafeArea()
+    }
+    .refreshable { await load() }
+    .task(id: retry) { await load() }
+  }
+
+  private var header: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if let image = current.image { ServiceCover(url: image, height: 170) }
+      Text(current.title ?? "FANBOX 投稿").font(ShaftTheme.title(26, relativeTo: .title))
+      if let author = current.creatorName { Text(author).font(.headline) }
+      if let date = current.publishedDatetime, date.count >= 10 {
+        Text(String(date.prefix(10))).font(.subheadline).foregroundStyle(ShaftTheme.muted)
+      }
+      if !current.tagNames.isEmpty {
+        Text(current.tagNames.map { "#\($0)" }.joined(separator: "  "))
+          .font(.subheadline).foregroundStyle(ShaftTheme.muted)
+      }
+      HStack(spacing: 18) {
+        if let likes = current.likeCount {
+          Label(likes.formatted(), systemImage: "heart")
+            .accessibilityLabel("喜欢 \(likes.formatted())")
+        }
+        if let comments = current.commentCount {
+          Label(comments.formatted(), systemImage: "bubble.left")
+            .accessibilityLabel("评论 \(comments.formatted())")
+        }
+      }
+      .font(.footnote)
+      .foregroundStyle(ShaftTheme.muted)
+    }
+  }
+
+  @ViewBuilder private func contentView(_ content: FanboxContent) -> some View {
+    switch content {
+    case .text(let text, let heading):
+      Text(text).font(heading ? .headline : .body).textSelection(.enabled)
+    case .image(let preview, let original):
+      Button {
+        browser = BrowserPage(url: original)
+      } label: {
+        AsyncImage(url: preview) { phase in
+          if let image = phase.image {
+            image.resizable().scaledToFit()
+          } else {
+            Label("打开原图", systemImage: "photo").frame(minHeight: 48)
+          }
+        }
+        .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("打开原图")
+    case .link(let title, let url):
+      Link(destination: url) { Label(title, systemImage: "link").frame(minHeight: 48) }
+    }
+  }
+
+  private func commentRow(_ comment: FanboxComment) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(comment.author ?? "FANBOX 用户").font(.subheadline.weight(.semibold))
+      if let body = comment.body, !body.isEmpty { Text(body).textSelection(.enabled) }
+      if let date = comment.createdDatetime, date.count >= 10 {
+        Text(String(date.prefix(10))).font(.caption).foregroundStyle(ShaftTheme.muted)
+      }
+    }
+  }
+
+  private func load() async {
+    guard !loading else { return }
+    loading = true
+    defer { loading = false }
+    failure = nil
+    commentsFailed = false
+    do {
+      let post = try await session.client.fanboxPost(id: self.post.id)
+      try Task.checkCancellation()
+      detail = post
+    } catch {
+      if !Task.isCancelled { failure = error.localizedDescription }
+      return
+    }
+    do {
+      let result = try await session.client.fanboxComments(for: current)
+      try Task.checkCancellation()
+      comments = result
+    } catch {
+      if !Task.isCancelled { commentsFailed = true }
     }
   }
 }

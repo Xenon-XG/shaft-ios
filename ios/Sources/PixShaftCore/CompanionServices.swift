@@ -51,26 +51,175 @@ public struct FanboxPost: Decodable, Identifiable, Sendable {
   public let publishedDatetime: String?
   public let feeRequired: Int?
   public let isRestricted: Bool?
+  public let likeCount: Int?
+  public let commentCount: Int?
   private let creatorId: String?
   private let cover: Cover?
+  private let coverImageUrl: URL?
+  private let user: FanboxCreator.Profile?
+  private let body: FanboxPostBody?
   fileprivate let hasAdultContent: Bool?
   private let tags: [String]?
 
   private enum CodingKeys: String, CodingKey {
     case idValue = "id"
     case title, excerpt, publishedDatetime, feeRequired, isRestricted, creatorId, cover,
-      hasAdultContent, tags
+      hasAdultContent, tags, likeCount, commentCount, coverImageUrl, body, user
   }
 
   public var id: Int64 { idValue.value }
   public var tagNames: [String] { tags ?? [] }
-  public var image: URL? { cover?.url?.publicServiceImage }
+  public var image: URL? { cover?.url?.publicServiceImage ?? coverImageUrl?.publicServiceImage }
+  public var creatorName: String? { user?.name }
+  public var content: [FanboxContent] { isRestricted == false ? (body?.content ?? []) : [] }
   public var url: URL? {
     guard let creatorId, let validated = FanboxCreator.validID(creatorId), id > 0 else {
       return nil
     }
     return PixivClient.url("www.fanbox.cc", path: "/@\(validated)/posts/\(id)")
   }
+}
+
+public enum FanboxContent: Sendable {
+  case text(AttributedString, heading: Bool)
+  case image(preview: URL, original: URL)
+  case link(title: String, url: URL)
+}
+
+private struct FanboxPostBody: Decodable, Sendable {
+  struct Image: Decodable, Sendable {
+    let thumbnailUrl: URL?
+    let originalUrl: URL?
+
+    var content: FanboxContent? {
+      let thumbnail = thumbnailUrl?.publicServiceImage
+      let original = originalUrl?.publicServiceImage
+      guard let preview = thumbnail ?? original else { return nil }
+      return .image(preview: preview, original: original ?? preview)
+    }
+  }
+
+  struct File: Decodable, Sendable {
+    let name: String?
+    let url: URL?
+
+    var content: FanboxContent? {
+      guard let url, url.isSecure(on: "downloads.fanbox.cc") else { return nil }
+      return .link(title: name ?? "附件", url: url)
+    }
+  }
+
+  struct Embed: Decodable, Sendable {
+    let serviceProvider: String?
+    let contentId: String?
+
+    var content: FanboxContent? {
+      guard let serviceProvider, let contentId, !contentId.isEmpty else { return nil }
+      let url: URL
+      switch serviceProvider {
+      case "youtube":
+        url = PixivClient.url("www.youtube.com", path: "/watch", parameters: [("v", contentId)])
+      case "vimeo":
+        url = PixivClient.url("vimeo.com", path: "/\(contentId)")
+      case "twitter":
+        url = PixivClient.url("x.com", path: "/i/status/\(contentId)")
+      case "fanbox":
+        guard let profile = FanboxCreator.profileURL(id: contentId) else { return nil }
+        url = profile
+      default: return nil
+      }
+      return .link(title: serviceProvider, url: url)
+    }
+  }
+
+  struct Link: Decodable, Sendable { let url: URL? }
+
+  struct Block: Decodable, Sendable {
+    struct Decoration: Decodable, Sendable {
+      let offset: Int
+      let length: Int
+      let type: String?
+      let url: URL?
+    }
+
+    let type: String?
+    let text: String?
+    let imageId: String?
+    let fileId: String?
+    let embedId: String?
+    let urlEmbedId: String?
+    let links: [Decoration]?
+    let styles: [Decoration]?
+
+    var formattedText: FanboxContent? {
+      guard let text, !text.isEmpty else { return nil }
+      var result = AttributedString(text)
+      let length = text.utf16.count
+      for item in (styles ?? []) + (links ?? []) {
+        guard item.offset >= 0, item.offset <= length, item.length > 0,
+          item.length <= length - item.offset,
+          let range = Range(NSRange(location: item.offset, length: item.length), in: text),
+          let start = AttributedString.Index(range.lowerBound, within: result),
+          let end = AttributedString.Index(range.upperBound, within: result)
+        else { continue }
+        if let url = item.url, let host = url.host, url.isSecure(on: host) {
+          result[start..<end].link = url
+        }
+        #if canImport(Darwin)
+          if item.type == "bold" {
+            result[start..<end].inlinePresentationIntent = .stronglyEmphasized
+          }
+        #endif
+      }
+      return .text(result, heading: type == "header")
+    }
+  }
+
+  let text: String?
+  let images: [Image]?
+  let files: [File]?
+  let blocks: [Block]?
+  let imageMap: [String: Image]?
+  let fileMap: [String: File]?
+  let embedMap: [String: Embed]?
+  let urlEmbedMap: [String: Link]?
+  let video: Embed?
+
+  var content: [FanboxContent] {
+    if let blocks {
+      return blocks.compactMap { block in
+        switch block.type {
+        case "p", "header": block.formattedText
+        case "image": block.imageId.flatMap { imageMap?[$0]?.content }
+        case "file": block.fileId.flatMap { fileMap?[$0]?.content }
+        case "embed": block.embedId.flatMap { embedMap?[$0]?.content }
+        case "url_embed": block.urlEmbedId.flatMap { id in
+          guard let url = urlEmbedMap?[id]?.url, let host = url.host, url.isSecure(on: host)
+          else { return nil }
+          return .link(title: host, url: url)
+        }
+        default: nil
+        }
+      }
+    }
+    var result: [FanboxContent] = []
+    if let text, !text.isEmpty { result.append(.text(AttributedString(text), heading: false)) }
+    result.append(contentsOf: (images ?? []).compactMap(\.content))
+    result.append(contentsOf: (files ?? []).compactMap(\.content))
+    if let video = video?.content { result.append(video) }
+    return result
+  }
+}
+
+public struct FanboxComment: Decodable, Identifiable, Sendable {
+  public let id: String
+  public let body: String?
+  public let createdDatetime: String?
+  private let user: FanboxCreator.Profile?
+  private let replies: [FanboxComment]?
+
+  public var author: String? { user?.name }
+  public var responses: [FanboxComment] { replies ?? [] }
 }
 
 public struct FanboxPlan: Decodable, Identifiable, Sendable {
@@ -116,6 +265,11 @@ private struct FanboxMessage<Body: Decodable>: Decodable { let body: Body }
 private struct FanboxRecommendation: Decodable { let creators: [FanboxCreator] }
 private struct FanboxPosts: Decodable { let posts: [FanboxPost] }
 private struct FanboxPlans: Decodable { let plans: [FanboxPlan] }
+private struct FanboxPostPayload: Decodable { let post: FanboxPost }
+private struct FanboxCommentPage: Decodable {
+  struct List: Decodable { let items: [FanboxComment]? }
+  let commentList: List?
+}
 private struct AppComicTop: Decodable {
   struct Payload: Decodable {
     let banners: [ComicBanner]?
@@ -149,6 +303,28 @@ extension PixivClient {
     let list: FanboxPosts = try await fanbox(
       "/post.listCreator", parameters: [("creatorId", creatorID), ("limit", "20")])
     return list.posts.filter { $0.hasAdultContent == false && $0.url != nil }
+  }
+
+  public func fanboxPost(id: Int64) async throws -> FanboxPost {
+    guard id > 0 else { throw PixivError.invalidURL }
+    let parameters = [("postId", String(id))]
+    let result: FanboxPostPayload
+    do {
+      result = try await fanbox("/post.info", parameters: parameters)
+    } catch PixivError.forbidden {
+      result = try await fanbox("/post.get", parameters: parameters)
+    }
+    guard result.post.id == id, result.post.hasAdultContent == false, result.post.url != nil else {
+      throw PixivError.unavailable
+    }
+    return result.post
+  }
+
+  public func fanboxComments(for post: FanboxPost) async throws -> [FanboxComment] {
+    guard post.hasAdultContent == false, post.isRestricted == false else { return [] }
+    let result: FanboxCommentPage = try await fanbox(
+      "/post.getComments", parameters: [("postId", String(post.id)), ("limit", "20")])
+    return result.commentList?.items ?? []
   }
 
   public func fanboxPlans(creatorID: String) async throws -> [FanboxPlan] {
