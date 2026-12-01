@@ -1,6 +1,5 @@
 import PixShaftCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct ArtistRoute: Hashable {
   let id: Int64
@@ -268,6 +267,11 @@ struct ArtistSearchView: View {
   @State private var input = ""
   @State private var keyword = ""
   @State private var direct: ArtistRoute?
+  @State private var initialQuery: String?
+
+  init(query: String? = nil) {
+    _initialQuery = State(initialValue: query)
+  }
 
   var body: some View {
     Group {
@@ -287,7 +291,7 @@ struct ArtistSearchView: View {
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         NavigationLink {
-          PinnedArtistsView()
+          PinnedContentView(initialCategory: .artists)
         } label: {
           Label("置顶画师", systemImage: "pin")
         }
@@ -303,6 +307,13 @@ struct ArtistSearchView: View {
     }
     .onChange(of: input) { _, value in
       if value.isEmpty { keyword = "" }
+    }
+    .onAppear {
+      if let query = initialQuery {
+        initialQuery = nil
+        input = query
+        submit(query)
+      }
     }
     .navigationDestination(item: $direct) { route in ArtistProfileView(route: route) }
   }
@@ -339,6 +350,8 @@ final class PinnedArtistStore {
 
   func remove(_ id: Int64) throws { try save(artists.filter { $0.id != id }) }
 
+  func clear() throws { try save([]) }
+
   func merge(_ imported: [PinnedArtist]) throws {
     try save(PinnedArtistsBackup.merge(artists, with: imported))
   }
@@ -346,102 +359,6 @@ final class PinnedArtistStore {
   private func save(_ artists: [PinnedArtist]) throws {
     UserDefaults.standard.set(try PinnedArtistsBackup.export(artists), forKey: Self.key)
     self.artists = artists
-  }
-}
-
-struct PinnedArtistsView: View {
-  @Environment(PinnedArtistStore.self) private var store
-  @State private var importing = false
-  @State private var importTask: Task<Void, Never>?
-  @State private var exporting = false
-  @State private var exportFile: BinaryExportFile?
-  @State private var failure: String?
-
-  var body: some View {
-    List {
-      if store.artists.isEmpty {
-        ContentUnavailableView(
-          "还没有置顶画师", systemImage: "pin",
-          description: Text("在画师主页点击图钉即可置顶。"))
-      }
-      ForEach(store.artists) { artist in
-        NavigationLink(value: ArtistRoute(id: artist.id, name: artist.name)) {
-          HStack(spacing: 12) {
-            ArtistAvatar(url: artist.avatar, name: artist.name)
-            Text(artist.name).font(.headline)
-          }
-          .frame(minHeight: 48)
-        }
-        .swipeActions(allowsFullSwipe: false) {
-          Button("取消置顶", role: .destructive) {
-            do { try store.remove(artist.id) } catch { failure = error.localizedDescription }
-          }
-        }
-      }
-    }
-    .navigationTitle("置顶画师")
-    .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          Button("合并 JSON 备份") { importing = true }
-          Button("导出置顶画师") { prepareExport() }.disabled(store.artists.isEmpty)
-        } label: {
-          if importTask != nil {
-            ProgressView().accessibilityLabel("正在导入置顶画师")
-          } else {
-            Label("置顶备份选项", systemImage: "ellipsis.circle")
-          }
-        }
-        .disabled(importTask != nil)
-      }
-    }
-    .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-      switch result {
-      case .success(let url): mergeBackup(at: url)
-      case .failure(let error): failure = error.localizedDescription
-      }
-    }
-    .fileExporter(
-      isPresented: $exporting, document: exportFile, contentType: .json,
-      defaultFilename: "Shaft-Pinned-Artists"
-    ) { result in
-      if case .failure(let error) = result { failure = error.localizedDescription }
-      exportFile = nil
-    }
-    .alert("置顶备份失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-      Button("好", role: .cancel) { failure = nil }
-    } message: {
-      Text(failure ?? "")
-    }
-    .onDisappear { importTask?.cancel() }
-  }
-
-  private func prepareExport() {
-    do {
-      exportFile = BinaryExportFile(data: try PinnedArtistsBackup.export(store.artists))
-      exporting = true
-    } catch {
-      failure = error.localizedDescription
-    }
-  }
-
-  private func mergeBackup(at url: URL) {
-    guard importTask == nil else { return }
-    importTask = Task {
-      defer { importTask = nil }
-      do {
-        let imported = try await Task.detached(priority: .utility) {
-          let access = url.startAccessingSecurityScopedResource()
-          defer { if access { url.stopAccessingSecurityScopedResource() } }
-          let data = try Data(contentsOf: url, options: .mappedIfSafe)
-          return try PinnedArtistsBackup.restore(data, into: [])
-        }.value
-        try Task.checkCancellation()
-        try store.merge(imported)
-      } catch {
-        if !Task.isCancelled { failure = error.localizedDescription }
-      }
-    }
   }
 }
 

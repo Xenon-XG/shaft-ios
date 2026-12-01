@@ -160,6 +160,11 @@ struct SearchView: View {
   @State private var route: ArtworkRoute?
   @State private var artistRoute: ArtistRoute?
   @State private var novelID: Int64?
+  @State private var initialQuery: String?
+
+  init(query: String? = nil) {
+    _initialQuery = State(initialValue: query)
+  }
 
   var body: some View {
     Group {
@@ -196,6 +201,13 @@ struct SearchView: View {
     )
     .onChange(of: text) { _, value in
       if value.isEmpty, searchPresented { keyword = "" }
+    }
+    .onAppear {
+      if let query = initialQuery {
+        initialQuery = nil
+        text = query
+        submit(query)
+      }
     }
     .navigationDestination(item: $route) { route in
       if case .id(let id) = route { ArtworkDetailView(id: id, initial: nil) }
@@ -476,7 +488,7 @@ struct WorkTagsView: View {
           VStack(alignment: .leading, spacing: 12) {
             ForEach(matched) { target in
               VStack(alignment: .leading, spacing: 4) {
-                NavigationLink(target.name) { search(target.name).navigationTitle(target.name) }
+                NavigationLink(target.name) { TagSearchResults(tag: target.name, novel: novel) }
                   .font(.subheadline.weight(.semibold))
                 ForEach(target.synonyms) { alias in
                   Text(alias.remark.map { "\(alias.name) · \($0)" } ?? alias.name)
@@ -499,7 +511,7 @@ struct WorkTagsView: View {
         ForEach(tags.indices, id: \.self) { index in
           let tag = tags[index]
           NavigationLink {
-            search(tag).navigationTitle("#" + tag)
+            TagSearchResults(tag: tag, novel: novel)
           } label: {
             Text("#" + tag)
               .font(.subheadline)
@@ -511,15 +523,8 @@ struct WorkTagsView: View {
           .buttonStyle(.plain)
           .contextMenu {
             let stored = history.entries(in: scope).first { $0.text == tag }
-            Button(stored?.pinned == true ? "取消固定搜索" : "固定到搜索历史") {
-              if let stored {
-                history.togglePin(stored, in: scope)
-              } else {
-                history.record(tag, in: scope)
-                if let added = history.entries(in: scope).first(where: { $0.text == tag }) {
-                  history.togglePin(added, in: scope)
-                }
-              }
+            Button(stored?.pinned == true ? "取消置顶标签" : "置顶标签") {
+              history.toggleTag(tag, translation: translations?[tag]?.first, in: scope)
             }
           }
         }
@@ -527,15 +532,21 @@ struct WorkTagsView: View {
     }
     .scrollIndicators(.hidden)
   }
+}
 
-  @ViewBuilder
-  private func search(_ tag: String) -> some View {
-    let options = exactTagOptions
-    if novel {
-      NovelFeedView(feed: .search(tag, options: options), emptyMessage: "没有带此标签的小说。")
-    } else {
-      ArtworkFeedView(feed: .search(tag, options: options), emptyMessage: "没有带此标签的作品。")
+struct TagSearchResults: View {
+  let tag: String
+  let novel: Bool
+
+  var body: some View {
+    Group {
+      if novel {
+        NovelFeedView(feed: .search(tag, options: exactTagOptions), emptyMessage: "没有带此标签的小说。")
+      } else {
+        ArtworkFeedView(feed: .search(tag, options: exactTagOptions), emptyMessage: "没有带此标签的作品。")
+      }
     }
+    .navigationTitle("#" + tag)
   }
 
   private var exactTagOptions: SearchOptions {

@@ -29,9 +29,9 @@ struct LibraryView: View {
             .frame(minHeight: 48)
         }
         NavigationLink {
-          PinnedArtistsView()
+          PinnedContentView()
         } label: {
-          Label("置顶画师", systemImage: "pin")
+          Label("我置顶的内容", systemImage: "pin")
             .frame(minHeight: 48)
         }
         Text("稍后再看")

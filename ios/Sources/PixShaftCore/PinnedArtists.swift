@@ -3,6 +3,7 @@ import Foundation
 public struct PinnedArtist: Codable, Equatable, Identifiable, Sendable {
   public let id: Int64
   public let name: String
+  public let handle: String?
   public let avatar: URL?
   fileprivate let updatedTime: Int64
 
@@ -13,6 +14,7 @@ public struct PinnedArtist: Codable, Equatable, Identifiable, Sendable {
   fileprivate init(_ artist: Artist, updatedTime: Int64) {
     id = artist.id
     name = artist.name
+    handle = artist.handle
     avatar = artist.avatar?.pixivDisplayImage
     self.updatedTime = updatedTime
   }
@@ -34,6 +36,7 @@ public enum PinnedArtistsBackup {
   private struct PublicProfile: Encodable {
     let id: Int64
     let name: String
+    let account: String?
     let profile_image_urls: [String: URL]?
   }
 
@@ -42,7 +45,7 @@ public enum PinnedArtistsBackup {
     encoder.outputFormatting = [.sortedKeys]
     let entries = try artists.map { artist in
       let profile = PublicProfile(
-        id: artist.id, name: artist.name,
+        id: artist.id, name: artist.name, account: artist.handle,
         profile_image_urls: artist.avatar.map { ["medium": $0] })
       let json = String(decoding: try encoder.encode(profile), as: UTF8.self)
       return Payload.Entry(

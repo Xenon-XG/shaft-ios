@@ -33,9 +33,16 @@ final class SearchLibrary {
         guard !text.isEmpty else { continue }
         if let index = indices[text] {
           combined[index].pinned = combined[index].pinned || entry.pinned
+          combined[index].exactTag = combined[index].exactTag ?? entry.exactTag
+          combined[index].tagTranslation = combined[index].tagTranslation ?? entry.tagTranslation
+          if let date = entry.updatedAt, date > (combined[index].updatedAt ?? .distantPast) {
+            combined[index].updatedAt = date
+          }
         } else {
           indices[text] = combined.count
-          combined.append(RememberedSearch(text: text, pinned: entry.pinned))
+          combined.append(RememberedSearch(
+            text: text, pinned: entry.pinned, exactTag: entry.exactTag,
+            tagTranslation: entry.tagTranslation, updatedAt: entry.updatedAt))
         }
       }
       store(combined, for: scope)
@@ -46,9 +53,24 @@ final class SearchLibrary {
     let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
     var entries = entries(in: scope)
-    let pinned = entries.first(where: { $0.text == text })?.pinned ?? false
+    var entry = entries.first { $0.text == text } ?? RememberedSearch(text: text, pinned: false)
+    entry.updatedAt = .now
     entries.removeAll { $0.text == text }
-    entries.insert(RememberedSearch(text: text, pinned: pinned), at: 0)
+    entries.insert(entry, at: 0)
+    store(entries, for: scope)
+  }
+
+  func toggleTag(_ name: String, translation: String?, in scope: SearchScope) {
+    let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }
+    var entries = entries(in: scope)
+    var entry = entries.first { $0.text == text } ?? RememberedSearch(text: text, pinned: false)
+    entry.pinned.toggle()
+    entry.exactTag = true
+    entry.tagTranslation = translation ?? entry.tagTranslation
+    entry.updatedAt = .now
+    entries.removeAll { $0.text == text }
+    entries.insert(entry, at: 0)
     store(entries, for: scope)
   }
 
@@ -63,6 +85,13 @@ final class SearchLibrary {
     store(entries(in: scope).filter { $0.id != item.id }, for: scope)
   }
 
+  func clear(pinned: Bool) {
+    for scope in SearchScope.allCases {
+      saved[scope.rawValue]?.removeAll { $0.pinned == pinned }
+    }
+    persist()
+  }
+
   private func store(_ entries: [RememberedSearch], for scope: SearchScope) {
     var recent = 0
     saved[scope.rawValue] = entries.filter {
@@ -70,6 +99,10 @@ final class SearchLibrary {
       recent += 1
       return recent <= 30
     }
+    persist()
+  }
+
+  private func persist() {
     if let data = try? JSONEncoder().encode(saved) {
       UserDefaults.standard.set(data, forKey: Self.key)
     }

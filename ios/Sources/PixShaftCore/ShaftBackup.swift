@@ -7,11 +7,20 @@ public enum SearchScope: String, CaseIterable, Codable, Sendable {
 public struct RememberedSearch: Codable, Equatable, Identifiable, Sendable {
   public let text: String
   public var pinned: Bool
+  public var exactTag: Bool?
+  public var tagTranslation: String?
+  public var updatedAt: Date?
   public var id: String { text }
 
-  public init(text: String, pinned: Bool) {
+  public init(
+    text: String, pinned: Bool, exactTag: Bool? = nil, tagTranslation: String? = nil,
+    updatedAt: Date? = nil
+  ) {
     self.text = text
     self.pinned = pinned
+    self.exactTag = exactTag
+    self.tagTranslation = tagTranslation
+    self.updatedAt = updatedAt
   }
 }
 
@@ -135,8 +144,9 @@ public struct ShaftBackup: Sendable {
       var result: [String: [RememberedSearch]] = [:]
       for entry in searchEntityList.sorted(by: { ($0.searchTime ?? 0) > ($1.searchTime ?? 0) }) {
         if let scope = entry.scope, let keyword = entry.keyword {
+          let date = entry.searchTime.flatMap { $0 > 0 ? Date(timeIntervalSince1970: Double($0) / 1_000) : nil }
           result[scope.rawValue, default: []].append(
-            RememberedSearch(text: keyword, pinned: entry.pinned == true))
+            RememberedSearch(text: keyword, pinned: entry.pinned == true, updatedAt: date))
         }
       }
       return result

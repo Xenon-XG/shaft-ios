@@ -21,6 +21,11 @@ struct NovelsView: View {
   @State private var searchPresented = false
   @State private var options = SearchOptions()
   @State private var directID: Int64?
+  @State private var initialQuery: String?
+
+  init(query: String? = nil) {
+    _initialQuery = State(initialValue: query)
+  }
 
   private enum Section: String, CaseIterable {
     case recommended = "推荐"
@@ -81,6 +86,13 @@ struct NovelsView: View {
     )
     .onChange(of: input) { _, value in
       if value.isEmpty, searchPresented { keyword = "" }
+    }
+    .onAppear {
+      if let query = initialQuery {
+        initialQuery = nil
+        input = query
+        submit(query)
+      }
     }
     .navigationDestination(item: $directID) { id in
       NovelDetailView(id: id, initial: nil)
