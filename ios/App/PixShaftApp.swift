@@ -11,6 +11,7 @@ struct PixShaftApp: App {
   @State private var novelLibrary = NovelLibraryStore()
   @State private var downloads = DownloadStore()
   @State private var searches = SearchLibrary()
+  @State private var pinnedArtists = PinnedArtistStore()
   @State private var preferences = AppPreferences()
   @State private var link: PixivWorkLink?
 
@@ -55,6 +56,7 @@ struct PixShaftApp: App {
       .environment(novelLibrary)
       .environment(downloads)
       .environment(searches)
+      .environment(pinnedArtists)
       .environment(preferences)
       .task {
         downloads.imageRoute = preferences.imageRoute

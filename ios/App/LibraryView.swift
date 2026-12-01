@@ -28,6 +28,12 @@ struct LibraryView: View {
           Label("浏览记录", systemImage: "clock.arrow.circlepath")
             .frame(minHeight: 48)
         }
+        NavigationLink {
+          PinnedArtistsView()
+        } label: {
+          Label("置顶画师", systemImage: "pin")
+            .frame(minHeight: 48)
+        }
         Text("稍后再看")
           .font(ShaftTheme.title(22, relativeTo: .title2))
           .accessibilityAddTraits(.isHeader)

@@ -1,5 +1,6 @@
 import PixShaftCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ArtistRoute: Hashable {
   let id: Int64
@@ -9,10 +10,12 @@ struct ArtistRoute: Hashable {
 struct ArtistProfileView: View {
   @Environment(SessionStore.self) private var session
   @Environment(HistoryStore.self) private var history
+  @Environment(PinnedArtistStore.self) private var pinnedArtists
   let route: ArtistRoute
   @State private var profile: ArtistProfile?
   @State private var error: String?
   @State private var actionError: String?
+  @State private var pinError: String?
   @State private var followOverride: Bool?
   @State private var updating = false
   @State private var works: ArtistWorks = .illustrations
@@ -58,7 +61,15 @@ struct ArtistProfileView: View {
     .navigationTitle(profile?.artist.name ?? route.name ?? "画师")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        if let artist = profile?.artist {
+          let isPinned = pinnedArtists.artists.contains { $0.id == artist.id }
+          Button {
+            do { try pinnedArtists.toggle(artist) } catch { pinError = error.localizedDescription }
+          } label: {
+            Label(isPinned ? "取消置顶" : "置顶画师", systemImage: isPinned ? "pin.fill" : "pin")
+          }
+        }
         ShareLink(item: Artist.pixivURL(id: route.id)) {
           Label("分享画师", systemImage: "square.and.arrow.up")
         }
@@ -73,6 +84,11 @@ struct ArtistProfileView: View {
       Button("好", role: .cancel) { actionError = nil }
     } message: {
       Text(actionError ?? "")
+    }
+    .alert("置顶画师", isPresented: Binding(get: { pinError != nil }, set: { if !$0 { pinError = nil } })) {
+      Button("好", role: .cancel) { pinError = nil }
+    } message: {
+      Text(pinError ?? "")
     }
     .task(id: LoadKey(session: session.revision, retry: retry)) { await load() }
     .navigationDestination(item: $openExtra) { extra in
@@ -269,7 +285,12 @@ struct ArtistSearchView: View {
     .background(ShaftTheme.background)
     .navigationTitle("搜索画师")
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        NavigationLink {
+          PinnedArtistsView()
+        } label: {
+          Label("置顶画师", systemImage: "pin")
+        }
         SearchHistoryButton(scope: .artist) { query in
           input = query
           submit(query)
@@ -293,6 +314,133 @@ struct ArtistSearchView: View {
       direct = ArtistRoute(id: id)
     } else {
       keyword = value
+    }
+  }
+}
+
+@MainActor
+@Observable
+final class PinnedArtistStore {
+  private static let key = "pinnedArtists.v1"
+  private(set) var artists: [PinnedArtist]
+
+  init() {
+    let saved = UserDefaults.standard.data(forKey: Self.key)
+    artists = saved.flatMap { try? PinnedArtistsBackup.restore($0, into: []) } ?? []
+  }
+
+  func toggle(_ artist: Artist) throws {
+    if artists.contains(where: { $0.id == artist.id }) {
+      try remove(artist.id)
+    } else {
+      try merge([PinnedArtist(artist)])
+    }
+  }
+
+  func remove(_ id: Int64) throws { try save(artists.filter { $0.id != id }) }
+
+  func merge(_ imported: [PinnedArtist]) throws {
+    try save(PinnedArtistsBackup.merge(artists, with: imported))
+  }
+
+  private func save(_ artists: [PinnedArtist]) throws {
+    UserDefaults.standard.set(try PinnedArtistsBackup.export(artists), forKey: Self.key)
+    self.artists = artists
+  }
+}
+
+struct PinnedArtistsView: View {
+  @Environment(PinnedArtistStore.self) private var store
+  @State private var importing = false
+  @State private var importTask: Task<Void, Never>?
+  @State private var exporting = false
+  @State private var exportFile: BinaryExportFile?
+  @State private var failure: String?
+
+  var body: some View {
+    List {
+      if store.artists.isEmpty {
+        ContentUnavailableView(
+          "还没有置顶画师", systemImage: "pin",
+          description: Text("在画师主页点击图钉即可置顶。"))
+      }
+      ForEach(store.artists) { artist in
+        NavigationLink(value: ArtistRoute(id: artist.id, name: artist.name)) {
+          HStack(spacing: 12) {
+            ArtistAvatar(url: artist.avatar, name: artist.name)
+            Text(artist.name).font(.headline)
+          }
+          .frame(minHeight: 48)
+        }
+        .swipeActions(allowsFullSwipe: false) {
+          Button("取消置顶", role: .destructive) {
+            do { try store.remove(artist.id) } catch { failure = error.localizedDescription }
+          }
+        }
+      }
+    }
+    .navigationTitle("置顶画师")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Menu {
+          Button("合并 JSON 备份") { importing = true }
+          Button("导出置顶画师") { prepareExport() }.disabled(store.artists.isEmpty)
+        } label: {
+          if importTask != nil {
+            ProgressView().accessibilityLabel("正在导入置顶画师")
+          } else {
+            Label("置顶备份选项", systemImage: "ellipsis.circle")
+          }
+        }
+        .disabled(importTask != nil)
+      }
+    }
+    .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+      switch result {
+      case .success(let url): mergeBackup(at: url)
+      case .failure(let error): failure = error.localizedDescription
+      }
+    }
+    .fileExporter(
+      isPresented: $exporting, document: exportFile, contentType: .json,
+      defaultFilename: "Shaft-Pinned-Artists"
+    ) { result in
+      if case .failure(let error) = result { failure = error.localizedDescription }
+      exportFile = nil
+    }
+    .alert("置顶备份失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+      Button("好", role: .cancel) { failure = nil }
+    } message: {
+      Text(failure ?? "")
+    }
+    .onDisappear { importTask?.cancel() }
+  }
+
+  private func prepareExport() {
+    do {
+      exportFile = BinaryExportFile(data: try PinnedArtistsBackup.export(store.artists))
+      exporting = true
+    } catch {
+      failure = error.localizedDescription
+    }
+  }
+
+  private func mergeBackup(at url: URL) {
+    guard importTask == nil else { return }
+    importTask = Task {
+      defer { importTask = nil }
+      do {
+        let imported = try await Task.detached(priority: .utility) {
+          let access = url.startAccessingSecurityScopedResource()
+          defer { if access { url.stopAccessingSecurityScopedResource() } }
+          let data = try Data(contentsOf: url, options: .mappedIfSafe)
+          return try PinnedArtistsBackup.restore(data, into: [])
+        }.value
+        try Task.checkCancellation()
+        try store.merge(imported)
+      } catch {
+        if !Task.isCancelled { failure = error.localizedDescription }
+      }
     }
   }
 }
