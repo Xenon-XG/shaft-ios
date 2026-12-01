@@ -35,6 +35,12 @@ struct LibraryView: View {
             .frame(minHeight: 48)
         }
         NavigationLink {
+          ShaftPlazaView()
+        } label: {
+          Label("Shaft 广场", systemImage: "bubble.left.and.bubble.right")
+            .frame(minHeight: 48)
+        }
+        NavigationLink {
           PinnedContentView()
         } label: {
           Label("我置顶的内容", systemImage: "pin")

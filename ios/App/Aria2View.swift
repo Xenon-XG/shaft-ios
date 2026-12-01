@@ -128,6 +128,7 @@ enum EndpointKeychain {
     case aria2 = "org.pixshaft.ios.aria2"
     case webDAV = "org.pixshaft.ios.webdav"
     case cloudHistory = "org.pixshaft.ios.cloud-history"
+    case plaza = "org.pixshaft.ios.plaza"
   }
 
   static func read(_ service: Service, account: String) throws -> String {

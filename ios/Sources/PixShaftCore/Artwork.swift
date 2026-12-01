@@ -102,6 +102,7 @@ public enum PageCursor: Hashable, Sendable {
   case web(Int)
   case shaft(URL)
   case history(Int64, ShaftHistoryQuery, String)
+  case plaza(UUID, ShaftPlazaQuery, Int64)
 }
 
 extension URL {

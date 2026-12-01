@@ -11,6 +11,7 @@ struct PixShaftApp: App {
   @State private var novelLibrary = NovelLibraryStore()
   @State private var readingStatistics = ReadingStatisticsStore()
   @State private var downloads = DownloadStore()
+  @State private var plaza = PlazaConnection()
   @State private var synonyms = TagSynonymStore()
   @State private var link: PixivWorkLink?
 
@@ -65,6 +66,7 @@ struct PixShaftApp: App {
       .environment(novelLibrary)
       .environment(readingStatistics)
       .environment(downloads)
+      .environment(plaza)
       .environment(backups.searches)
       .environment(backups.artists)
       .environment(synonyms)
@@ -81,6 +83,7 @@ struct PixShaftApp: App {
       .onChange(of: preferences.imageRoute) { _, route in downloads.imageRoute = route }
       .onChange(of: session.revision, initial: true) { _, _ in
         backups.history.cloud.selectAccount(session.user?.id)
+        plaza.select(session.user?.id)
       }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { preferences.lockWhenBackgrounded() }

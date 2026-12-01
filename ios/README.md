@@ -92,9 +92,15 @@ Core ML 模型源自移植基线中的 `app/src/main/assets/models/Real-ESRGANv3
 
 会话 JSON 使用 Shaft 授权响应字段 `token_type`、`uid`、`session_id`、`generation`、`access_token`、`access_expires_at`、`refresh_token` 和 `refresh_expires_at`，以及该会话绑定的 `device_id`。两个到期时间使用 Unix 毫秒。续期通过相同 HTTPS 服务的 `/v1/auth/token` 完成，轮换结果写入设备钥匙串后才用于请求。
 
+## Shaft 广场
+
+在「我的 → Shaft 广场」打开连接设置，默认地址为 `https://api.pixshaft.com`。导入广场服务为当前 Pixiv 账号签发的会话 JSON，使用上节列出的字段。广场会话单独存入设备钥匙串，切换 Pixiv 账号后会加载对应的连接。
+
+可浏览广场和作者的帖子，分页查看回复，在帖子中打开关联的 Pixiv 内容和图片，并点赞或取消点赞。图片签名过期时会重新查询帖子。发帖、回复创作、表情互动、举报、屏蔽和私信待移植。
+
 ## 联调范围
 
 - CI 运行协议和数据处理测试，编译模拟器与真机目标，并在 iPhone 模拟器检查应用能否启动。
 - 访客推荐、图片 CDN、FANBOX 公开列表和正文有真实网络检查。登录后的收藏、关注、评论、通知、追更和小说书签使用测试响应验证。
-- Pixiv 登录端到端验收需要获准的 OAuth 测试配置。FANBOX 关注动态已使用测试响应验证，真实账号登录仍待联调。Shaft 扩展榜单需要兼容的 HTTPS 服务地址。云端历史使用已签发的账号凭据，已用模拟响应验证接口、续期和队列，首次授权和真实服务联调待完成。社区和私信需要支持对应账号授权的 Shaft 后端。
+- Pixiv 登录端到端验收需要获准的 OAuth 测试配置。FANBOX 关注动态已使用测试响应验证，真实账号登录仍待联调。Shaft 扩展榜单需要兼容的 HTTPS 服务地址。云端历史使用已签发的账号凭据，已用模拟响应验证接口、续期和队列，首次授权和真实服务联调待完成。广场列表、详情、点赞和图片已经使用模拟响应验证，首次授权及真实服务联调待完成。
 - FANBOX 赞助内容和 pixiv COMIC 的阅读入口使用官方网页。漫画自动翻译需要 iOS 18 及可用的 Apple 语言模型。应用使用 Vision 光流补帧和 Core ML 版 Real-ESRGAN。

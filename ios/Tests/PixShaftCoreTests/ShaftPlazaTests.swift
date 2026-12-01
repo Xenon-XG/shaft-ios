@@ -1,0 +1,114 @@
+import Foundation
+import Testing
+
+@testable import PixShaftCore
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+@Test func plazaSupportsTimelineAuthorAndReplyPagingWithScopedCursors() async throws {
+  let transport = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(request.httpMethod == "GET")
+    #expect(url.path == "/compat/v1/plaza/posts")
+    #expect(url.host == "plaza.example.test")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer plaza-fixture")
+    let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+    #expect(query.contains(URLQueryItem(name: "limit", value: "20")))
+    let json: String
+    if query.contains(URLQueryItem(name: "before", value: "10")) {
+      json = #"{"items":[],"nextBefore":10}"#
+    } else if query.contains(URLQueryItem(name: "replyTo", value: "28")) {
+      json = #"{"items":[\#(plazaPost(id: 29, replyTo: "28")),\#(plazaPost(id: 30, replyTo: "11"))]}"#
+    } else {
+      if query.contains(where: { $0.name == "author" }) {
+        #expect(query.contains(URLQueryItem(name: "author", value: "3")))
+      }
+      json = #"{"items":[\#(plazaPost(id: 28)),\#(plazaPost(id: 18, author: 4))],"nextBefore":10}"#
+    }
+    return (Data(json.utf8), try plazaResponse(url))
+  }
+  let plaza = try plazaClient(transport)
+  let first = try await plaza.page(.timeline)
+  #expect(first.items.map(\.id) == [28, 18])
+  #expect(first.items.first?.linkedWork == .artwork(4))
+  #expect(first.items.first?.date == Date(timeIntervalSince1970: 1234.567))
+  let cursor = try #require(first.next)
+  #expect(try await plaza.page(.timeline, cursor: cursor).next == nil)
+  #expect(try await plaza.page(.author(3)).items.map(\.id) == [28])
+  #expect(try await plaza.page(.replies(28)).items.map(\.id) == [29])
+  await #expect(throws: ShaftPlaza.Failure.invalidRequest) {
+    try await plaza.page(.author(3), cursor: cursor)
+  }
+  let otherConnection = try plazaClient(transport)
+  await #expect(throws: ShaftPlaza.Failure.invalidRequest) {
+    try await otherConnection.page(.timeline, cursor: cursor)
+  }
+}
+
+@Test func plazaReadsPostAndUsesIdempotentLikeEndpoints() async throws {
+  let plaza = try plazaClient(PixivClient { request in
+    let url = try #require(request.url)
+    let json: String
+    switch (request.httpMethod, url.path) {
+    case ("GET", "/compat/v1/plaza/posts/28"): json = plazaPost(id: 28)
+    case ("PUT", "/compat/v1/plaza/posts/28/like"): json = plazaPost(id: 28, liked: true)
+    case ("DELETE", "/compat/v1/plaza/posts/28/like"): json = plazaPost(id: 28)
+    case ("GET", "/compat/v1/plaza/posts/30"): json = plazaPost(id: 28)
+    default: throw URLError(.unsupportedURL)
+    }
+    return (Data(json.utf8), try plazaResponse(url))
+  })
+  #expect(try await plaza.post(28).id == 28)
+  #expect(try await plaza.setLiked(true, post: 28).liked)
+  #expect(try await !plaza.setLiked(false, post: 28).liked)
+  await #expect(throws: ShaftPlaza.Failure.incompatibleResponse) { try await plaza.post(30) }
+  await #expect(throws: ShaftPlaza.Failure.invalidRequest) { try await plaza.post(0) }
+}
+
+@Test func plazaMediaUsesCurrentPreviewAndSendsNoAccountCredentials() async throws {
+  let valid = try JSONDecoder().decode(ShaftPlazaImage.self, from: Data(#"""
+    {"mediaId":"first","contentType":"image/jpeg","url":"https://cdn.example.test/original?sig=abc",
+     "expiresAt":4600000000000,"resourceList":[
+       {"type":"medium","url":"https://cdn.example.test/thumbnail?sig=def","expiresAt":4600000000000}]}
+    """#.utf8))
+  let transport = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(url.absoluteString == "https://cdn.example.test/thumbnail?sig=def")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
+    #expect(request.value(forHTTPHeaderField: "X-Pixshaft-Auth-Version") == nil)
+    #expect(!request.httpShouldHandleCookies)
+    return (Data([1, 2, 3]), try plazaResponse(url, type: "image/jpeg"))
+  }
+  #expect(try await ShaftPlaza.attachment(valid, transport: transport) == Data([1, 2, 3]))
+  let invalid = try JSONDecoder().decode(ShaftPlazaImage.self, from: Data(#"""
+    {"mediaId":"second","contentType":"image/png","url":"https://cdn.example.test/past",
+     "expiresAt":1,"resourceList":[{"type":"medium","url":"http://cdn.example.test/plain","expiresAt":4600000000000}]}
+    """#.utf8))
+  await #expect(throws: ShaftPlaza.Failure.invalidRequest) { try await ShaftPlaza.attachment(invalid, transport: transport) }
+  await #expect(throws: ShaftPlaza.Failure.incompatibleResponse) {
+    try await ShaftPlaza.attachment(valid, transport: PixivClient { _ in
+      let other = try #require(URL(string: "https://other.example.test/redirected"))
+      return (Data([1, 2, 3]), try plazaResponse(other, type: "image/jpeg"))
+    })
+  }
+}
+
+private func plazaClient(_ transport: PixivClient) throws -> ShaftPlaza {
+  let credential = try #require(ShaftServiceCredential(accessToken: "plaza-fixture"))
+  return try ShaftPlaza(session: #require(ShaftServiceSession(
+    endpoint: "https://plaza.example.test/compat", accountID: 3, credential: credential, transport: transport)))
+}
+
+private func plazaResponse(_ url: URL, type: String = "application/json") throws -> HTTPURLResponse {
+  try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": type]))
+}
+
+private func plazaPost(id: Int64, author: Int64 = 3, replyTo: String = "null", liked: Bool = false) -> String {
+  #"""
+    {"id":\#(id),"uid":\#(author),"displayName":"Artist","text":"Hello","createdAt":1234567,"replyTo":\#(replyTo),
+     "likeCount":\#(liked ? 1 : 0),"replyCount":2,"liked":\#(liked),"objectId":4,"objectType":"manga","images":[]}
+    """#
+}
