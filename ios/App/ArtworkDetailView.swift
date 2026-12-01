@@ -344,6 +344,19 @@ private struct ArtworkViewer: View {
   @State private var export: OriginalExport?
   @State private var isExporting = false
   @State private var error: String?
+  @State private var showingOriginals: Set<Int> = []
+  @State private var tool: ImageTool?
+
+  private enum ImageTool: Identifiable {
+    case editor(URL, filename: String)
+    case reverseSearch(URL)
+
+    var id: URL {
+      switch self {
+      case .editor(let url, _), .reverseSearch(let url): url
+      }
+    }
+  }
 
   init(artworkID: Int64, pages: [ArtworkPage], firstPage: Int, isManga: Bool) {
     self.artworkID = artworkID
@@ -379,12 +392,8 @@ private struct ArtworkViewer: View {
           ToolbarItem(placement: .topBarTrailing) {
             if download != nil {
               ProgressView().accessibilityLabel("正在下载原图")
-            } else if let original = pages[selection].original {
-              Button {
-                startExport(original, page: selection)
-              } label: {
-                Label("导出原图", systemImage: "square.and.arrow.down")
-              }
+            } else {
+              imageTools
             }
           }
         }
@@ -397,6 +406,12 @@ private struct ArtworkViewer: View {
     .onChange(of: selection) { _, _ in rememberPage() }
     .onChange(of: mangaDirection) { _, direction in
       if direction == .vertical { scrollPage = selection }
+    }
+    .sheet(item: $tool) { tool in
+      switch tool {
+      case .editor(let url, let filename): ArtworkEditorView(url: url, filename: filename)
+      case .reverseSearch(let url): ReverseArtworkSearchView(url: url)
+      }
     }
     .fileExporter(
       isPresented: $isExporting, document: export?.document,
@@ -418,6 +433,34 @@ private struct ArtworkViewer: View {
     .onDisappear { download?.cancel() }
   }
 
+  private var imageTools: some View {
+    let index = selection
+    let page = pages[index]
+    return Menu {
+      if let original = page.original {
+        Button(showingOriginals.contains(index) ? "显示预览图" : "显示原图") {
+          if !showingOriginals.insert(index).inserted { showingOriginals.remove(index) }
+        }
+        Button("导出原图") { startExport(original, page: index) }
+      } else {
+        Button("导出当前图") { startExport(page.image, page: index) }
+      }
+      Button("滤镜与抠图") {
+        tool = .editor(page.original ?? page.image, filename: "pixiv-\(artworkID)-p\(index + 1)")
+      }
+      Button("以图搜图") {
+        tool = .reverseSearch(page.image)
+      }
+    } label: {
+      Label("图片工具", systemImage: "ellipsis.circle")
+    }
+  }
+
+  private func displayURL(_ page: ArtworkPage, at index: Int) -> URL {
+    if showingOriginals.contains(index), let original = page.original { return original }
+    return page.image
+  }
+
   @ViewBuilder
   private var reader: some View {
     if isManga && mangaDirection == .vertical {
@@ -428,7 +471,8 @@ private struct ArtworkViewer: View {
               .aspectRatio(verticalRatio(page), contentMode: .fit)
               .overlay {
                 PixivImage(
-                  url: page.image, maxPixels: 2000, label: "第 \(index + 1) 页", showsRetry: true)
+                  url: displayURL(page, at: index), maxPixels: 2000, label: "第 \(index + 1) 页",
+                  showsRetry: true)
               }
               .clipped()
               .id(index)
@@ -446,7 +490,7 @@ private struct ArtworkViewer: View {
       TabView(selection: $selection) {
         ForEach(Array(pages.enumerated()), id: \.offset) { index, page in
           PixivImage(
-            url: page.image, maxPixels: 3200,
+            url: displayURL(page, at: index), maxPixels: 3200,
             label: "第 \(index + 1) 页", showsRetry: true, allowsZoom: true
           )
           .tag(index)
