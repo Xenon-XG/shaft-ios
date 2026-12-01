@@ -303,7 +303,7 @@ struct BatchWorkSelectionView: View {
       }
     case .novel(let novel):
       if novels.entry(forPixivID: novel.id) != nil { return }
-      let document = try await session.request { try await session.client.novelDocument(id: novel.id, access: $0) }
+      let document = try await session.request { try await session.client.novelDocument(for: novel, access: $0) }
       try Task.checkCancellation()
       try novels.save(document, for: novel)
     }

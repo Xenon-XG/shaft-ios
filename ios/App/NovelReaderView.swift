@@ -14,6 +14,13 @@ struct NovelReaderView: View {
       }
     }
 
+    var creator: String {
+      switch self {
+      case .online(let novel): novel.creator
+      case .stored(let book): book.creator
+      }
+    }
+
     var key: String {
       switch self {
       case .online(let novel): NovelShelfEntry.key(pixivID: novel.id)
@@ -38,6 +45,8 @@ struct NovelReaderView: View {
 
   @Environment(SessionStore.self) private var session
   @Environment(NovelLibraryStore.self) private var library
+  @Environment(DownloadStore.self) private var downloads
+  @Environment(AppPreferences.self) private var preferences
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ScaledMetric(relativeTo: .body) private var baseFontSize = 19.0
   @AppStorage("novelReaderTheme") private var theme = ReaderTheme.system
@@ -57,6 +66,15 @@ struct NovelReaderView: View {
   @State private var retry = 0
   @State private var panel: Panel?
   @State private var isExporting = false
+  @State private var fileExport: NovelFileExport?
+  @State private var exportTask: Task<Void, Never>?
+  @State private var exportNotice: String?
+
+  private struct NovelFileExport {
+    let file: BinaryExportFile
+    let type: UTType
+    var missingImages = 0
+  }
 
   private struct LoadKey: Hashable {
     let session: UUID
@@ -92,7 +110,11 @@ struct NovelReaderView: View {
           } label: {
             Label("目录和书签", systemImage: "list.bullet")
           }
-          readerMenu(document)
+          if exportTask != nil {
+            Button("取消 EPUB 导出") { exportTask?.cancel() }
+          } else {
+            readerMenu(document)
+          }
         }
       }
     }
@@ -106,10 +128,17 @@ struct NovelReaderView: View {
     }
     .fileExporter(
       isPresented: $isExporting,
-      document: document.map { ReaderTextExport(text: $0.text) },
-      contentType: .plainText, defaultFilename: exportName
+      document: fileExport?.file,
+      contentType: fileExport?.type ?? .data, defaultFilename: exportName
     ) { result in
-      if case .failure(let error) = result { actionError = error.localizedDescription }
+      switch result {
+      case .success:
+        if let count = fileExport?.missingImages, count > 0 {
+          exportNotice = "EPUB 已导出，\(count) 张暂不可用的插图使用了占位文字或作品链接。"
+        }
+      case .failure(let error): actionError = error.localizedDescription
+      }
+      fileExport = nil
     }
     .alert(
       "操作失败",
@@ -121,6 +150,13 @@ struct NovelReaderView: View {
     } message: {
       Text(actionError ?? "")
     }
+    .alert("EPUB 导出", isPresented: Binding(
+      get: { exportNotice != nil }, set: { if !$0 { exportNotice = nil } })
+    ) {
+      Button("好", role: .cancel) { exportNotice = nil }
+    } message: { Text(exportNotice ?? "") }
+    .onDisappear { exportTask?.cancel() }
+    .onChange(of: session.revision) { _, _ in exportTask?.cancel() }
     .task(id: LoadKey(session: session.revision, retry: retry)) { await load() }
   }
 
@@ -267,13 +303,85 @@ struct NovelReaderView: View {
         }
       }
       Button {
+        fileExport = NovelFileExport(file: BinaryExportFile(data: Data(document.text.utf8)), type: .plainText)
         isExporting = true
       } label: {
         Label("导出 TXT", systemImage: "square.and.arrow.up")
       }
+      Button {
+        prepareEPUB(document)
+      } label: {
+        Label("导出 EPUB", systemImage: "books.vertical")
+      }
     } label: {
       Label("阅读选项", systemImage: "ellipsis.circle")
     }
+  }
+
+  private func prepareEPUB(_ document: NovelDocument) {
+    guard exportTask == nil else { return }
+    let currentBlocks = blocks
+    let title = source.title
+    let creator = source.creator
+    let url = source.pixivID.map(Novel.pixivURL(id:))
+    let route = preferences.imageRoute
+    let revision = session.revision
+    exportTask = Task {
+      defer { exportTask = nil }
+      do {
+        let references = NovelEPUB.illustrations(in: currentBlocks)
+        var images: [NovelEPUB.Illustration: Data] = [:]
+        var artworkPages: [Int64: [URL]] = [:]
+        for reference in references {
+          try Task.checkCancellation()
+          let url: URL?
+          switch reference {
+          case .uploaded(let id):
+            url = document.imageURLs[id]
+          case .artwork(let id, let page):
+            if artworkPages[id] == nil {
+              artworkPages[id] = await embeddedArtworkPages(id)
+            }
+            let pages = artworkPages[id] ?? []
+            url = page > 0 && pages.indices.contains(page - 1) ? pages[page - 1] : nil
+          }
+          if let url, let image = await exportJPEG(from: url, route: route) {
+            images[reference] = image
+          }
+        }
+        try Task.checkCancellation()
+        let encoder = Task.detached(priority: .utility) { [images] in
+          try NovelEPUB.encode(
+            title: title, creator: creator, sourceURL: url, blocks: currentBlocks, images: images)
+        }
+        let data = try await withTaskCancellationHandler {
+          try await encoder.value
+        } onCancel: { encoder.cancel() }
+        try Task.checkCancellation()
+        guard session.revision == revision else { return }
+        fileExport = NovelFileExport(
+          file: BinaryExportFile(data: data), type: .epub, missingImages: references.count - images.count)
+        isExporting = true
+      } catch {
+        if !Task.isCancelled { actionError = error.localizedDescription }
+      }
+    }
+  }
+
+  private func embeddedArtworkPages(_ id: Int64) async -> [URL] {
+    if let files = try? await downloads.files(for: id) { return files }
+    let artwork = try? await session.request { try await session.client.artwork(id: id, access: $0) }
+    guard let artwork, !Task.isCancelled else { return [] }
+    let pages = (try? await session.client.pages(for: artwork)) ?? artwork.pages
+    return pages.map(\.image)
+  }
+
+  private func exportJPEG(from url: URL, route: PixivImageRoute) async -> Data? {
+    if url.isFileURL {
+      return try? await ArtworkImageCache.shared.localImage(at: url, size: 1536).jpegData(compressionQuality: 0.85)
+    }
+    return try? await ArtworkImageCache.shared.image(
+      at: url, size: 1536, client: session.client, route: route).jpegData(compressionQuality: 0.85)
   }
 
   private var contentsPanel: some View {
@@ -519,23 +627,5 @@ private enum ReaderTheme: String, CaseIterable, Identifiable {
     case .sepia: Color(red: 0.24, green: 0.17, blue: 0.11)
     case .dark: Color(red: 0.91, green: 0.88, blue: 0.95)
     }
-  }
-}
-
-private struct ReaderTextExport: FileDocument {
-  static let readableContentTypes: [UTType] = [.plainText]
-  let text: String
-
-  init(text: String) { self.text = text }
-
-  init(configuration: ReadConfiguration) throws {
-    guard let data = configuration.file.regularFileContents,
-      let text = String(data: data, encoding: .utf8)
-    else { throw CocoaError(.fileReadCorruptFile) }
-    self.text = text
-  }
-
-  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-    FileWrapper(regularFileWithContents: Data(text.utf8))
   }
 }
