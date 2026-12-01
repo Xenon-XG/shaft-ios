@@ -5,12 +5,14 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
   @Environment(AppPreferences.self) private var preferences
+  @Environment(DownloadStore.self) private var downloads
   @Environment(\.colorScheme) private var scheme
   @AppStorage("recordBrowsingHistory.v1") private var recordHistory = true
   @State private var lockError: String?
 
   var body: some View {
     @Bindable var preferences = preferences
+    @Bindable var downloads = downloads
     Form {
       Section("外观") {
         Picker("界面", selection: $preferences.appearance) {
@@ -31,6 +33,9 @@ struct SettingsView: View {
       }
       Section("网络") {
         NavigationLink("连接与图片来源") { NetworkSettingsView() }
+      }
+      Section("下载") {
+        Toggle("仅通过 Wi-Fi 下载原图", isOn: $downloads.wifiOnly)
       }
       Section("数据") {
         NavigationLink("备份与恢复") { BackupSettingsView() }

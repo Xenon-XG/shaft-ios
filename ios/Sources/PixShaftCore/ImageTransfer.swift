@@ -22,11 +22,12 @@ enum ImageTransfer: Sendable {
 extension PixivClient {
   func originalImageBytes(
     at url: URL, offset: Int = 0, partial: ImageRepresentation? = nil,
-    useRange: Bool = true, route: PixivImageRoute = .official
+    useRange: Bool = true, route: PixivImageRoute = .official, allowsCellularAccess: Bool = true
   ) async throws -> ImageTransfer {
     guard ArtworkDownload.supports(url) else { throw PixivError.invalidURL }
     let destination = try route.destination(for: url)
     var request = URLRequest(url: destination, cachePolicy: .reloadIgnoringLocalCacheData)
+    request.allowsCellularAccess = allowsCellularAccess
     request.setValue("https://www.pixiv.net/", forHTTPHeaderField: "Referer")
     request.setValue("image/*", forHTTPHeaderField: "Accept")
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")

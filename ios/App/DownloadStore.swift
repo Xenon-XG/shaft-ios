@@ -1,12 +1,24 @@
 import Foundation
+import Network
 import Observation
 import PixShaftCore
 
 @MainActor
 @Observable
 final class DownloadStore {
+  private static let wifiOnlyKey = "download.wifiOnly.v1"
   private(set) var downloads: [ArtworkDownload] = []
   private(set) var errorMessage: String?
+  var wifiOnly = UserDefaults.standard.bool(forKey: DownloadStore.wifiOnlyKey) {
+    didSet {
+      guard oldValue != wifiOnly else { return }
+      UserDefaults.standard.set(wifiOnly, forKey: Self.wifiOnlyKey)
+      if wifiOnly { currentTransfer?.cancel() }
+      schedule()
+    }
+  }
+  private var wifiAvailable = false
+  var waitingForWiFi: Bool { wifiOnly && !wifiAvailable }
   private let ledger = ArtworkDownloadLedger(
     directory: URL.applicationSupportDirectory.appending(
       path: "PixShaft/Downloads", directoryHint: .isDirectory))
@@ -15,8 +27,10 @@ final class DownloadStore {
   @ObservationIgnored private var worker: Task<Void, Never>?
   @ObservationIgnored private var currentTransfer: Task<Void, Error>?
   @ObservationIgnored private var currentID: Int64?
+  @ObservationIgnored private var wifiMonitor: NWPathMonitor?
 
   func start() async {
+    monitorWiFi()
     do {
       try await updateList()
       errorMessage = nil
@@ -78,8 +92,25 @@ final class DownloadStore {
     downloads = try await ledger.downloads()
   }
 
+  private func monitorWiFi() {
+    guard wifiMonitor == nil else { return }
+    let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
+    wifiMonitor = monitor
+    monitor.pathUpdateHandler = { [weak self] path in
+      let connected = path.status == .satisfied
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        self.wifiAvailable = connected
+        if self.waitingForWiFi { self.currentTransfer?.cancel() }
+        self.schedule()
+      }
+    }
+    monitor.start(queue: DispatchQueue(label: "org.pixshaft.ios.download-wifi"))
+  }
+
   private func schedule() {
-    guard worker == nil, downloads.contains(where: { $0.status == .queued }) else { return }
+    guard !waitingForWiFi, worker == nil, downloads.contains(where: { $0.status == .queued })
+    else { return }
     worker = Task { await processQueue() }
   }
 
@@ -89,23 +120,27 @@ final class DownloadStore {
       if errorMessage == nil { schedule() }
     }
     do {
-      while let download = try await ledger.claimNext() {
+      while !waitingForWiFi, let download = try await ledger.claimNext() {
         currentID = download.id
         try await updateList()
         let transfer = Task {
           while let page = await ledger.nextPage(for: download.id) {
             try Task.checkCancellation()
-            try await ledger.transfer(page, for: download.id, with: client, route: imageRoute)
+            guard !waitingForWiFi else { throw CancellationError() }
+            try await ledger.transfer(
+              page, for: download.id, with: client, route: imageRoute, allowsCellularAccess: !wifiOnly)
             try await updateList()
           }
         }
         currentTransfer = transfer
         do {
           try await transfer.value
-        } catch is CancellationError {
-          // The user action already changed the durable queue state.
         } catch {
-          try await ledger.fail(download.id, message: error.localizedDescription)
+          if transfer.isCancelled || waitingForWiFi || error is CancellationError {
+            try await ledger.requeueInterruptedTransfer(download.id)
+          } else {
+            try await ledger.fail(download.id, message: error.localizedDescription)
+          }
         }
         currentTransfer = nil
         currentID = nil

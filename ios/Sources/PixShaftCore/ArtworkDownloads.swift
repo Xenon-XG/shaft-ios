@@ -113,7 +113,7 @@ public actor ArtworkDownloadLedger {
 
   public func transfer(
     _ page: ArtworkDownloadPage, for id: Int64, with client: PixivClient,
-    route: PixivImageRoute = .official
+    route: PixivImageRoute = .official, allowsCellularAccess: Bool = true
   ) async throws {
     try open()
     let initialIndex = try activeRecord(for: id, page: page)
@@ -136,7 +136,8 @@ public actor ArtworkDownloadLedger {
         return
       }
       let response = try await client.originalImageBytes(
-        at: page.source, offset: saved?.offset ?? 0, partial: saved?.image, route: route)
+        at: page.source, offset: saved?.offset ?? 0, partial: saved?.image, route: route,
+        allowsCellularAccess: allowsCellularAccess)
       try Task.checkCancellation()
       _ = try activeRecord(for: id, page: page)
       switch response {
@@ -158,7 +159,7 @@ public actor ArtworkDownloadLedger {
       case .restart:
         clearPartial(partial, metadata: metadata)
         let retry = try await client.originalImageBytes(
-          at: page.source, useRange: false, route: route)
+          at: page.source, useRange: false, route: route, allowsCellularAccess: allowsCellularAccess)
         try Task.checkCancellation()
         guard case .complete(let data) = retry else { throw PixivError.unexpectedResponse }
         try save(data, page: page, for: id)
@@ -222,6 +223,10 @@ public actor ArtworkDownloadLedger {
 
   public func pause(_ id: Int64) throws {
     try transition(id, from: [.queued, .downloading], to: .paused)
+  }
+
+  public func requeueInterruptedTransfer(_ id: Int64) throws {
+    try transition(id, from: [.downloading], to: .queued)
   }
 
   public func fail(_ id: Int64, message: String) throws {

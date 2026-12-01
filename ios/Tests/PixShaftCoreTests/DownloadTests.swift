@@ -65,6 +65,44 @@ import ZIPFoundation
   #expect(failed?.failure == "test failure")
 }
 
+@Test func waitingForWiFiKeepsCompletedPagesAndResumesWithoutCellular() async throws {
+  let root = temporaryDownloadDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let ledger = ArtworkDownloadLedger(directory: root)
+  let plan = try downloadPlan()
+  try await ledger.add(plan)
+  _ = try await ledger.claimNext()
+  let first = await ledger.nextPage(for: plan.id)
+  try await ledger.save(testImage, page: #require(first), for: plan.id)
+
+  try await ledger.requeueInterruptedTransfer(plan.id)
+  let pending = try await ledger.downloads().first
+  #expect(pending?.status == .queued)
+  #expect(pending?.completedPages == 1)
+  #expect(pending?.failure == nil)
+  _ = try await ledger.claimNext()
+  try await ledger.pause(plan.id)
+  try await ledger.requeueInterruptedTransfer(plan.id)
+  #expect(try await ledger.claimNext() == nil)
+
+  try await ledger.resume(plan.id)
+  _ = try await ledger.claimNext()
+  let second = await ledger.nextPage(for: plan.id)
+  let page = try #require(second)
+  #expect(page.index == 1)
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(url.lastPathComponent == "raw2.jpg")
+    #expect(!request.allowsCellularAccess)
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (testImage, response)
+  }
+  try await ledger.transfer(page, for: plan.id, with: client, allowsCellularAccess: false)
+  try await ledger.requeueInterruptedTransfer(plan.id)
+  #expect(try await ledger.downloads().first?.status == .complete)
+}
+
 @Test func downloadPlanRequiresEveryOriginalAndThePixivCDN() throws {
   let artwork = try artworkForDownload()
   #expect(throws: ArtworkDownloadError.originalsUnavailable) {

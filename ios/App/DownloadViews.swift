@@ -38,6 +38,10 @@ struct DownloadsView: View {
       }
       let outstanding = store.downloads.filter { $0.status != .complete }
       let completed = store.downloads.filter { $0.status == .complete }
+      if store.waitingForWiFi, outstanding.contains(where: { $0.status == .queued }) {
+        Label("等待 Wi-Fi 后继续下载", systemImage: "wifi.slash")
+          .font(.subheadline).foregroundStyle(.secondary)
+      }
       downloadSection("下载队列", downloads: outstanding)
       downloadSection("已完成", downloads: completed)
     }
