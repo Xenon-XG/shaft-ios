@@ -79,9 +79,7 @@ final class DownloadStore {
         let transfer = Task {
           while let page = await ledger.nextPage(for: download.id) {
             try Task.checkCancellation()
-            let data = try await client.image(at: page.source)
-            try Task.checkCancellation()
-            try await ledger.save(data, page: page, for: download.id)
+            try await ledger.transfer(page, for: download.id, with: client)
             try await updateList()
           }
         }

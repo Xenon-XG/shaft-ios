@@ -3,12 +3,14 @@ import Foundation
 public enum ArtworkDownloadError: LocalizedError, Equatable {
   case originalsUnavailable
   case invalidImage
+  case imageTooLarge
   case incomplete
 
   public var errorDescription: String? {
     switch self {
     case .originalsUnavailable: "作品的部分原图不可用。请重新加载详情后再试。"
     case .invalidImage: "图片服务器返回了无法识别的原图。"
+    case .imageTooLarge: "这张原图超过了 128 MB 的下载限制。"
     case .incomplete: "这项下载还没有完成。"
     }
   }
@@ -58,6 +60,7 @@ public actor ArtworkDownloadLedger {
   private let root: URL
   private var records: [ArtworkDownload] = []
   private var opened = false
+  private var transfers = Set<Int64>()
 
   public init(directory: URL) {
     root = directory
@@ -96,22 +99,117 @@ public actor ArtworkDownloadLedger {
 
   public func save(_ data: Data, page: ArtworkDownloadPage, for id: Int64) throws {
     try open()
-    guard let index = records.firstIndex(where: { $0.id == id }),
-      records[index].status == .downloading, records[index].completedPages == page.index,
-      records[index].originals.indices.contains(page.index),
-      records[index].originals[page.index] == page.source
-    else { throw CancellationError() }
+    let index = try activeRecord(for: id, page: page)
     guard Self.isImage(data, ext: page.source.pathExtension.lowercased()) else {
       throw ArtworkDownloadError.invalidImage
     }
     try FileManager.default.createDirectory(at: folder(for: id), withIntermediateDirectories: true)
     try data.write(to: fileURL(for: records[index], index: page.index), options: .atomic)
+    try finishPage(recordAt: index)
+  }
+
+  public func transfer(_ page: ArtworkDownloadPage, for id: Int64, with client: PixivClient)
+    async throws
+  {
+    try open()
+    let initialIndex = try activeRecord(for: id, page: page)
+    guard transfers.insert(id).inserted else { throw CancellationError() }
+    defer { transfers.remove(id) }
+    let output = fileURL(for: records[initialIndex], index: page.index)
+    let partial = output.appendingPathExtension("partial")
+    let metadata = partial.appendingPathExtension("json")
+    try FileManager.default.createDirectory(at: folder(for: id), withIntermediateDirectories: true)
+
+    while true {
+      try Task.checkCancellation()
+      let index = try activeRecord(for: id, page: page)
+      let saved = readPartial(at: partial, metadata: metadata)
+      if let saved, saved.offset == saved.image.length {
+        try finishPartial(partial, metadata: metadata, output: output, recordAt: index)
+        return
+      }
+      let response = try await client.originalImageBytes(
+        at: page.source, offset: saved?.offset ?? 0, partial: saved?.image)
+      try Task.checkCancellation()
+      _ = try activeRecord(for: id, page: page)
+      switch response {
+      case .complete(let data):
+        try save(data, page: page, for: id)
+        clearPartial(partial, metadata: metadata)
+        return
+      case .partial(let data, let image):
+        if saved == nil {
+          clearPartial(partial, metadata: metadata)
+          try JSONEncoder().encode(image).write(to: metadata, options: .atomic)
+          try data.write(to: partial, options: .atomic)
+        } else {
+          let file = try FileHandle(forWritingTo: partial)
+          defer { try? file.close() }
+          try file.seekToEnd()
+          try file.write(contentsOf: data)
+        }
+      case .restart:
+        clearPartial(partial, metadata: metadata)
+        let retry = try await client.originalImageBytes(at: page.source, useRange: false)
+        try Task.checkCancellation()
+        guard case .complete(let data) = retry else { throw PixivError.unexpectedResponse }
+        try save(data, page: page, for: id)
+        return
+      }
+    }
+  }
+
+  private func activeRecord(for id: Int64, page: ArtworkDownloadPage) throws -> Int {
+    guard let index = records.firstIndex(where: { $0.id == id }),
+      records[index].status == .downloading, records[index].completedPages == page.index,
+      records[index].originals.indices.contains(page.index),
+      records[index].originals[page.index] == page.source
+    else { throw CancellationError() }
+    return index
+  }
+
+  private func finishPage(recordAt index: Int) throws {
     var updated = records
     updated[index].completedPages += 1
     if updated[index].completedPages == updated[index].pageCount {
       updated[index].status = .complete
     }
     try persist(updated)
+  }
+
+  private func readPartial(at part: URL, metadata: URL) -> (
+    offset: Int, image: ImageRepresentation
+  )? {
+    guard let properties = try? FileManager.default.attributesOfItem(atPath: part.path),
+      let size = (properties[.size] as? NSNumber)?.intValue,
+      let bytes = try? Data(contentsOf: metadata),
+      let image = try? JSONDecoder().decode(ImageRepresentation.self, from: bytes),
+      size > 0, size <= image.length, image.length <= ImageTransfer.maxBytes,
+      !image.validator.isEmpty
+    else { return nil }
+    return (size, image)
+  }
+
+  private func finishPartial(_ part: URL, metadata: URL, output: URL, recordAt index: Int) throws {
+    let handle = try FileHandle(forReadingFrom: part)
+    defer { try? handle.close() }
+    guard let signature = try handle.read(upToCount: 12),
+      Self.isImage(signature, ext: output.pathExtension)
+    else {
+      clearPartial(part, metadata: metadata)
+      throw ArtworkDownloadError.invalidImage
+    }
+    if FileManager.default.fileExists(atPath: output.path) {
+      try FileManager.default.removeItem(at: output)
+    }
+    try FileManager.default.moveItem(at: part, to: output)
+    try finishPage(recordAt: index)
+    try? FileManager.default.removeItem(at: metadata)
+  }
+
+  private func clearPartial(_ part: URL, metadata: URL) {
+    try? FileManager.default.removeItem(at: part)
+    try? FileManager.default.removeItem(at: metadata)
   }
 
   public func pause(_ id: Int64) throws {

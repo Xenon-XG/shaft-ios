@@ -303,9 +303,14 @@ public struct PixivClient: Sendable {
     return request
   }
 
-  func fetch(_ request: URLRequest) async throws -> Data {
+  func httpResponse(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
     let (data, response) = try await transport(request)
     guard let response = response as? HTTPURLResponse else { throw PixivError.unexpectedResponse }
+    return (data, response)
+  }
+
+  func fetch(_ request: URLRequest) async throws -> Data {
+    let (data, response) = try await httpResponse(for: request)
     switch response.statusCode {
     case 200..<300:
       return data

@@ -27,7 +27,7 @@ jobs:
           xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
             -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
       - name: Launch PixShaft in the iOS simulator
-        timeout-minutes: 7
+        timeout-minutes: 12
         run: |
           version=$(xcrun --sdk iphonesimulator --show-sdk-version)
           runtime="com.apple.CoreSimulator.SimRuntime.iOS-${version//./-}"

@@ -3,6 +3,10 @@ import Testing
 
 @testable import PixShaftCore
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 @Test func downloadCanResumeAfterRelaunchWithoutDownloadingCompletedPagesAgain() async throws {
   let root = temporaryDownloadDirectory()
   defer { try? FileManager.default.removeItem(at: root) }
@@ -97,4 +101,90 @@ private func artworkForDownload() throws -> Artwork {
 private func temporaryDownloadDirectory() -> URL {
   FileManager.default.temporaryDirectory.appendingPathComponent(
     "PixShaftDownloads-\(UUID().uuidString)")
+}
+
+@Test func interruptedImageContinuesFromSavedBytesAndFinishesWithoutMixingVersions() async throws {
+  let root = temporaryDownloadDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let plan = try downloadPlan()
+  let ledger = ArtworkDownloadLedger(directory: root)
+  try await ledger.add(plan)
+  _ = try await ledger.claimNext()
+  let current = await ledger.nextPage(for: plan.id)
+  let page = try #require(current)
+
+  let firstBytes = Data([0xFF, 0xD8, 0xFF, 0xDB])
+  let lastBytes = Data([0xA0, 0xB0, 0xFF, 0xD9])
+  let interrupted = PixivClient { request in
+    let url = try #require(request.url)
+    if request.value(forHTTPHeaderField: "Range")?.hasPrefix("bytes=0-") == true {
+      #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+      #expect(request.value(forHTTPHeaderField: "Referer") == "https://www.pixiv.net/")
+      return try partialResponse(url, bytes: firstBytes, range: "bytes 0-3/8", etag: #""old""#)
+    }
+    #expect(request.value(forHTTPHeaderField: "Range")?.hasPrefix("bytes=4-") == true)
+    throw URLError(.networkConnectionLost)
+  }
+  await #expect(throws: URLError.self) {
+    try await ledger.transfer(page, for: plan.id, with: interrupted)
+  }
+  #expect(try await ledger.downloads().first?.completedPages == 0)
+
+  let reopened = ArtworkDownloadLedger(directory: root)
+  _ = try await reopened.claimNext()
+  let remainder = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(request.value(forHTTPHeaderField: "Range")?.hasPrefix("bytes=4-") == true)
+    #expect(request.value(forHTTPHeaderField: "If-Range") == #""old""#)
+    return try partialResponse(url, bytes: lastBytes, range: "bytes 4-7/8", etag: #""old""#)
+  }
+  try await reopened.transfer(page, for: plan.id, with: remainder)
+  let pending = await reopened.nextPage(for: plan.id)
+  let nextPage = try #require(pending)
+  try await reopened.save(testImage, page: nextPage, for: plan.id)
+  let files = try await reopened.files(for: plan.id)
+  #expect(try Data(contentsOf: files[0]) == firstBytes + lastBytes)
+}
+
+@Test func changingImageValidatorRestartsWithACompleteImage() async throws {
+  let root = temporaryDownloadDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let plan = try downloadPlan()
+  let ledger = ArtworkDownloadLedger(directory: root)
+  try await ledger.add(plan)
+  _ = try await ledger.claimNext()
+  let current = await ledger.nextPage(for: plan.id)
+  let page = try #require(current)
+  let updatedImage = Data([0xFF, 0xD8, 0xFF, 0x41, 0xFF, 0xD9])
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    if let range = request.value(forHTTPHeaderField: "Range") {
+      if range.hasPrefix("bytes=0-") {
+        return try partialResponse(url, bytes: testImage, range: "bytes 0-3/8", etag: #""before""#)
+      }
+      #expect(range.hasPrefix("bytes=4-"))
+      #expect(request.value(forHTTPHeaderField: "If-Range") == #""before""#)
+      return try partialResponse(url, bytes: testImage, range: "bytes 4-7/8", etag: #""after""#)
+    }
+    #expect(request.value(forHTTPHeaderField: "If-Range") == nil)
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (updatedImage, response)
+  }
+  try await ledger.transfer(page, for: plan.id, with: client)
+  let pending = await ledger.nextPage(for: plan.id)
+  let nextPage = try #require(pending)
+  try await ledger.save(testImage, page: nextPage, for: plan.id)
+  let files = try await ledger.files(for: plan.id)
+  #expect(try Data(contentsOf: files[0]) == updatedImage)
+}
+
+private func partialResponse(
+  _ url: URL, bytes: Data, range: String, etag: String
+) throws -> (Data, URLResponse) {
+  let response = try #require(
+    HTTPURLResponse(
+      url: url, statusCode: 206, httpVersion: nil,
+      headerFields: ["Content-Range": range, "ETag": etag]))
+  return (bytes, response)
 }
