@@ -32,7 +32,7 @@ struct PixShaftApp: App {
               .tabItem { Label("我的", systemImage: "person.crop.circle") }
           }
           .sheet(item: $link) { target in
-            AppNavigation {
+            AppNavigation(allowsSplitView: false) {
               PixivLinkScreen(link: target)
                 .toolbar {
                   ToolbarItem(placement: .cancellationAction) {
@@ -73,44 +73,109 @@ enum ArtworkRoute: Hashable {
   case id(Int64)
 }
 
+enum SplitWork: Hashable {
+  case artwork(Artwork)
+  case novel(Novel)
+}
+
+private struct OpenSplitWorkKey: EnvironmentKey {
+  static let defaultValue: (@MainActor (SplitWork) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+  var openWorkInSplitPane: (@MainActor (SplitWork) -> Void)? {
+    get { self[OpenSplitWorkKey.self] }
+    set { self[OpenSplitWorkKey.self] = newValue }
+  }
+}
+
 private struct AppNavigation<Content: View>: View {
+  @Environment(AppPreferences.self) private var preferences
+  var allowsSplitView = true
   @ViewBuilder let content: () -> Content
+  @State private var sidebarPath = NavigationPath()
+  @State private var detailPath = NavigationPath()
+  @State private var selected: SplitWork?
+  @State private var columns = NavigationSplitViewVisibility.all
 
   var body: some View {
-    NavigationStack {
-      content()
-        .navigationDestination(for: ArtworkRoute.self) { route in
-          switch route {
-          case .artwork(let artwork):
-            ArtworkDetailView(id: artwork.id, initial: artwork)
-          case .id(let id):
-            ArtworkDetailView(id: id, initial: nil)
-          }
-        }
-        .navigationDestination(for: NovelRoute.self) { route in
-          switch route {
-          case .detail(let novel):
-            NovelDetailView(id: novel.id, initial: novel)
-          case .id(let id):
-            NovelDetailView(id: id, initial: nil)
-          case .reader(let novel):
-            NovelReaderView(source: .online(novel))
-          case .stored(let entry):
-            NovelReaderView(source: .stored(entry))
-          }
-        }
-        .navigationDestination(for: SeriesRoute.self) { route in
-          SeriesView(route: route)
-        }
-        .navigationDestination(for: ArtistRoute.self) { route in
-          ArtistProfileView(route: route)
-        }
-        .navigationDestination(for: PixivWorkLink.self) { link in
-          PixivLinkScreen(link: link)
-        }
-        .navigationDestination(for: CommentRoute.self) { route in
-          CommentView(route: route)
-        }
+    GeometryReader { geometry in
+      if allowsSplitView, preferences.tabletTwoPane,
+        geometry.size.width >= 920, geometry.size.width > geometry.size.height
+      {
+        splitView
+      } else {
+        sidebar
+      }
     }
+  }
+
+  private var sidebar: some View {
+    NavigationStack(path: $sidebarPath) {
+      content().modifier(PixShaftDestinations())
+    }
+  }
+
+  private var splitView: some View {
+    NavigationSplitView(columnVisibility: $columns) {
+      sidebar
+        .navigationSplitViewColumnWidth(min: 315, ideal: 410, max: 640)
+        .environment(\.openWorkInSplitPane, select)
+    } detail: {
+      NavigationStack(path: $detailPath) {
+        detail.modifier(PixShaftDestinations())
+      }
+    }
+    .navigationSplitViewStyle(.balanced)
+  }
+
+  @ViewBuilder
+  private var detail: some View {
+    switch selected {
+    case .artwork(let artwork):
+      ArtworkDetailView(id: artwork.id, initial: artwork).id(artwork.id)
+    case .novel(let novel):
+      NovelDetailView(id: novel.id, initial: novel).id(novel.id)
+    case nil:
+      ContentUnavailableView("选择一个作品", systemImage: "rectangle.split.2x1")
+    }
+  }
+
+  private func select(_ work: SplitWork) {
+    detailPath = NavigationPath()
+    selected = work
+    columns = .all
+  }
+}
+
+private struct PixShaftDestinations: ViewModifier {
+  func body(content: Content) -> some View {
+    content
+      .navigationDestination(for: ArtworkRoute.self) { route in
+        switch route {
+        case .artwork(let artwork): ArtworkDetailView(id: artwork.id, initial: artwork)
+        case .id(let id): ArtworkDetailView(id: id, initial: nil)
+        }
+      }
+      .navigationDestination(for: NovelRoute.self) { route in
+        switch route {
+        case .detail(let novel): NovelDetailView(id: novel.id, initial: novel)
+        case .id(let id): NovelDetailView(id: id, initial: nil)
+        case .reader(let novel): NovelReaderView(source: .online(novel))
+        case .stored(let entry): NovelReaderView(source: .stored(entry))
+        }
+      }
+      .navigationDestination(for: SeriesRoute.self) { route in
+        SeriesView(route: route)
+      }
+      .navigationDestination(for: ArtistRoute.self) { route in
+        ArtistProfileView(route: route)
+      }
+      .navigationDestination(for: PixivWorkLink.self) { link in
+        PixivLinkScreen(link: link)
+      }
+      .navigationDestination(for: CommentRoute.self) { route in
+        CommentView(route: route)
+      }
   }
 }

@@ -76,6 +76,9 @@ final class AppPreferences {
     }
   }
 
+  var tabletTwoPane: Bool {
+    didSet { UserDefaults.standard.set(tabletTwoPane, forKey: Keys.tabletTwoPane) }
+  }
   var imageSource: AppImageSource {
     didSet { UserDefaults.standard.set(imageSource.rawValue, forKey: Keys.imageSource) }
   }
@@ -103,6 +106,7 @@ final class AppPreferences {
     static let accent = "appAccent.v1"
     static let filter = "contentFilter.v1"
     static let lock = "appLock.v1"
+    static let tabletTwoPane = "tabletTwoPane.v1"
     static let imageSource = "networkImageSource.v1"
     static let imageProxy = "networkImageProxy.v1"
   }
@@ -116,6 +120,7 @@ final class AppPreferences {
       defaults.data(forKey: Keys.filter).flatMap {
         try? JSONDecoder().decode(ContentFilter.self, from: $0)
       } ?? ContentFilter()
+    tabletTwoPane = defaults.bool(forKey: Keys.tabletTwoPane)
     imageSource =
       defaults.string(forKey: Keys.imageSource).flatMap(AppImageSource.init(rawValue:)) ?? .official
     imageProxy = defaults.string(forKey: Keys.imageProxy) ?? ""

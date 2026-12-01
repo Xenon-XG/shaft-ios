@@ -1,5 +1,6 @@
 import PixShaftCore
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
   @Environment(AppPreferences.self) private var preferences
@@ -21,6 +22,9 @@ struct SettingsView: View {
               .foregroundStyle(accent.color(in: scheme))
               .tag(accent)
           }
+        }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+          Toggle("横屏双栏浏览", isOn: $preferences.tabletTwoPane)
         }
       }
       Section("网络") {

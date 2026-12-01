@@ -133,13 +133,22 @@ struct NovelFeedView: View {
 }
 
 struct NovelList: View {
+  @Environment(\.openWorkInSplitPane) private var openWork
   let novels: [Novel]
 
   var body: some View {
     LazyVStack(spacing: 12) {
       ForEach(novels) { novel in
-        NavigationLink(value: NovelRoute.detail(novel)) {
-          NovelCard(novel: novel)
+        Group {
+          if let openWork {
+            Button {
+              openWork(.novel(novel))
+            } label: {
+              NovelCard(novel: novel)
+            }
+          } else {
+            NavigationLink(value: NovelRoute.detail(novel)) { NovelCard(novel: novel) }
+          }
         }
         .buttonStyle(.plain)
       }
