@@ -59,3 +59,57 @@ import Testing
   }
   #expect(ShaftCharts(endpoint: "http://example.test") == nil)
 }
+
+@Test func chartArtistsAndSeriesUseDedicatedRoutesAndExposeRealTagNames() async throws {
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    let body: String
+    switch url.path {
+    case "/api/v1/discover/artists":
+      #expect(query.contains(URLQueryItem(name: "sort", value: "avg")))
+      body =
+        #"{"user_previews":[{"user":{"id":3,"name":"Artist","is_followed":true},"total_bookmarks":1312,"work_count":30}]}"#
+    case "/api/v1/discover/series":
+      #expect(query.contains(URLQueryItem(name: "type", value: "manga")))
+      body = #"""
+        {"items":[{"series_id":22,"title":"Series","total_bookmarks":100,"user":{"id":3,"name":"Artist"},
+        "cover_bean":{"id":8,"title":"Episode","x_restrict":0,"image_urls":{"medium":"https://i.pximg.net/icon.jpg"}}}]}
+        """#
+    case "/api/v1/discover/tags":
+      #expect(query.contains(URLQueryItem(name: "q", value: "蓝")))
+      body = #"{"tags":[{"tag":"ブルー","translated":"蓝","count":27}]}"#
+    default: throw URLError(.unsupportedURL)
+    }
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (Data(body.utf8), response)
+  }
+  let charts = try #require(ShaftCharts(endpoint: "https://example.test", client: client))
+  var query = ShaftChartQuery()
+  query.chart = .artists
+  query.artistSort = .average
+  let artists = try await charts.feed(query)
+  let artist = try #require(artists.items.first)
+  #expect(artist.count == 43)
+  if case .artist(let profile) = artist.work {
+    #expect(profile.id == 3)
+    #expect(profile.isFollowed == nil)
+  } else {
+    Issue.record("Expected an artist")
+  }
+  query.chart = .series
+  let series = try await charts.feed(query)
+  let firstSeries = try #require(series.items.first?.work)
+  if case .series(let item, let kind, let id, let cover, _) = firstSeries {
+    #expect(item.id == 22)
+    #expect(kind == .manga)
+    #expect(id == 3)
+    #expect(cover?.lastPathComponent == "icon.jpg")
+  } else {
+    Issue.record("Expected a series")
+  }
+  let tags = try await charts.tags(.manga, keyword: "蓝")
+  #expect(tags.items.first?.tag == "ブルー")
+  #expect(tags.items.first?.translated == "蓝")
+}

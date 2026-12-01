@@ -16,6 +16,8 @@ public struct ShaftChartQuery: Hashable, Sendable {
     case views
     case trending
     case wallpaper
+    case artists
+    case series
 
     fileprivate var path: String {
       switch self {
@@ -23,16 +25,23 @@ public struct ShaftChartQuery: Hashable, Sendable {
       case .views: "/api/v1/discover/most-viewed"
       case .trending: "/api/v1/trending/works"
       case .wallpaper: "/api/v1/discover/wallpapers"
+      case .artists: "/api/v1/discover/artists"
+      case .series: "/api/v1/discover/series"
       }
     }
   }
 
   public enum Wallpaper: String, CaseIterable, Sendable { case phone, desktop }
+  public enum ArtistSort: String, CaseIterable, Sendable {
+    case total
+    case average = "avg"
+  }
 
   public var chart = Chart.bookmarks
   public var content = Content.illustration
   public var window = Ranking.weekly
   public var wallpaper = Wallpaper.phone
+  public var artistSort = ArtistSort.total
   public var year = ""
   public var month = ""
   public var tag = ""
@@ -43,7 +52,10 @@ public struct ShaftChartQuery: Hashable, Sendable {
 
   fileprivate var parameters: [(String, String)] {
     var parameters = [("limit", "30")]
-    if chart != .wallpaper { parameters.append(("type", content.rawValue)) }
+    if chart != .wallpaper && chart != .artists {
+      let type = chart == .series && content == .illustration ? Content.manga : content
+      parameters.append(("type", type.rawValue))
+    }
     switch chart {
     case .bookmarks:
       parameters.append(("restrict", "sfw"))
@@ -54,12 +66,14 @@ public struct ShaftChartQuery: Hashable, Sendable {
       if content != .novel, aiVisibility != .all {
         parameters.append(("ai", aiVisibility.rawValue))
       }
-    case .views:
+    case .views, .series:
       break
     case .trending:
       parameters += [("window", window.appMode), ("include_meta", "1"), ("sort", "bookmark")]
     case .wallpaper:
       parameters.append(("screen", wallpaper.rawValue))
+    case .artists:
+      parameters.append(("sort", artistSort.rawValue))
     }
     return parameters
   }
@@ -69,6 +83,8 @@ public struct ShaftChartEntry: Identifiable, Sendable {
   public enum Work: Sendable {
     case artwork(Artwork)
     case novel(Novel)
+    case artist(Artist)
+    case series(WorkSeries, kind: SeriesKind, creatorID: Int64?, cover: URL?, creator: String)
   }
 
   public let id: Int64
@@ -100,11 +116,50 @@ public struct ShaftCharts: Sendable {
   public func feed(_ query: ShaftChartQuery, cursor: PageCursor? = nil) async throws
     -> FeedBatch<ShaftChartEntry>
   {
+    let (data, url, first) = try await fetchPage(
+      path: query.chart.path, parameters: query.parameters, cursor: cursor)
+    let items: [ShaftChartEntry]
+    let next: URL?
+    switch query.chart {
+    case .artists:
+      let result: ArtistChartResponse = try client.decode(data)
+      items = (result.user_previews ?? []).compactMap { $0.entry(sort: query.artistSort) }
+      next = result.next_url
+    case .series:
+      let result: SeriesChartResponse = try client.decode(data)
+      let kind: SeriesKind = query.content == .novel ? .novel : .manga
+      items = (result.items ?? []).compactMap { $0.entry(for: kind) }
+      next = result.next_url
+    default:
+      let result: ChartResponse = try client.decode(data)
+      items = result.items.compactMap { $0.entry(for: query) }
+      next = result.next_url
+    }
+    return FeedBatch(items: items, next: nextPage(next, current: url, first: first))
+  }
+
+  public func tags(
+    _ content: ShaftChartQuery.Content, keyword: String? = nil, cursor: PageCursor? = nil
+  ) async throws -> FeedBatch<ShaftChartTag> {
+    var parameters = [("type", content.rawValue), ("limit", "30")]
+    if let keyword, !keyword.isEmpty { parameters.append(("q", keyword)) }
+    let (data, url, first) = try await fetchPage(
+      path: "/api/v1/discover/tags", parameters: parameters, cursor: cursor)
+    let result: ChartTagResponse = try client.decode(data)
+    return FeedBatch(
+      items: (result.tags ?? []).filter { !$0.tag.isEmpty },
+      next: nextPage(result.next_url, current: url, first: first))
+  }
+
+  private func fetchPage(path: String, parameters: [(String, String)], cursor: PageCursor?)
+    async throws
+    -> (Data, URL, URL)
+  {
     guard var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
       throw PixivError.invalidURL
     }
-    parts.percentEncodedPath += query.chart.path
-    parts.queryItems = query.parameters.map { URLQueryItem(name: $0.0, value: $0.1) }
+    parts.percentEncodedPath += path
+    parts.queryItems = parameters.map { URLQueryItem(name: $0.0, value: $0.1) }
     guard let first = parts.url else { throw PixivError.invalidURL }
     let url: URL
     if let cursor {
@@ -115,17 +170,15 @@ public struct ShaftCharts: Sendable {
     } else {
       url = first
     }
-
     var request = URLRequest(url: url)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     let (data, response) = try await client.httpResponse(for: request)
     guard response.statusCode == 200 else { throw PixivError.http(response.statusCode) }
-    let result: ChartResponse = try client.decode(data)
-    let items = result.items.compactMap { $0.entry(for: query) }
-    let next = result.next_url.flatMap {
-      $0 != url && sameChart($0, as: first) ? PageCursor.shaft($0) : nil
-    }
-    return FeedBatch(items: items, next: next)
+    return (data, url, first)
+  }
+
+  private func nextPage(_ next: URL?, current: URL, first: URL) -> PageCursor? {
+    next.flatMap { $0 != current && sameChart($0, as: first) ? .shaft($0) : nil }
   }
 
   private func sameChart(_ destination: URL, as first: URL) -> Bool {
@@ -178,5 +231,70 @@ private struct ChartResponse: Decodable {
   }
 
   let items: [Entry]
+  let next_url: URL?
+}
+
+public struct ShaftChartTag: Decodable, Identifiable, Sendable {
+  public let tag: String
+  public let translated: String?
+  public let count: Int?
+  public var id: String { tag }
+}
+
+private struct ChartTagResponse: Decodable {
+  let tags: [ShaftChartTag]?
+  let next_url: URL?
+}
+
+private struct ArtistChartResponse: Decodable {
+  struct Preview: Decodable {
+    let user: AppArtist?
+    let total_bookmarks: Int?
+    let work_count: Int?
+
+    func entry(sort: ShaftChartQuery.ArtistSort) -> ShaftChartEntry? {
+      guard let artist = user?.artist else { return nil }
+      let publicProfile = Artist(
+        id: artist.id, name: artist.name, handle: artist.handle,
+        avatar: artist.avatar, isFollowed: nil)
+      let total = max(0, total_bookmarks ?? 0)
+      let count = sort == .average ? total / max(1, work_count ?? 1) : total
+      return ShaftChartEntry(id: artist.id, work: .artist(publicProfile), count: count)
+    }
+  }
+
+  let user_previews: [Preview]?
+  let next_url: URL?
+}
+
+private struct SeriesChartResponse: Decodable {
+  struct Item: Decodable {
+    let series_id: Int64
+    let title: String?
+    let total_bookmarks: Int?
+    let user: AppArtist?
+    let cover_bean: ChartResponse.Entry.Bean?
+
+    func entry(for kind: SeriesKind) -> ShaftChartEntry? {
+      guard series_id > 0, let title, !title.isEmpty else { return nil }
+      let cover: URL?
+      if kind == .novel {
+        guard let novel = cover_bean?.novel?.novel else { return nil }
+        cover = novel.cover
+      } else {
+        guard let manga = cover_bean?.artwork?.artwork else { return nil }
+        cover = manga.thumbnail
+      }
+      let series = WorkSeries(id: series_id, title: title)
+      return ShaftChartEntry(
+        id: series_id,
+        work: .series(
+          series, kind: kind, creatorID: user?.id?.value, cover: cover,
+          creator: user?.name ?? ""),
+        count: max(0, total_bookmarks ?? 0))
+    }
+  }
+
+  let items: [Item]?
   let next_url: URL?
 }

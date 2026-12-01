@@ -41,7 +41,7 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 - FANBOX 支持无需登录的创作者推荐、主页查询、公开投稿列表和赞助方案。pixiv COMIC 登录后提供首页推荐和近期更新。阅读、登录或赞助会打开相应服务的官方页面。
 - 登录后可保存多个 Pixiv 账号，在「我的 → 账号管理」切换或移除；访客模式可保留已添加的账号。登录后可浏览 Pixiv 通知、展开分组和按分类查看公告。应用可直接打开 `pixshaft://illusts/作品ID`、`pixshaft://novels/小说ID` 和 `pixshaft://users/画师ID` 链接。
 - 设置支持系统/浅色/深色外观、四种主题色、iPad 横屏双栏、AI 作品筛选和屏蔽标签、画师或单件作品。应用锁使用设备的面容、指纹或密码验证。网络设置包括 DNS、Pixiv、图片下载和 FANBOX 检查，可选官方图片来源、三个镜像或自定义 HTTPS 反代。
-- 「排行 → Shaft 扩展榜单」支持收藏、浏览量、趋势和壁纸排名，需配置兼容 Shaft API V2 的 HTTPS 服务。可按年份、月份、标签和 AI 作品筛选收藏榜。
+- 「排行 → Shaft 扩展榜单」支持收藏、浏览量、趋势、壁纸、画师和系列排名，需配置兼容 Shaft API V2 的 HTTPS 服务。可按年份、月份、标签和 AI 作品筛选收藏榜。
 - 当前版本展示全年龄作品。FANBOX 登录后的原生关注流、社区和 Android 专属能力仍待移植。
 
 ## 可选的 Pixiv 登录配置

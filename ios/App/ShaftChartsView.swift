@@ -27,13 +27,16 @@ struct ShaftChartsView: View {
               switch item.work {
               case .artwork(let item): filter.allows(item)
               case .novel(let item): filter.allows(item)
+              case .artist(let item): !filter.artists.contains(item.id)
+              case .series(_, _, let creatorID, _, _):
+                creatorID.map { !filter.artists.contains($0) } ?? true
               }
             }
           }
         ) { entries in
           LazyVStack(spacing: 8) {
             ForEach(entries) { entry in
-              ShaftChartRow(entry: entry, showsViews: query.chart == .views)
+              ShaftChartRow(entry: entry, chart: query.chart)
             }
           }
         }
@@ -41,7 +44,7 @@ struct ShaftChartsView: View {
       } else {
         ShaftStatus(
           title: "设置榜单服务", icon: "chart.bar.xaxis",
-          message: "填写兼容 Shaft API V2 的 HTTPS 地址后，可浏览收藏、浏览量、趋势和壁纸榜单。"
+          message: "填写兼容 Shaft API V2 的 HTTPS 地址后，可浏览收藏、浏览量、趋势、壁纸、画师和系列榜单。"
         ) {
           configure()
         }
@@ -60,6 +63,9 @@ struct ShaftChartsView: View {
     }
     .sheet(isPresented: $showingEndpoint) { endpointSettings }
     .sheet(isPresented: $showingFilters) { filterSettings }
+    .onChange(of: query.chart) { _, chart in
+      if chart == .series && query.content == .illustration { query.content = .manga }
+    }
   }
 
   private var controls: some View {
@@ -70,12 +76,17 @@ struct ShaftChartsView: View {
           Text("浏览量").tag(ShaftChartQuery.Chart.views)
           Text("趋势").tag(ShaftChartQuery.Chart.trending)
           Text("壁纸").tag(ShaftChartQuery.Chart.wallpaper)
+          Text("画师").tag(ShaftChartQuery.Chart.artists)
+          Text("系列").tag(ShaftChartQuery.Chart.series)
         }
-        .pickerStyle(.segmented)
+        .pickerStyle(.menu)
+        Spacer()
       }
-      if query.chart != .wallpaper {
+      if query.chart != .wallpaper && query.chart != .artists {
         Picker("作品类型", selection: $query.content) {
-          Text("插画").tag(ShaftChartQuery.Content.illustration)
+          if query.chart != .series {
+            Text("插画").tag(ShaftChartQuery.Content.illustration)
+          }
           Text("漫画").tag(ShaftChartQuery.Content.manga)
           Text("小说").tag(ShaftChartQuery.Content.novel)
         }
@@ -103,7 +114,13 @@ struct ShaftChartsView: View {
           Text("桌面").tag(ShaftChartQuery.Wallpaper.desktop)
         }
         .pickerStyle(.segmented)
-      case .views:
+      case .artists:
+        Picker("画师排序", selection: $query.artistSort) {
+          Text("总收藏").tag(ShaftChartQuery.ArtistSort.total)
+          Text("平均收藏").tag(ShaftChartQuery.ArtistSort.average)
+        }
+        .pickerStyle(.segmented)
+      case .views, .series:
         EmptyView()
       }
     }
@@ -143,6 +160,12 @@ struct ShaftChartsView: View {
         TextField("创作年份，例如 2025", text: $filterDraft.year).keyboardType(.numberPad)
         TextField("创作月份，例如 2025-02", text: $filterDraft.month)
         TextField("完整标签", text: $filterDraft.tag)
+        if let charts = ShaftCharts(endpoint: endpoint) {
+          NavigationLink("选择热门标签") {
+            ShaftChartTagsView(
+              charts: charts, content: filterDraft.content, selection: $filterDraft.tag)
+          }
+        }
         TextField("作品标题或画师名", text: $filterDraft.keyword)
         if filterDraft.content != .novel {
           Picker("AI 作品", selection: $filterDraft.aiVisibility) {
@@ -189,7 +212,7 @@ struct ShaftChartsView: View {
 private struct ShaftChartRow: View {
   @Environment(\.openWorkInSplitPane) private var openWork
   let entry: ShaftChartEntry
-  let showsViews: Bool
+  let chart: ShaftChartQuery.Chart
 
   var body: some View {
     Group {
@@ -218,6 +241,14 @@ private struct ShaftChartRow: View {
             row(title: novel.title, creator: novel.creator, cover: novel.cover)
           }
         }
+      case .artist(let artist):
+        NavigationLink(value: ArtistRoute(id: artist.id, name: artist.name)) {
+          row(title: artist.name, creator: artist.handle ?? "", cover: artist.avatar)
+        }
+      case .series(let series, let kind, let creatorID, let cover, let creator):
+        NavigationLink(value: SeriesRoute(kind: kind, series: series, creatorID: creatorID)) {
+          row(title: series.title, creator: creator, cover: cover)
+        }
       }
     }
     .buttonStyle(.plain)
@@ -236,12 +267,52 @@ private struct ShaftChartRow: View {
         }
       }
       Spacer()
-      Label(entry.count.formatted(), systemImage: showsViews ? "eye" : "bookmark")
+      Label(entry.count.formatted(), systemImage: chart == .views ? "eye" : "bookmark")
         .font(.footnote.monospacedDigit())
         .foregroundStyle(.secondary)
     }
     .padding(10)
     .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 18))
     .contentShape(Rectangle())
+  }
+}
+
+private struct ShaftChartTagsView: View {
+  @Environment(\.dismiss) private var dismiss
+  let charts: ShaftCharts
+  let content: ShaftChartQuery.Content
+  @Binding var selection: String
+  @State private var input = ""
+  @State private var keyword = ""
+
+  var body: some View {
+    PagedFeedView(
+      feed: keyword, emptyMessage: "没有符合条件的标签。", usesAccount: false,
+      loadPage: { query, cursor, _ in try await charts.tags(content, keyword: query, cursor: cursor)
+      }
+    ) { tags in
+      LazyVStack(alignment: .leading, spacing: 4) {
+        ForEach(tags) { tag in
+          Button {
+            selection = tag.tag
+            dismiss()
+          } label: {
+            HStack(spacing: 12) {
+              Text(tag.translated ?? tag.tag)
+              Spacer()
+              if let count = tag.count { Text(count.formatted()).foregroundStyle(.secondary) }
+            }
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        }
+      }
+    }
+    .searchable(text: $input, prompt: "标签原文或译名")
+    .onSubmit(of: .search) { keyword = input.trimmingCharacters(in: .whitespacesAndNewlines) }
+    .onChange(of: input) { _, value in if value.isEmpty { keyword = "" } }
+    .navigationTitle("扩展榜单标签")
+    .navigationBarTitleDisplayMode(.inline)
   }
 }
