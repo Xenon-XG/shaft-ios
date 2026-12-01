@@ -41,7 +41,12 @@ struct DiscoverView: View {
     .background(ShaftTheme.background)
     .navigationTitle("发现")
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        NavigationLink {
+          DiscoveryViews()
+        } label: {
+          Label("热门与特辑", systemImage: "sparkle.magnifyingglass")
+        }
         NavigationLink {
           FollowingWorksView()
         } label: {
@@ -138,11 +143,13 @@ func rankingDay(_ date: Date) -> String {
 }
 
 struct SearchView: View {
+  @Environment(SearchLibrary.self) private var history
   @State private var text = ""
   @State private var keyword = ""
   @State private var category: ArtworkCategory?
   @State private var route: ArtworkRoute?
   @State private var artistRoute: ArtistRoute?
+  @State private var novelID: Int64?
 
   var body: some View {
     Group {
@@ -170,7 +177,11 @@ struct SearchView: View {
     .background(ShaftTheme.background)
     .navigationTitle("搜索")
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        SearchHistoryButton(scope: .artwork) { query in
+          text = query
+          submit(query)
+        }
         NavigationLink {
           ArtistSearchView()
         } label: {
@@ -180,14 +191,7 @@ struct SearchView: View {
     }
     .searchable(text: $text, prompt: "标签、关键词或作品 ID")
     .onSubmit(of: .search) {
-      let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      if let id = Artwork.id(from: value) {
-        route = .id(id)
-      } else if let id = Artist.id(fromLink: value) {
-        artistRoute = ArtistRoute(id: id)
-      } else {
-        keyword = value
-      }
+      submit(text)
     }
     .onChange(of: text) { _, value in
       if value.isEmpty { keyword = "" }
@@ -196,6 +200,21 @@ struct SearchView: View {
       if case .id(let id) = route { ArtworkDetailView(id: id, initial: nil) }
     }
     .navigationDestination(item: $artistRoute) { route in ArtistProfileView(route: route) }
+    .navigationDestination(item: $novelID) { id in NovelDetailView(id: id, initial: nil) }
+  }
+
+  private func submit(_ query: String) {
+    let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    history.record(value, in: .artwork)
+    if let id = Artwork.id(from: value) {
+      route = .id(id)
+    } else if let id = Artist.id(fromLink: value) {
+      artistRoute = ArtistRoute(id: id)
+    } else if let id = Novel.id(from: value) {
+      novelID = id
+    } else {
+      keyword = value
+    }
   }
 }
 

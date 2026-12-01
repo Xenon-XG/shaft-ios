@@ -207,6 +207,7 @@ struct ArtistProfileView: View {
 
 struct ArtistSearchView: View {
   @Environment(SessionStore.self) private var session
+  @Environment(SearchLibrary.self) private var history
   @State private var input = ""
   @State private var keyword = ""
   @State private var direct: ArtistRoute?
@@ -226,19 +227,32 @@ struct ArtistSearchView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(ShaftTheme.background)
     .navigationTitle("搜索画师")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        SearchHistoryButton(scope: .artist) { query in
+          input = query
+          submit(query)
+        }
+      }
+    }
     .searchable(text: $input, prompt: "画师名、ID 或链接")
     .onSubmit(of: .search) {
-      let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-      if let id = Artist.id(fromLink: value) ?? Int64(value), id > 0 {
-        direct = ArtistRoute(id: id)
-      } else {
-        keyword = value
-      }
+      submit(input)
     }
     .onChange(of: input) { _, value in
       if value.isEmpty { keyword = "" }
     }
     .navigationDestination(item: $direct) { route in ArtistProfileView(route: route) }
+  }
+
+  private func submit(_ query: String) {
+    let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    history.record(value, in: .artist)
+    if let id = Artist.id(fromLink: value) ?? Int64(value), id > 0 {
+      direct = ArtistRoute(id: id)
+    } else {
+      keyword = value
+    }
   }
 }
 

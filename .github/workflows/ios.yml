@@ -22,14 +22,21 @@ jobs:
           xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
             -derivedDataPath "$RUNNER_TEMP/PixShaftSimulator" \
             -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Build for iOS device
+        run: |
+          xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
       - name: Launch PixShaft in the iOS simulator
+        timeout-minutes: 7
         run: |
           version=$(xcrun --sdk iphonesimulator --show-sdk-version)
           runtime="com.apple.CoreSimulator.SimRuntime.iOS-${version//./-}"
           device=$(xcrun simctl list devices available -j | jq -er --arg runtime "$runtime" '
             [.devices[$runtime][]? | select(.name == "iPhone 16") | .udid] | first
           ')
-          xcrun simctl bootstatus "$device" -b
+          echo "Booting iPhone 16 ($device) on iOS $version"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device"
           app="$RUNNER_TEMP/PixShaftSimulator/Build/Products/Debug-iphonesimulator/PixShaft.app"
           xcrun simctl install "$device" "$app"
           launch=$(xcrun simctl launch --terminate-running-process "$device" org.pixshaft.ios)
@@ -37,7 +44,3 @@ jobs:
           pid=${launch##*: }
           sleep 5
           ps -p "$pid" -o command= | grep '/PixShaft.app/PixShaft'
-      - name: Build for iOS device
-        run: |
-          xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
-            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build

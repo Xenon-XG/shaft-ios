@@ -11,6 +11,7 @@ enum NovelRoute: Hashable {
 
 struct NovelsView: View {
   @Environment(SessionStore.self) private var session
+  @Environment(SearchLibrary.self) private var history
   @State private var section: Section = .recommended
   @State private var ranking = Ranking.daily
   @State private var rankingDate: Date?
@@ -57,7 +58,11 @@ struct NovelsView: View {
     .background(ShaftTheme.background)
     .navigationTitle("小说")
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        SearchHistoryButton(scope: .novel) { query in
+          input = query
+          submit(query)
+        }
         NavigationLink {
           NovelShelfView()
         } label: {
@@ -67,17 +72,23 @@ struct NovelsView: View {
     }
     .searchable(text: $input, prompt: "标签、关键词或小说 ID")
     .onSubmit(of: .search) {
-      if let id = Novel.id(from: input) {
-        directID = id
-      } else {
-        keyword = input.trimmingCharacters(in: .whitespacesAndNewlines)
-      }
+      submit(input)
     }
     .onChange(of: input) { _, value in
       if value.isEmpty { keyword = "" }
     }
     .navigationDestination(item: $directID) { id in
       NovelDetailView(id: id, initial: nil)
+    }
+  }
+
+  private func submit(_ query: String) {
+    let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    history.record(value, in: .novel)
+    if let id = Novel.id(from: value) {
+      directID = id
+    } else {
+      keyword = value
     }
   }
 
