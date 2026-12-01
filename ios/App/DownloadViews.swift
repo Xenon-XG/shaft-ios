@@ -1,3 +1,4 @@
+import Photos
 import PixShaftCore
 import QuickLook
 import SwiftUI
@@ -9,6 +10,8 @@ struct DownloadsView: View {
   @State private var presentation: Presentation?
   @State private var error: String?
   @State private var selectedOption: Option?
+  @State private var savingToPhotos: Set<Int64> = []
+  @State private var savedToPhotos: String?
 
   private enum Option: String, Identifiable {
     case export, aria2
@@ -83,6 +86,15 @@ struct DownloadsView: View {
       Text(item.title)
     }
     .alert(
+      "已存到照片",
+      isPresented: Binding(
+        get: { savedToPhotos != nil }, set: { if !$0 { savedToPhotos = nil } })
+    ) {
+      Button("好", role: .cancel) {}
+    } message: {
+      Text(savedToPhotos ?? "")
+    }
+    .alert(
       "下载操作失败",
       isPresented: Binding(
         get: { error != nil }, set: { if !$0 { error = nil } }
@@ -106,6 +118,7 @@ struct DownloadsView: View {
               } label: {
                 Label("删除", systemImage: "trash")
               }
+              .disabled(savingToPhotos.contains(item.id))
             }
         }
       }
@@ -148,6 +161,8 @@ struct DownloadsView: View {
       HStack(spacing: 20) {
         Button("离线查看") { show(item.id, share: false) }
         Button("分享原图") { show(item.id, share: true) }
+        Button(savingToPhotos.contains(item.id) ? "保存中…" : "存到照片") { savePhotos(item.id) }
+          .disabled(savingToPhotos.contains(item.id))
       }
       .buttonStyle(.borderless)
       .frame(minHeight: 44)
@@ -167,6 +182,16 @@ struct DownloadsView: View {
   private func show(_ id: Int64, share: Bool) {
     run {
       presentation = Presentation(files: try await store.files(for: id), share: share)
+    }
+  }
+
+  private func savePhotos(_ id: Int64) {
+    guard savingToPhotos.insert(id).inserted else { return }
+    run {
+      defer { savingToPhotos.remove(id) }
+      let files = try await store.files(for: id)
+      try await PhotoLibraryExport.save(files)
+      savedToPhotos = "已保存 \(files.count) 张图片。"
     }
   }
 
@@ -408,5 +433,26 @@ private struct OfflineArtworkPreview: UIViewControllerRepresentable {
     {
       files[index] as NSURL
     }
+  }
+}
+
+enum PhotoLibraryExport {
+  static func save(_ files: [URL], resourceType: PHAssetResourceType = .photo) async throws {
+    guard !files.isEmpty else { return }
+    let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+    guard status == .authorized || status == .limited else { throw SaveError.permission }
+    try Task.checkCancellation()
+    try await PHPhotoLibrary.shared().performChanges {
+      for file in files {
+        let request = PHAssetCreationRequest.forAsset()
+        request.addResource(with: resourceType, fileURL: file, options: nil)
+      }
+    }
+  }
+
+  private enum SaveError: LocalizedError {
+    case permission
+
+    var errorDescription: String? { "请在系统设置中允许 PixShaft 向「照片」添加内容。" }
   }
 }

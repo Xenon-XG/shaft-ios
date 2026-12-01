@@ -36,6 +36,8 @@
     <true/>
     <key>NSFaceIDUsageDescription</key>
     <string>用于验证设备身份并解锁 PixShaft。</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>用于将你选择的下载图片或动图视频存到「照片」。</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>用于连接你指定的局域网 aria2 下载服务。</string>
     <key>NSAppTransportSecurity</key>

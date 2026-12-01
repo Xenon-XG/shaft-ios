@@ -1,4 +1,5 @@
 import ImageIO
+import Photos
 import PixShaftCore
 import SwiftUI
 import UIKit
@@ -30,6 +31,7 @@ struct UgoiraPlayer: View {
   @State private var exportFailure: String?
   @State private var export: FrameExport?
   @State private var isExporting = false
+  @State private var savedMovie = false
   @State private var preparation: Task<Void, Never>?
 
   var body: some View {
@@ -95,6 +97,9 @@ struct UgoiraPlayer: View {
       Button("好", role: .cancel) { interpolationError = nil }
     } message: {
       Text(interpolationError ?? "")
+    }
+    .alert("视频已存到照片", isPresented: $savedMovie) {
+      Button("好", role: .cancel) {}
     }
     .alert(
       "导出失败",
@@ -234,6 +239,9 @@ struct UgoiraPlayer: View {
       }
       Button("导出 GIF") { prepareExport(animation.frames, as: .gif, suffix: "") }
       Button("导出 MP4") { prepareExport(animation.frames, as: .mpeg4Movie, suffix: "") }
+      Button("将 MP4 存到照片") {
+        prepareExport(animation.frames, as: .mpeg4Movie, suffix: "", saveToPhotos: true)
+      }
       if animation.frames.count > 1 {
         Section("片段") {
           Button("当前帧设为起点") {
@@ -257,6 +265,11 @@ struct UgoiraPlayer: View {
               prepareExport(
                 Array(animation.frames[start...end]), as: .mpeg4Movie,
                 suffix: "-\(start + 1)-\(end + 1)")
+            }
+            Button("将片段 MP4 存到照片") {
+              prepareExport(
+                Array(animation.frames[start...end]), as: .mpeg4Movie,
+                suffix: "-\(start + 1)-\(end + 1)", saveToPhotos: true)
             }
             Button("清除片段") {
               clipStart = nil
@@ -387,7 +400,9 @@ struct UgoiraPlayer: View {
     if wasPlaying { playingSince = Date() }
   }
 
-  private func prepareExport(_ frames: [UgoiraFrame], as type: UTType, suffix: String) {
+  private func prepareExport(
+    _ frames: [UgoiraFrame], as type: UTType, suffix: String, saveToPhotos: Bool = false
+  ) {
     guard preparation == nil else { return }
     if let animation { pause(animation) }
     preparation = Task {
@@ -406,10 +421,19 @@ struct UgoiraPlayer: View {
           encoder.cancel()
         }
         try Task.checkCancellation()
-        export = FrameExport(
-          document: BinaryExportFile(data: data), type: type,
-          filename: "pixiv-\(artwork.id)\(suffix)")
-        isExporting = true
+        if saveToPhotos {
+          let output = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+          defer { try? FileManager.default.removeItem(at: output) }
+          try await Task.detached(priority: .utility) { try data.write(to: output) }.value
+          try Task.checkCancellation()
+          try await PhotoLibraryExport.save([output], resourceType: .video)
+          savedMovie = true
+        } else {
+          export = FrameExport(
+            document: BinaryExportFile(data: data), type: type,
+            filename: "pixiv-\(artwork.id)\(suffix)")
+          isExporting = true
+        }
       } catch {
         if !Task.isCancelled { exportFailure = error.localizedDescription }
       }
