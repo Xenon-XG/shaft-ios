@@ -1,3 +1,5 @@
+import CoreFoundation
+import CryptoKit
 import Foundation
 import Observation
 import PixShaftCore
@@ -17,6 +19,35 @@ struct NovelShelfEntry: Codable, Identifiable, Hashable {
 struct NovelReadingState: Codable {
   var position: Int?
   var bookmarks: [Int] = []
+}
+
+enum LocalNovelEncoding: String, CaseIterable, Identifiable, Sendable {
+  case automatic = "自动"
+  case utf8 = "UTF-8"
+  case utf16 = "UTF-16"
+  case simplifiedChinese = "GB18030"
+  case japanese = "Shift JIS"
+
+  var id: Self { self }
+
+  var foundation: String.Encoding? {
+    switch self {
+    case .automatic: nil
+    case .utf8: .utf8
+    case .utf16: .utf16
+    case .simplifiedChinese:
+      String.Encoding(
+        rawValue: CFStringConvertEncodingToNSStringEncoding(
+          CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+    case .japanese: .shiftJIS
+    }
+  }
+}
+
+struct LocalNovelImportResult {
+  var imported = 0
+  var duplicates = 0
+  var failures: [String] = []
 }
 
 @MainActor
@@ -69,22 +100,89 @@ final class NovelLibraryStore {
     try write(document, entry: entry)
   }
 
-  func importText(from url: URL) async throws {
+  func importText(from selection: [URL], encoding: LocalNovelEncoding) async
+    -> LocalNovelImportResult
+  {
+    var result = LocalNovelImportResult()
+    for selected in selection {
+      if Task.isCancelled { break }
+      let opened = selected.startAccessingSecurityScopedResource()
+      defer { if opened { selected.stopAccessingSecurityScopedResource() } }
+      do {
+        let files = try await Task.detached(priority: .utility) { try Self.textFiles(at: selected) }
+          .value
+        for file in files {
+          if Task.isCancelled { break }
+          do {
+            if try await importFile(file, encoding: encoding) {
+              result.imported += 1
+            } else {
+              result.duplicates += 1
+            }
+          } catch is CancellationError {
+            break
+          } catch {
+            result.failures.append("\(file.lastPathComponent) · \(error.localizedDescription)")
+          }
+        }
+      } catch is CancellationError {
+        break
+      } catch {
+        result.failures.append("\(selected.lastPathComponent) · \(error.localizedDescription)")
+      }
+    }
+    return result
+  }
+
+  private func importFile(_ url: URL, encoding: LocalNovelEncoding) async throws -> Bool {
     let imported = try await Task.detached(priority: .userInitiated) {
-      let opened = url.startAccessingSecurityScopedResource()
-      defer { if opened { url.stopAccessingSecurityScopedResource() } }
       let values = try url.resourceValues(forKeys: [.fileSizeKey])
-      if let size = values.fileSize, size > 16 * 1024 * 1024 { throw NovelLibraryError.tooLarge }
+      let maxBytes = 16 * 1024 * 1024
+      if let size = values.fileSize, size > maxBytes { throw NovelLibraryError.tooLarge }
       let data = try Data(contentsOf: url, options: [.mappedIfSafe])
-      guard data.count <= 16 * 1024 * 1024 else { throw NovelLibraryError.tooLarge }
-      return try Self.decodeText(data)
+      guard data.count <= maxBytes else { throw NovelLibraryError.tooLarge }
+      let text = try Self.decodeText(data, encoding: encoding)
+      let digest = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+      return (text: text, digest: digest)
     }.value
     try Task.checkCancellation()
+    let id = "local-" + imported.digest
+    guard !entries.contains(where: { $0.id == id }) else { return false }
     let entry = NovelShelfEntry(
-      id: "local-\(UUID().uuidString)", pixivID: nil,
-      title: url.deletingPathExtension().lastPathComponent,
-      creator: "", date: Date())
-    try write(NovelDocument(text: imported), entry: entry)
+      id: id, pixivID: nil, title: url.deletingPathExtension().lastPathComponent,
+      creator: "", date: .now)
+    try write(NovelDocument(text: imported.text), entry: entry)
+    return true
+  }
+
+  private nonisolated static func textFiles(at location: URL) throws -> [URL] {
+    let properties: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]
+    let source = try location.resourceValues(forKeys: properties)
+    guard source.isDirectory == true else {
+      guard source.isSymbolicLink != true, source.isRegularFile == true else {
+        throw NovelLibraryError.invalidText
+      }
+      return [location]
+    }
+    guard
+      let iterator = FileManager.default.enumerator(
+        at: location, includingPropertiesForKeys: Array(properties),
+        options: [.skipsHiddenFiles, .skipsPackageDescendants])
+    else { throw NovelLibraryError.invalidText }
+    var texts: [URL] = []
+    for case let file as URL in iterator {
+      guard let values = try? file.resourceValues(forKeys: properties) else {
+        iterator.skipDescendants()
+        continue
+      }
+      if values.isSymbolicLink == true {
+        iterator.skipDescendants()
+      } else if values.isRegularFile == true && file.pathExtension.lowercased() == "txt" {
+        texts.append(file)
+      }
+    }
+    guard !texts.isEmpty else { throw NovelLibraryError.noTextFiles }
+    return texts.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
   }
 
   func document(for entry: NovelShelfEntry) async throws -> NovelDocument {
@@ -146,9 +244,20 @@ final class NovelLibraryStore {
     root.appending(path: entry.id, directoryHint: .isDirectory)
   }
 
-  private nonisolated static func decodeText(_ data: Data) throws -> String {
+  private nonisolated static func decodeText(_ data: Data, encoding: LocalNovelEncoding) throws
+    -> String
+  {
     let hasUTF16BOM = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-    let encodings: [String.Encoding] = hasUTF16BOM ? [.utf16] : [.utf8, .shiftJIS]
+    let encodings: [String.Encoding]
+    if let specified = encoding.foundation {
+      encodings = [specified]
+    } else if hasUTF16BOM {
+      encodings = [.utf16]
+    } else {
+      let chinese = LocalNovelEncoding.simplifiedChinese.foundation ?? .utf8
+      let japaneseFirst = Locale.preferredLanguages.first?.hasPrefix("ja") == true
+      encodings = japaneseFirst ? [.utf8, .shiftJIS, chinese] : [.utf8, chinese, .shiftJIS]
+    }
     for encoding in encodings {
       if let text = String(data: data, encoding: encoding),
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -163,11 +272,13 @@ final class NovelLibraryStore {
 private enum NovelLibraryError: LocalizedError {
   case tooLarge
   case invalidText
+  case noTextFiles
 
   var errorDescription: String? {
     switch self {
     case .tooLarge: "TXT 文件超过 16 MB。"
-    case .invalidText: "无法读取 TXT 文件。请选择非空的 UTF-8、UTF-16 或 Shift JIS 文本。"
+    case .invalidText: "无法读取 TXT 文件。请选择非空文本，或手动指定编码。"
+    case .noTextFiles: "所选文件夹中没有 TXT 文件。"
     }
   }
 }

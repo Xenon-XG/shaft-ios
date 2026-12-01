@@ -393,6 +393,9 @@ struct NovelShelfView: View {
   @Environment(NovelLibraryStore.self) private var library
   @State private var importing = false
   @State private var showImporter = false
+  @State private var selectingDirectory = false
+  @AppStorage("localNovelEncoding.v1") private var encoding = LocalNovelEncoding.automatic
+  @State private var importSummary: String?
   @State private var deleting: NovelShelfEntry?
   @State private var error: String?
 
@@ -407,7 +410,7 @@ struct NovelShelfView: View {
           Text("书库为空").font(.headline)
           Text("导入 TXT，或在在线阅读时将小说保存到书库。")
             .foregroundStyle(ShaftTheme.muted)
-          Button("导入 TXT") { showImporter = true }
+          Button("导入 TXT") { browseFiles(choosingDirectory: false) }
             .buttonStyle(ShaftPrimaryButton())
         }
         .padding(.vertical, 12)
@@ -436,8 +439,14 @@ struct NovelShelfView: View {
     .navigationTitle("本地书库")
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        Button {
-          showImporter = true
+        Menu {
+          Button("选择 TXT 文件") { browseFiles(choosingDirectory: false) }
+          Button("选择 TXT 文件夹") { browseFiles(choosingDirectory: true) }
+          Picker("文本编码", selection: $encoding) {
+            ForEach(LocalNovelEncoding.allCases) { item in
+              Text(item.rawValue).tag(item)
+            }
+          }
         } label: {
           if importing {
             ProgressView().accessibilityLabel("正在导入 TXT")
@@ -449,11 +458,21 @@ struct NovelShelfView: View {
       }
     }
     .fileImporter(
-      isPresented: $showImporter, allowedContentTypes: [.plainText],
-      allowsMultipleSelection: false
+      isPresented: $showImporter,
+      allowedContentTypes: selectingDirectory ? [.folder] : [.plainText],
+      allowsMultipleSelection: !selectingDirectory
     ) { result in
       guard !importing else { return }
       Task { await importText(result) }
+    }
+    .alert(
+      "导入结果",
+      isPresented: Binding(
+        get: { importSummary != nil }, set: { if !$0 { importSummary = nil } })
+    ) {
+      Button("好", role: .cancel) {}
+    } message: {
+      Text(importSummary ?? "")
     }
     .confirmationDialog(
       "从书库移除？",
@@ -480,11 +499,22 @@ struct NovelShelfView: View {
     }
   }
 
+  private func browseFiles(choosingDirectory: Bool) {
+    selectingDirectory = choosingDirectory
+    showImporter = true
+  }
+
   private func importText(_ result: Result<[URL], Error>) async {
     importing = true
     defer { importing = false }
     do {
-      if let url = try result.get().first { try await library.importText(from: url) }
+      let selection = try result.get()
+      guard !selection.isEmpty else { return }
+      let imported = await library.importText(from: selection, encoding: encoding)
+      let details = imported.failures.prefix(3).joined(separator: "\n")
+      let summary =
+        "导入 \(imported.imported) 本，跳过 \(imported.duplicates) 本重复书籍，\(imported.failures.count) 项失败。"
+      importSummary = details.isEmpty ? summary : summary + "\n" + details
     } catch {
       self.error = error.localizedDescription
     }
