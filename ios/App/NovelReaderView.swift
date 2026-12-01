@@ -1,3 +1,5 @@
+import AVFoundation
+import Combine
 import PixShaftCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -52,6 +54,10 @@ struct NovelReaderView: View {
   @AppStorage("novelReaderTheme") private var theme = ReaderTheme.system
   @AppStorage("novelReaderFontStep") private var fontStep = 0
   @AppStorage("novelReaderLineSpacing") private var lineSpacing = 7.0
+  @AppStorage("novelSpeechLanguage") private var speechLanguage = NovelSpeechLanguage.automatic
+  @AppStorage("novelSpeechSpeed") private var speechSpeed = 1.0
+  @AppStorage("novelSpeechPitch") private var speechPitch = 1.0
+  @AppStorage("novelSpeechFollow") private var speechFollow = true
 
   let source: Source
   var startingServerPage: Int? = nil
@@ -69,6 +75,8 @@ struct NovelReaderView: View {
   @State private var fileExport: NovelFileExport?
   @State private var exportTask: Task<Void, Never>?
   @State private var exportNotice: String?
+  @State private var speech = NovelSpeechPlayer()
+  @State private var speechPreparation: Task<Void, Never>?
 
   private struct NovelFileExport {
     let file: BinaryExportFile
@@ -155,8 +163,27 @@ struct NovelReaderView: View {
     ) {
       Button("好", role: .cancel) { exportNotice = nil }
     } message: { Text(exportNotice ?? "") }
-    .onDisappear { exportTask?.cancel() }
-    .onChange(of: session.revision) { _, _ in exportTask?.cancel() }
+    .onDisappear { cancelReaderActions() }
+    .onChange(of: session.revision) { _, _ in cancelReaderActions() }
+    .onChange(of: speech.blockID) { _, value in
+      if speechFollow, let value { jump(to: value) }
+    }
+    .onChange(of: speech.failure) { _, value in
+      if let value { actionError = value }
+    }
+    .onChange(of: speechLanguage) { _, _ in updateSpeechSettings() }
+    .onChange(of: speechSpeed) { _, _ in updateSpeechSettings() }
+    .onChange(of: speechPitch) { _, _ in updateSpeechSettings() }
+    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: RunLoop.main)) { notice in
+      if notice.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
+        speech.interrupt()
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { notice in
+      if notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+        speech.interrupt()
+      }
+    }
     .task(id: LoadKey(session: session.revision, retry: retry)) { await load() }
   }
 
@@ -166,6 +193,11 @@ struct NovelReaderView: View {
         ForEach(blocks) { block in
           blockView(block)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+              if speech.blockID == block.id {
+                ShaftTheme.accent.opacity(0.15).clipShape(RoundedRectangle(cornerRadius: 6))
+              }
+            }
             .id(block.id)
         }
       }
@@ -176,7 +208,12 @@ struct NovelReaderView: View {
       .frame(maxWidth: .infinity)
     }
     .scrollPosition(id: $position, anchor: .top)
-    .safeAreaInset(edge: .bottom, spacing: 0) { readingFooter }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      VStack(spacing: 0) {
+        if speech.state != .idle || speechPreparation != nil { speechControls }
+        readingFooter
+      }
+    }
     .onChange(of: position) { _, value in
       if let value { library.savePosition(value, for: source.key) }
     }
@@ -265,6 +302,9 @@ struct NovelReaderView: View {
     let current = position ?? blocks.first?.id ?? 0
     let marked = library.readingState(for: source.key).bookmarks.contains(current)
     return Menu {
+      if speech.state == .idle, speechPreparation == nil {
+        Button("从当前位置朗读", systemImage: "speaker.wave.2") { startSpeech(at: current) }
+      }
       Button {
         library.toggleBookmark(at: current, for: source.key)
       } label: {
@@ -316,6 +356,69 @@ struct NovelReaderView: View {
     } label: {
       Label("阅读选项", systemImage: "ellipsis.circle")
     }
+  }
+
+  private var speechControls: some View {
+    HStack(spacing: 8) {
+      if speechPreparation != nil {
+        ProgressView("准备朗读…")
+      } else {
+        Label(speech.state == .paused ? "朗读已暂停" : "正在朗读", systemImage: "speaker.wave.2")
+          .font(.subheadline)
+        Spacer()
+        Button(speech.state == .paused ? "继续朗读" : "暂停朗读",
+               systemImage: speech.state == .paused ? "play.fill" : "pause.fill") {
+          speech.togglePause()
+        }
+        .labelStyle(.iconOnly)
+        .frame(minWidth: 44, minHeight: 44)
+      }
+      Button("停止朗读", systemImage: "stop.fill") {
+        speechPreparation?.cancel()
+        speech.stop()
+      }
+      .labelStyle(.iconOnly)
+      .frame(minWidth: 44, minHeight: 44)
+    }
+    .foregroundStyle(theme.foreground)
+    .tint(theme.foreground)
+    .padding(.horizontal, 20)
+    .frame(maxWidth: 720, minHeight: 48)
+    .frame(maxWidth: .infinity)
+    .background(theme.background)
+    .overlay(alignment: .top) { Divider() }
+  }
+
+  private func startSpeech(at blockID: Int) {
+    guard speechPreparation == nil, speech.state == .idle else { return }
+    let blocks = self.blocks
+    speechPreparation = Task {
+      defer { speechPreparation = nil }
+      let preparation = Task.detached(priority: .userInitiated) {
+        NovelSpeechText.segments(from: blocks, startingAt: blockID)
+      }
+      let segments = await withTaskCancellationHandler {
+        await preparation.value
+      } onCancel: { preparation.cancel() }
+      guard !Task.isCancelled else { return }
+      do {
+        try speech.start(segments, title: source.title, language: speechLanguage, speed: speechSpeed, pitch: speechPitch)
+      } catch {
+        actionError = error.localizedDescription
+      }
+    }
+  }
+
+  private func updateSpeechSettings() {
+    if speech.state != .idle {
+      speech.configure(language: speechLanguage, speed: speechSpeed, pitch: speechPitch)
+    }
+  }
+
+  private func cancelReaderActions() {
+    exportTask?.cancel()
+    speechPreparation?.cancel()
+    speech.stop()
   }
 
   private func prepareEPUB(_ document: NovelDocument) {
@@ -428,6 +531,18 @@ struct NovelReaderView: View {
         }
         Stepper("字号 \(19 + fontStep * 2)", value: $fontStep, in: -2...6)
         Stepper("行距 \(Int(lineSpacing))", value: $lineSpacing, in: 3...16)
+        Section("朗读") {
+          Picker("语言", selection: $speechLanguage) {
+            ForEach(NovelSpeechLanguage.allCases, id: \.self) { language in
+              Text(language.rawValue).tag(language)
+            }
+          }
+          Stepper("速度 \(speechSpeed.formatted(.number.precision(.fractionLength(2))))×",
+                  value: $speechSpeed, in: 0.5...2, step: 0.25)
+          Stepper("音高 \(speechPitch.formatted(.number.precision(.fractionLength(1))))×",
+                  value: $speechPitch, in: 0.7...1.3, step: 0.1)
+          Toggle("跟随朗读位置", isOn: $speechFollow)
+        }
       }
       .navigationTitle("阅读设置")
       .navigationBarTitleDisplayMode(.inline)
