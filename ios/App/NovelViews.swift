@@ -195,6 +195,7 @@ private struct NovelCard: View {
 struct NovelDetailView: View {
   @Environment(SessionStore.self) private var session
   @Environment(NovelLibraryStore.self) private var library
+  @Environment(HistoryStore.self) private var history
   let id: Int64
   let initial: Novel?
   @State private var fetched: Novel?
@@ -354,6 +355,7 @@ struct NovelDetailView: View {
     fetched = nil
     bookmark = nil
     error = nil
+    if let initial { await visit(initial) }
     do {
       let loaded = try await session.request { access in
         try await session.client.novel(id: id, access: access)
@@ -362,9 +364,15 @@ struct NovelDetailView: View {
       guard session.revision == revision else { return }
       fetched = loaded
       bookmark = loaded.isBookmarked
+      if initial == nil { await visit(loaded) }
     } catch {
       if !Task.isCancelled, session.revision == revision { self.error = error.localizedDescription }
     }
+  }
+
+  private func visit(_ novel: Novel) async {
+    await history.visit(
+      HistoryEntry(kind: .novel, targetID: novel.id, title: novel.title, thumbnail: novel.cover))
   }
 
   private func updateBookmark(_ enabled: Bool) async {

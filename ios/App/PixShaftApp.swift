@@ -7,6 +7,7 @@ struct PixShaftApp: App {
   @Environment(\.colorScheme) private var systemScheme
   @State private var session = SessionStore()
   @State private var library = LibraryStore()
+  @State private var history = HistoryStore()
   @State private var novelLibrary = NovelLibraryStore()
   @State private var downloads = DownloadStore()
   @State private var searches = SearchLibrary()
@@ -50,6 +51,7 @@ struct PixShaftApp: App {
       .preferredColorScheme(preferences.appearance.scheme)
       .environment(session)
       .environment(library)
+      .environment(history)
       .environment(novelLibrary)
       .environment(downloads)
       .environment(searches)

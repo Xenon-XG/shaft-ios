@@ -8,6 +8,7 @@ struct ArtistRoute: Hashable {
 
 struct ArtistProfileView: View {
   @Environment(SessionStore.self) private var session
+  @Environment(HistoryStore.self) private var history
   let route: ArtistRoute
   @State private var profile: ArtistProfile?
   @State private var error: String?
@@ -186,6 +187,10 @@ struct ArtistProfileView: View {
       try Task.checkCancellation()
       guard session.revision == revision else { return }
       profile = info
+      await history.visit(
+        HistoryEntry(
+          kind: .artist, targetID: info.artist.id,
+          title: info.artist.name, thumbnail: info.artist.avatar))
     } catch {
       if !Task.isCancelled && session.revision == revision {
         self.error = error.localizedDescription

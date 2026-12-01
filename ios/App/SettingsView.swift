@@ -5,6 +5,7 @@ import UIKit
 struct SettingsView: View {
   @Environment(AppPreferences.self) private var preferences
   @Environment(\.colorScheme) private var scheme
+  @AppStorage("recordBrowsingHistory.v1") private var recordHistory = true
   @State private var lockError: String?
 
   var body: some View {
@@ -31,6 +32,7 @@ struct SettingsView: View {
         NavigationLink("连接与图片来源") { NetworkSettingsView() }
       }
       Section("内容") {
+        Toggle("记录浏览历史", isOn: $recordHistory)
         Picker("AI 作品", selection: $preferences.filter.aiVisibility) {
           Text("不限").tag(ContentFilter.AIVisibility.all)
           Text("隐藏 AI 作品").tag(ContentFilter.AIVisibility.exclude)

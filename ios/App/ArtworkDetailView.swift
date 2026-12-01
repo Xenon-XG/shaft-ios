@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct ArtworkDetailView: View {
   @Environment(SessionStore.self) private var session
   @Environment(LibraryStore.self) private var library
+  @Environment(HistoryStore.self) private var history
   @Environment(DownloadStore.self) private var downloads
 
   let id: Int64
@@ -297,6 +298,7 @@ struct ArtworkDetailView: View {
     artwork = nil
     pages = []
     isBookmarked = nil
+    if let initial { await visit(initial) }
     do {
       let item: Artwork
       if session.user == nil, let initial, !initial.pages.isEmpty {
@@ -309,6 +311,7 @@ struct ArtworkDetailView: View {
       try Task.checkCancellation()
       guard session.revision == revision else { return }
       artwork = item
+      if initial == nil { await visit(item) }
       if session.user != nil { isBookmarked = item.isBookmarked }
       let loadedPages = try await session.client.pages(for: item)
       try Task.checkCancellation()
@@ -317,6 +320,11 @@ struct ArtworkDetailView: View {
     } catch {
       if !Task.isCancelled, session.revision == revision { self.error = error.localizedDescription }
     }
+  }
+
+  private func visit(_ item: Artwork) async {
+    await history.visit(
+      HistoryEntry(kind: .artwork, targetID: item.id, title: item.title, thumbnail: item.thumbnail))
   }
 
   private func setBookmark(_ enabled: Bool) async {
