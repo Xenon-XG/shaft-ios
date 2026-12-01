@@ -56,10 +56,14 @@ public struct PixivClient: Sendable {
     return URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
   }()
 
-  private let session: URLSession
+  private let transport: @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
-  public init(session: URLSession? = nil) {
-    self.session = session ?? Self.defaultSession
+  public init() {
+    self.init(transport: { try await Self.defaultSession.data(for: $0) })
+  }
+
+  init(transport: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse)) {
+    self.transport = transport
   }
 
   public func feed(
@@ -272,7 +276,7 @@ public struct PixivClient: Sendable {
   }
 
   private func fetch(_ request: URLRequest) async throws -> Data {
-    let (data, response) = try await session.data(for: request)
+    let (data, response) = try await transport(request)
     guard let response = response as? HTTPURLResponse else { throw PixivError.unexpectedResponse }
     switch response.statusCode {
     case 200..<300:

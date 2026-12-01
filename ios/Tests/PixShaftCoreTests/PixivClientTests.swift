@@ -152,31 +152,21 @@ func liveGuestCanLoadArtworkAndAThumbnail() async throws {
 private let testAccess = PixivAccess(token: "fake-token", clientTime: "time", clientHash: "hash")
 
 private func fixtureClient() -> PixivClient {
-  let configuration = URLSessionConfiguration.ephemeral
-  configuration.protocolClasses = [FixtureProtocol.self]
-  return PixivClient(session: URLSession(configuration: configuration))
+  PixivClient(transport: FixtureTransport.respond)
 }
 
-private final class FixtureProtocol: URLProtocol {
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-  override func startLoading() {
+private enum FixtureTransport {
+  static func respond(to request: URLRequest) throws -> (Data, URLResponse) {
     guard let url = request.url,
       let response = Self.fixture(for: request),
       let reply = HTTPURLResponse(
         url: url, statusCode: response.0,
         httpVersion: "HTTP/1.1", headerFields: nil)
     else {
-      client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
-      return
+      throw URLError(.unsupportedURL)
     }
-    client?.urlProtocol(self, didReceive: reply, cacheStoragePolicy: .notAllowed)
-    client?.urlProtocol(self, didLoad: response.1)
-    client?.urlProtocolDidFinishLoading(self)
+    return (response.1, reply)
   }
-
-  override func stopLoading() {}
 
   private static func fixture(for request: URLRequest) -> (Int, Data)? {
     guard let url = request.url,
