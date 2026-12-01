@@ -114,7 +114,8 @@ struct ArtistProfileView: View {
   @ViewBuilder
   private func actions(_ profile: ArtistProfile) -> some View {
     if let me = session.user?.id, me != route.id {
-      if followOverride ?? profile.artist.isFollowed ?? false {
+      let change = session.pendingChange(.artistFollow, targetID: route.id)
+      if change?.enabled ?? followOverride ?? profile.artist.isFollowed ?? false {
         Button {
           Task { await setFollowed(false, privately: false) }
         } label: {
@@ -130,6 +131,7 @@ struct ArtistProfileView: View {
         }
         .disabled(updating)
       }
+      if let change { ChangeIndicator(change: change) }
     }
     if session.user != nil {
       NavigationLink {

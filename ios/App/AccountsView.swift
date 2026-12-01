@@ -68,7 +68,8 @@ struct AccountsView: View {
         deleting = nil
       }
     } message: { account in
-      Text(account.name.isEmpty ? "Pixiv ID \(account.id)" : account.name)
+      let name = account.name.isEmpty ? "Pixiv ID \(account.id)" : account.name
+      Text("移除 \(name) 会清除此账号尚未同步的收藏和关注。")
     }
   }
 }

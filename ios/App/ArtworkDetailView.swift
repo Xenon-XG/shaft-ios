@@ -158,17 +158,29 @@ struct ArtworkDetailView: View {
       )
       .frame(minHeight: 48)
     }
-    if let isBookmarked, session.user != nil {
-      Button {
-        Task { await setBookmark(!isBookmarked) }
-      } label: {
-        Label(
-          isBookmarked ? "取消 Pixiv 收藏" : "收藏到 Pixiv",
-          systemImage: isBookmarked ? "bookmark.fill" : "bookmark"
-        )
-        .frame(minHeight: 48)
+    if session.user != nil {
+      let change = session.pendingChange(.artworkBookmark, targetID: id)
+      if let selected = change?.enabled ?? isBookmarked {
+        Button {
+          Task { await setBookmark(!selected) }
+        } label: {
+          Label(
+            selected ? "取消 Pixiv 收藏" : "收藏到 Pixiv",
+            systemImage: selected ? "bookmark.fill" : "bookmark"
+          )
+          .frame(minHeight: 48)
+        }
+        .disabled(isUpdatingBookmark)
+      } else {
+        Menu {
+          Button("收藏到 Pixiv") { Task { await setBookmark(true) } }
+          Button("取消 Pixiv 收藏") { Task { await setBookmark(false) } }
+        } label: {
+          Label("Pixiv 收藏", systemImage: "bookmark").frame(minHeight: 48)
+        }
+        .disabled(isUpdatingBookmark)
       }
-      .disabled(isUpdatingBookmark)
+      if let change { ChangeIndicator(change: change) }
     }
   }
 

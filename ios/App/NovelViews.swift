@@ -310,17 +310,29 @@ struct NovelDetailView: View {
             ? "开始阅读" : "继续阅读", systemImage: "book")
       }
       .buttonStyle(ShaftPrimaryButton())
-      if let bookmark, session.user != nil {
-        Button {
-          Task { await updateBookmark(!bookmark) }
-        } label: {
-          Label(
-            bookmark ? "取消 Pixiv 收藏" : "收藏到 Pixiv",
-            systemImage: bookmark ? "bookmark.fill" : "bookmark"
-          )
-          .frame(minHeight: 48)
+      if session.user != nil {
+        let change = session.pendingChange(.novelBookmark, targetID: id)
+        if let selected = change?.enabled ?? bookmark {
+          Button {
+            Task { await updateBookmark(!selected) }
+          } label: {
+            Label(
+              selected ? "取消 Pixiv 收藏" : "收藏到 Pixiv",
+              systemImage: selected ? "bookmark.fill" : "bookmark"
+            )
+            .frame(minHeight: 48)
+          }
+          .disabled(updatingBookmark)
+        } else {
+          Menu {
+            Button("收藏到 Pixiv") { Task { await updateBookmark(true) } }
+            Button("取消 Pixiv 收藏") { Task { await updateBookmark(false) } }
+          } label: {
+            Label("Pixiv 收藏", systemImage: "bookmark").frame(minHeight: 48)
+          }
+          .disabled(updatingBookmark)
         }
-        .disabled(updatingBookmark)
+        if let change { ChangeIndicator(change: change) }
       }
     }
   }

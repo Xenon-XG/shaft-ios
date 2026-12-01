@@ -28,7 +28,7 @@ struct LibraryView: View {
         if library.artworks.isEmpty {
           ShaftStatus(
             title: "还没有保存的作品", icon: "clock",
-            message: "在作品详情中点按「稍后再看」，即可在此找到作品。")
+            message: "长按作品卡片，或在详情页点按「稍后再看」。")
         } else {
           NavigationLink {
             BatchDownloadsView(artworks: library.artworks)
@@ -57,7 +57,7 @@ struct LibraryView: View {
     .confirmationDialog("退出 Pixiv 登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
       Button("退出登录", role: .destructive) { session.signOut() }
     } message: {
-      Text("此设备上保存的「稍后再看」会保留。")
+      Text("退出将清除此账号尚未同步的收藏和关注。设备上的「稍后再看」会保留。")
     }
   }
 
@@ -91,6 +91,16 @@ struct LibraryView: View {
         } label: {
           Label("关注动态", systemImage: "person.2")
             .frame(minHeight: 48)
+        }
+        NavigationLink {
+          PendingChangesView()
+        } label: {
+          Label(
+            session.pendingChanges.isEmpty
+              ? "收藏与关注同步" : "收藏与关注同步（\(session.pendingChanges.count)）",
+            systemImage: "arrow.triangle.2.circlepath"
+          )
+          .frame(minHeight: 48)
         }
         Button("退出登录", role: .destructive) { confirmSignOut = true }
           .frame(minHeight: 48)

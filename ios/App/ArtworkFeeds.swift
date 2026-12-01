@@ -311,6 +311,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
 
 struct ArtworkGrid: View {
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(LibraryStore.self) private var library
   let artworks: [Artwork]
 
   var body: some View {
@@ -325,6 +326,15 @@ struct ArtworkGrid: View {
           ArtworkCard(artwork: artwork)
         }
         .buttonStyle(.plain)
+        .contextMenu {
+          let saved = library.contains(artwork.id)
+          Button {
+            library.toggle(artwork)
+          } label: {
+            Label(saved ? "移出稍后再看" : "稍后再看", systemImage: "clock")
+          }
+          ShareLink(item: artwork.pixivURL)
+        }
         .accessibilityIdentifier("artwork-\(artwork.id)")
       }
     }

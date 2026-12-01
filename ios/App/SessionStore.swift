@@ -12,6 +12,8 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   let client = PixivClient()
   let snapshots = FeedSnapshots(
     directory: URL.cachesDirectory.appending(path: "PixShaft/Feeds", directoryHint: .isDirectory))
+  private(set) var pendingChanges: [PendingChange] = []
+  private(set) var syncError: String?
   private(set) var user: PixivTokens.User?
   private(set) var accounts: [PixivTokens.User] = []
   private(set) var revision = UUID()
@@ -20,6 +22,12 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private(set) var followRevision = 0
   private(set) var signingIn = false
   private(set) var errorMessage: String?
+
+  @ObservationIgnored private let changes = PendingChanges(
+    directory: URL.applicationSupportDirectory.appending(
+      path: "PixShaft/AccountChanges", directoryHint: .isDirectory))
+  @ObservationIgnored private var syncTask: Task<Void, Never>?
+  @ObservationIgnored private var rescanChanges = false
 
   @ObservationIgnored private let configuration: PixivOAuthConfiguration?
   @ObservationIgnored private let hashSalt: String
@@ -99,7 +107,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     }
   }
 
-  func removeAccount(_ id: Int64) {
+  func removeAccount(_ id: Int64, keepingChanges: Bool = false) {
     guard vault.sessions.contains(where: { $0.user.id == id }) else { return }
     var updated = vault
     updated.sessions.removeAll { $0.user.id == id }
@@ -108,7 +116,14 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     do {
       try commit(updated)
       if wasActive { resetAccess() }
-      Task { await snapshots.remove(accountID: id) }
+      Task {
+        if !keepingChanges {
+          do { try await changes.removeAll(accountID: id) } catch {
+            errorMessage = error.localizedDescription
+          }
+        }
+        await snapshots.remove(accountID: id)
+      }
       errorMessage = nil
     } catch {
       errorMessage = error.localizedDescription
@@ -137,6 +152,12 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     accessToken = nil
     expiration = .distantPast
     revision = UUID()
+    syncTask?.cancel()
+    syncTask = nil
+    rescanChanges = false
+    pendingChanges = []
+    syncError = nil
+    startChangeSync()
   }
 
   func request<Value: Sendable>(
@@ -172,19 +193,11 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   }
 
   func setBookmark(_ enabled: Bool, artworkID: Int64) async throws {
-    try await request { access in
-      guard let access else { throw PixivError.authenticationRequired }
-      try await client.setBookmark(enabled, artworkID: artworkID, access: access)
-    }
-    bookmarkRevision += 1
+    try await enqueue(PendingChange(kind: .artworkBookmark, targetID: artworkID, enabled: enabled))
   }
 
   func setNovelBookmark(_ enabled: Bool, novelID: Int64) async throws {
-    try await request { access in
-      guard let access else { throw PixivError.authenticationRequired }
-      try await client.setNovelBookmark(enabled, novelID: novelID, access: access)
-    }
-    bookmarkRevision += 1
+    try await enqueue(PendingChange(kind: .novelBookmark, targetID: novelID, enabled: enabled))
   }
 
   func setWatching(_ enabled: Bool, series: WorkSeries, kind: SeriesKind) async throws {
@@ -196,11 +209,122 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   }
 
   func setArtistFollowed(_ enabled: Bool, id: Int64, privately: Bool) async throws {
-    try await request { access in
-      guard let access else { throw PixivError.authenticationRequired }
-      try await client.setArtistFollowed(enabled, id: id, isPrivate: privately, access: access)
+    try await enqueue(
+      PendingChange(kind: .artistFollow, targetID: id, enabled: enabled, privately: privately))
+  }
+
+  func pendingChange(_ kind: PendingChange.Kind, targetID: Int64) -> PendingChange? {
+    pendingChanges.first { $0.kind == kind && $0.targetID == targetID }
+  }
+
+  func startChangeSync() {
+    guard let accountID = user?.id else { return }
+    guard syncTask == nil else {
+      rescanChanges = true
+      return
     }
-    followRevision += 1
+    let scope = revision
+    syncTask = Task {
+      defer {
+        if revision == scope {
+          syncTask = nil
+          if rescanChanges {
+            rescanChanges = false
+            startChangeSync()
+          }
+        }
+      }
+      await syncChanges(accountID: accountID, scope: scope)
+    }
+  }
+
+  func retryChange(_ change: PendingChange) async {
+    guard let accountID = user?.id else { return }
+    do {
+      try await changes.setFailure(nil, id: change.id, accountID: accountID)
+      if user?.id == accountID { startChangeSync() }
+    } catch {
+      if user?.id == accountID { syncError = error.localizedDescription }
+    }
+  }
+
+  private func enqueue(_ change: PendingChange) async throws {
+    guard let accountID = user?.id else { throw PixivError.authenticationRequired }
+    let scope = revision
+    try await changes.enqueue(change, accountID: accountID)
+    if revision == scope {
+      pendingChanges.removeAll { $0.kind == change.kind && $0.targetID == change.targetID }
+      pendingChanges.append(change)
+      startChangeSync()
+    }
+  }
+
+  private func syncChanges(accountID: Int64, scope: UUID) async {
+    var networkFailures = 0
+    do {
+      while !Task.isCancelled && revision == scope {
+        let pending = try await changes.list(accountID: accountID)
+        guard revision == scope, !Task.isCancelled else { return }
+        pendingChanges = pending
+        syncError = nil
+        guard let next = pending.first(where: { $0.failure == nil }) else { return }
+        do {
+          try await request { access in
+            guard let access else { throw PixivError.authenticationRequired }
+            try await transmit(next, access: access)
+          }
+        } catch {
+          guard revision == scope, !Task.isCancelled else { return }
+          if Self.canRetry(error) {
+            networkFailures = min(networkFailures + 1, 5)
+            syncError = error.localizedDescription
+            try await Task.sleep(for: .seconds(1 << networkFailures))
+          } else {
+            try await changes.setFailure(
+              error.localizedDescription, id: next.id, accountID: accountID)
+          }
+          continue
+        }
+        try await changes.remove(next.id, accountID: accountID)
+        guard revision == scope, !Task.isCancelled else { return }
+        networkFailures = 0
+        switch next.kind {
+        case .artworkBookmark, .novelBookmark: bookmarkRevision &+= 1
+        case .artistFollow: followRevision &+= 1
+        }
+      }
+    } catch {
+      if revision == scope, !Task.isCancelled { syncError = error.localizedDescription }
+    }
+  }
+
+  private func transmit(_ change: PendingChange, access: PixivAccess) async throws {
+    switch change.kind {
+    case .artworkBookmark:
+      try await client.setBookmark(change.enabled, artworkID: change.targetID, access: access)
+    case .novelBookmark:
+      try await client.setNovelBookmark(change.enabled, novelID: change.targetID, access: access)
+    case .artistFollow:
+      try await client.setArtistFollowed(
+        change.enabled, id: change.targetID, isPrivate: change.privately, access: access)
+    }
+  }
+
+  private static func canRetry(_ error: any Error) -> Bool {
+    if let network = error as? URLError {
+      switch network.code {
+      case .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost,
+        .cannotFindHost, .dnsLookupFailed, .resourceUnavailable, .dataNotAllowed,
+        .internationalRoamingOff:
+        return true
+      default:
+        return false
+      }
+    }
+    if case .http(let status) = error as? PixivError {
+      return status == 408 || status == 429 || (500...599).contains(status)
+    }
+    return false
   }
 
   private func token() async throws -> String {
@@ -226,7 +350,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
         return tokens.accessToken
       } catch PixivError.sessionExpired {
         guard revision == currentRevision else { throw CancellationError() }
-        signOut()
+        removeAccount(savedSession.user.id, keepingChanges: true)
         if user == nil { errorMessage = PixivError.sessionExpired.localizedDescription }
         throw PixivError.authenticationRequired
       }

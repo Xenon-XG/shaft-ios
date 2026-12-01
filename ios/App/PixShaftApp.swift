@@ -40,9 +40,13 @@ struct PixShaftApp: App {
       .environment(downloads)
       .environment(searches)
       .environment(preferences)
-      .task { await downloads.start() }
+      .task {
+        session.startChangeSync()
+        await downloads.start()
+      }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { preferences.lockWhenBackgrounded() }
+        if phase == .active { session.startChangeSync() }
       }
     }
   }
