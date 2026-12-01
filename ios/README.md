@@ -16,7 +16,7 @@ xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-真实网络冒烟检查会请求 Pixiv 的访客推荐接口并下载一张缩略图：
+真实网络冒烟检查会加载 Pixiv 的访客推荐与缩略图，并请求 FANBOX 的公开创作者、投稿与赞助方案：
 
 ```sh
 PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
@@ -35,7 +35,8 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 - 插画与漫画可整部下载原图，也可从「稍后再看」批量加入队列。队列支持暂停、重试、离线查看和分享，重新打开应用后可从未完成的页继续。
 - 支持画师主页、画师搜索、插画/漫画/小说分类、公开或私密关注、关注动态和粉丝列表。登录后可查看相关插画，以及浏览、发表、回复和删除自己的 Pixiv 作品评论。
 - 发现页提供热门标签与 Pixivision 特辑。插画、小说与画师搜索各自保留本地历史，可固定常用搜索或删除记录。
-- 当前版本展示全年龄作品。动图 MP4 导出、FANBOX、社区、单页内的字节级续传和 Android 专属能力仍待移植。
+- FANBOX 支持无需登录的创作者推荐、主页查询、公开投稿列表和赞助方案。pixiv COMIC 登录后提供首页推荐和近期更新。阅读、登录或赞助会打开相应服务的官方页面。
+- 当前版本展示全年龄作品。动图 MP4 导出、FANBOX 登录后的原生关注流、社区、单页内的字节级续传和 Android 专属能力仍待移植。
 
 ## 可选的 Pixiv 登录配置
 
@@ -60,5 +61,6 @@ PIXIV_CLIENT_HASH_SALT = …
 7. 打开 Pixiv 动图，暂停并逐帧检查位置，导出单帧或 GIF 到「文件」。
 8. 从作品详情开始下载整部作品，在「我的 → 下载」暂停后重试。关闭应用再打开，确认已完成的页不会重新下载。使用「稍后再看 → 批量下载」验证多部作品排队。
 9. 登录后从作品进入画师主页，验证作品分类、关注与动态。打开作品评论，检查回复列表和本人评论的操作。
+10. 从「发现 → 热门与特辑」打开 FANBOX 与 COMIC。试用 FANBOX 推荐和创作者查询，并用已登录的账号验证 COMIC 首页列表。
 
 iOS 构建工作流位于 [ios.yml](../.github/workflows/ios.yml)。项目遵循仓库的 [GPL v2](../LICENSE)，随应用打包的字体使用 [SIL OFL 1.1](App/Fonts/OFL-Montserrat.txt)，动图 ZIP 解包使用 MIT 许可的 [ZIPFoundation](App/Licenses/ZIPFoundation.txt)。

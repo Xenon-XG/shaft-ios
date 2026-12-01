@@ -28,8 +28,17 @@ struct DiscoveryViews: View {
     }
     .background(ShaftTheme.background)
     .navigationTitle("热门与特辑")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        NavigationLink {
+          CompanionServicesView()
+        } label: {
+          Label("FANBOX 与 COMIC", systemImage: "rectangle.stack")
+        }
+      }
+    }
     .sheet(item: $reading) { article in
-      SpotlightBrowser(url: article.url) { reading = nil }.ignoresSafeArea()
+      ServiceBrowser(url: article.url) { reading = nil }.ignoresSafeArea()
     }
   }
 
@@ -131,7 +140,7 @@ struct DiscoveryViews: View {
   }
 }
 
-private struct SpotlightBrowser: UIViewControllerRepresentable {
+struct ServiceBrowser: UIViewControllerRepresentable {
   let url: URL
   let close: () -> Void
 
