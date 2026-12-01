@@ -79,3 +79,12 @@ private func archive() throws -> Data {
         "UEsDBBQAAAAIAAAAIQDThc9uDQAAAAsAAAAIAAAAMDAwMC5qcGdLyywqLlFIK0rMTQUAUEsDBBQAAAAIAAAAIQCOSmZ+DgAAAAwAAAAIAAAAMDAwMS5qcGcrTk3Oz0tRSCtKzE0FAFBLAQIUAxQAAAAIAAAAIQDThc9uDQAAAAsAAAAIAAAAAAAAAAAAAACAAQAAAAAwMDAwLmpwZ1BLAQIUAxQAAAAIAAAAIQCOSmZ+DgAAAAwAAAAIAAAAAAAAAAAAAACAATMAAAAwMDAxLmpwZ1BLBQYAAAAAAgACAGwAAABnAAAAAAA="
     ))
 }
+
+@Test func motionInterpolationPreservesFrameDurationAndLimitsInsertedFrameRate() {
+  #expect(UgoiraFrameTiming.intervals(milliseconds: 11, factor: 4) == [11])
+  #expect(UgoiraFrameTiming.intervals(milliseconds: 45, factor: 4) == [22, 23])
+  let intervals = UgoiraFrameTiming.intervals(milliseconds: 93, factor: 4)
+  #expect(intervals.count == 4)
+  #expect(intervals.reduce(0, +) == 93)
+  #expect(intervals.allSatisfy { $0 >= 20 })
+}

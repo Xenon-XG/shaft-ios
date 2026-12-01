@@ -11,6 +11,13 @@ struct UgoiraPlayer: View {
   @Environment(AppPreferences.self) private var preferences
   let artwork: Artwork
   @State private var animation: UgoiraAnimation?
+  @State private var originalAnimation: UgoiraAnimation?
+  @State private var smoothed: UgoiraAnimation?
+  @State private var smoothingFactor = 1
+  @State private var displayedFactor = 1
+  @State private var interpolation: Task<Void, Never>?
+  @State private var interpolationProgress = 0.0
+  @State private var interpolationError: String?
   @State private var cache = UgoiraImageCache()
   @State private var offset = 0.0
   @State private var playingSince: Date?
@@ -51,7 +58,10 @@ struct UgoiraPlayer: View {
         ToolbarItem(placement: .topBarLeading) {
           Button("关闭") { dismiss() }
         }
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          if (originalAnimation?.frames.count ?? 0) > 1 {
+            interpolationMenu
+          }
           if preparation != nil {
             ProgressView().accessibilityLabel("正在生成文件")
           } else if let animation {
@@ -68,6 +78,7 @@ struct UgoiraPlayer: View {
     .onDisappear {
       if let animation { pause(animation) }
       preparation?.cancel()
+      interpolation?.cancel()
     }
     .fileExporter(
       isPresented: $isExporting, document: export?.document,
@@ -75,6 +86,15 @@ struct UgoiraPlayer: View {
     ) { result in
       if case .failure(let error) = result { exportFailure = error.localizedDescription }
       export = nil
+    }
+    .alert(
+      "补帧失败",
+      isPresented: Binding(
+        get: { interpolationError != nil }, set: { if !$0 { interpolationError = nil } })
+    ) {
+      Button("好", role: .cancel) { interpolationError = nil }
+    } message: {
+      Text(interpolationError ?? "")
     }
     .alert(
       "导出失败",
@@ -106,6 +126,9 @@ struct UgoiraPlayer: View {
 
   private func playerControls(_ animation: UgoiraAnimation, at index: Int) -> some View {
     VStack(spacing: 8) {
+      if interpolation != nil {
+        ProgressView(value: interpolationProgress) { Text("计算补帧…") }
+      }
       HStack {
         Text("第 \(index + 1) / \(animation.frames.count) 帧")
           .font(ShaftTheme.body(13, relativeTo: .footnote))
@@ -283,9 +306,85 @@ struct UgoiraPlayer: View {
       offset = 0
       playingSince = scenePhase == .active ? Date() : nil
       animation = loaded
+      originalAnimation = loaded
     } catch {
       if !Task.isCancelled { failure = error.localizedDescription }
     }
+  }
+
+  private var interpolationMenu: some View {
+    Menu {
+      if interpolation != nil {
+        Button("取消补帧") { interpolation?.cancel() }
+      } else {
+        if let originalAnimation {
+          Button("原始帧") {
+            replacePlayback(with: originalAnimation)
+            displayedFactor = 1
+          }
+          .disabled(displayedFactor == 1)
+        }
+        Button("2× 补帧") { smooth(factor: 2) }.disabled(displayedFactor == 2)
+        Button("4× 补帧") { smooth(factor: 4) }.disabled(displayedFactor == 4)
+      }
+    } label: {
+      Label(
+        displayedFactor == 1 ? "补帧" : "\(displayedFactor)× 补帧", systemImage: "wand.and.sparkles")
+    }
+  }
+
+  private func smooth(factor: Int) {
+    guard interpolation == nil, let originalAnimation else { return }
+    if smoothingFactor == factor, let smoothed {
+      replacePlayback(with: smoothed)
+      displayedFactor = factor
+      return
+    }
+    interpolationProgress = 0
+    interpolationError = nil
+    interpolation = Task {
+      defer { interpolation = nil }
+      let render = Task.detached(priority: .userInitiated) {
+        try UgoiraInterpolation.interpolate(originalAnimation, factor: factor) { fraction in
+          Task { @MainActor in
+            if interpolation != nil { interpolationProgress = fraction }
+          }
+        }
+      }
+      do {
+        let result = try await withTaskCancellationHandler {
+          try await render.value
+        } onCancel: {
+          render.cancel()
+        }
+        try Task.checkCancellation()
+        guard result.frames.count > originalAnimation.frames.count else {
+          interpolationError = "原始帧间隔过短，无需生成补充帧。"
+          return
+        }
+        smoothed = result
+        smoothingFactor = factor
+        replacePlayback(with: result)
+        displayedFactor = factor
+      } catch {
+        if !Task.isCancelled { interpolationError = error.localizedDescription }
+      }
+    }
+  }
+
+  private func replacePlayback(with updated: UgoiraAnimation) {
+    guard let previous = animation else { return }
+    let wasPlaying = playingSince != nil
+    pause(previous)
+    marks = Set(marks.map { updated.frameIndex(at: previous.startTime(for: $0) + 0.0001) })
+    clipStart = clipStart.map { updated.frameIndex(at: previous.startTime(for: $0) + 0.0001) }
+    clipEnd = clipEnd.map {
+      let end = previous.startTime(for: $0) + previous.frames[$0].duration
+      return updated.frameIndex(at: max(0, end - 0.0001))
+    }
+    cache.removeAll()
+    animation = updated
+    if wasPlaying { playingSince = Date() }
   }
 
   private func prepareExport(_ frames: [UgoiraFrame], as type: UTType, suffix: String) {
