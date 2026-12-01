@@ -56,6 +56,14 @@ struct LibraryView: View {
     VStack(alignment: .leading, spacing: 12) {
       Label(accountName, systemImage: "person.crop.circle")
         .font(ShaftTheme.title(19, relativeTo: .headline))
+      if !session.accounts.isEmpty {
+        NavigationLink {
+          AccountsView()
+        } label: {
+          Label("账号管理", systemImage: "person.2.crop.square.stack")
+            .frame(minHeight: 48)
+        }
+      }
       if let user = session.user {
         NavigationLink {
           BookmarksView(userID: user.id)
@@ -77,6 +85,7 @@ struct LibraryView: View {
         }
         Button("退出登录", role: .destructive) { confirmSignOut = true }
           .frame(minHeight: 48)
+          .disabled(session.signingIn)
       } else if session.signingIn {
         ProgressView("正在登录…")
       } else if session.canSignIn {
