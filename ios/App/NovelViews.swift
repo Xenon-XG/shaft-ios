@@ -119,6 +119,7 @@ struct NovelFeedView: View {
     PagedFeedView(
       feed: feed, emptyMessage: emptyMessage,
       contentRevision: contentRevision &+ preferences.filterRevision,
+      fallbackURL: feed.pixivWebURL,
       snapshot: key.map { key in
         {
           let cached: [Novel] = await session.snapshots.load(for: key)
@@ -252,6 +253,12 @@ struct NovelDetailView: View {
         if let error {
           ShaftStatus(title: "小说详情加载失败", icon: "wifi.exclamationmark", message: error) {
             retry += 1
+          }
+          if fetched == nil, initial == nil, id > 0 {
+            Link(destination: Novel.pixivURL(id: id)) {
+              Label("在 Pixiv 网页中打开", systemImage: "arrow.up.right")
+                .frame(minHeight: 44)
+            }
           }
         }
       }

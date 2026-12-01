@@ -91,3 +91,14 @@ import Testing
   #expect(facets?.genres.first?.label == "短篇")
   #expect(facets?.tools.isEmpty == true)
 }
+
+@Test func fallbackLinksKeepSearchTextWithinThePixivTagPath() throws {
+  let search = try #require(ArtworkFeed.search("猫/犬 + &", category: .manga).pixivWebURL)
+  #expect(search.host == "www.pixiv.net")
+  #expect(search.absoluteString.hasSuffix("/%E7%8C%AB%2F%E7%8A%AC%20%2B%20%26/manga"))
+  let novel = try #require(NovelFeed.search("tag").pixivWebURL)
+  #expect(novel.path == "/tags/tag/novels")
+  let ranking = try #require(ArtworkFeed.ranking(.weekly, date: "2025-01-03").pixivWebURL)
+  let items = URLComponents(url: ranking, resolvingAgainstBaseURL: false)?.queryItems ?? []
+  #expect(items.contains(URLQueryItem(name: "date", value: "20250103")))
+}

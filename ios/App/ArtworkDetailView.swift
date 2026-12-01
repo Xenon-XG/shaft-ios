@@ -49,6 +49,14 @@ struct ArtworkDetailView: View {
             title: "无法加载完整作品", icon: "wifi.exclamationmark",
             message: error
           ) { retry += 1 }
+          if artwork == nil, initial == nil, id > 0,
+            let website = URL(string: "https://www.pixiv.net/artworks/\(id)")
+          {
+            Link(destination: website) {
+              Label("在 Pixiv 网页中打开", systemImage: "arrow.up.right")
+                .frame(minHeight: 44)
+            }
+          }
         }
       }
       .padding(20)

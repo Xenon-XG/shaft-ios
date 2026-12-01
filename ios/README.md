@@ -42,7 +42,7 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 - 登录后可保存多个 Pixiv 账号，在「我的 → 账号管理」切换或移除；访客模式可保留已添加的账号。登录后可浏览 Pixiv 通知、展开分组和按分类查看公告。应用可直接打开 `pixshaft://illusts/作品ID`、`pixshaft://novels/小说ID` 和 `pixshaft://users/画师ID` 链接。
 - 设置支持系统/浅色/深色外观、四种主题色、iPad 横屏双栏、AI 作品筛选和屏蔽标签、画师或单件作品。屏蔽列表可用 JSON 导出和合并，支持 Android Shaft 备份。应用锁使用设备的面容、指纹或密码验证。网络设置包括 DNS、Pixiv、图片下载和 FANBOX 检查，可选官方图片来源、三个镜像或自定义 HTTPS 反代。
 - 「排行 → Shaft 扩展榜单」支持收藏、浏览量、趋势、壁纸、画师和系列排名，需配置兼容 Shaft API V2 的 HTTPS 服务。可按年份、月份、标签和 AI 作品筛选收藏榜。
-- 当前版本展示全年龄作品。FANBOX 登录后的原生关注流、社区和 Android 专属能力仍待移植。
+- 当前版本展示全年龄作品。FANBOX 登录后的原生关注流、Shaft 社区和私信、历史云同步以及部分 Android 专属功能仍待移植。
 
 ## 可选的 Pixiv 登录配置
 
@@ -60,7 +60,7 @@ PIXIV_CLIENT_HASH_SALT = …
 
 1. 首次启动选择访客模式浏览首页，打开一张作品，查看大图，尝试双指缩放和「稍后再看」。
 2. 在「我的」确认保存的作品，退出并重开应用确认记录保留。
-3. 试用搜索、切换榜单和加载下一页。Pixiv 网页接口可能因网络或服务端限制返回 HTTP 403，此时应用提供错误和重试。
+3. 试用搜索、切换榜单和加载下一页。Pixiv 网页接口可能因网络或服务端限制返回 HTTP 403，此时应用提供重试和 Pixiv 网页入口。
 4. 如已配置 OAuth，在「我的」登录，检查私密收藏的新增、移除与退出。确认深色、大字体及横屏布局可用。
 5. 从「小说」打开本地书库并导入 TXT。打开阅读器，改变字号或主题，添加书签，再退出重开确认进度保留。有 Pixiv 登录时可进一步验证在线小说系列和收藏。
 6. 打开多页漫画，切换阅读方向，再关闭查看器并用「继续阅读」回到之前的页码。有 Pixiv 登录时可打开系列目录，在「我的 → 追更」检查添加与移除。
@@ -73,3 +73,11 @@ iOS 构建工作流位于 [ios.yml](../.github/workflows/ios.yml)。项目遵循
 
 
 Core ML 模型源自移植基线中的 `app/src/main/assets/models/Real-ESRGANv3-anime/x2.param` 和 `x2.bin`。可用 Python 3、NumPy 和 coremltools 9.0 运行 [模型转换脚本](Tools/convert_realesrgan.py) 重新生成。权重许可见 [Real-ESRGAN](App/Licenses/Real-ESRGAN.txt) 及其 [ncnn 发布项目](App/Licenses/Real-ESRGAN-ncnn.txt)。
+
+
+## 联调范围
+
+- CI 运行协议和数据处理测试，编译模拟器与真机目标，并在 iPhone 模拟器检查应用能否启动。
+- 访客推荐、图片 CDN 和 FANBOX 公开列表有真实网络检查。登录后的收藏、关注、评论、通知、追更和小说书签使用测试响应验证。
+- Pixiv 登录端到端验收需要获准的 OAuth 测试配置。Shaft 扩展榜单需要兼容的 HTTPS 服务地址。社区、私信与云历史需要支持对应账号授权的 Shaft 后端。
+- FANBOX 与 pixiv COMIC 的阅读和付费入口使用官方网页。漫画自动翻译需要 iOS 18 及可用的 Apple 语言模型。应用使用 Vision 光流补帧和 Core ML 版 Real-ESRGAN。

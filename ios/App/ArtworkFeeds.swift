@@ -232,6 +232,7 @@ struct ArtworkFeedView: View {
     PagedFeedView(
       feed: feed, emptyMessage: emptyMessage,
       contentRevision: contentRevision &+ preferences.filterRevision,
+      fallbackURL: feed.pixivWebURL,
       snapshot: key.map { key in
         {
           let cached: [Artwork] = await session.snapshots.load(for: key)
@@ -257,6 +258,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   let emptyMessage: String
   var contentRevision: Int = 0
   var usesAccount = true
+  var fallbackURL: URL?
   var snapshot: FeedModel<Source, Item>.SnapshotReader? = nil
   let loadPage: FeedModel<Source, Item>.Loader
   @ViewBuilder let content: ([Item]) -> Content
@@ -279,7 +281,13 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
             ShaftStatus(title: "加载失败", icon: "wifi.exclamationmark", message: error) {
               Task { await refresh() }
             }
-            .frame(minHeight: 300)
+            .frame(minHeight: fallbackURL == nil ? 300 : 200)
+            if let fallbackURL {
+              Link(destination: fallbackURL) {
+                Label("在 Pixiv 网页中打开", systemImage: "arrow.up.right")
+                  .frame(minHeight: 44)
+              }
+            }
           } else {
             ShaftStatus(title: emptyMessage, icon: "photo.on.rectangle")
               .frame(minHeight: 300)
