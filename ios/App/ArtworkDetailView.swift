@@ -354,10 +354,13 @@ private struct ArtworkViewer: View {
   private enum ImageTool: Identifiable {
     case editor(URL, filename: String)
     case reverseSearch(URL)
+    case translate(Int)
 
-    var id: URL {
+    var id: String {
       switch self {
-      case .editor(let url, _), .reverseSearch(let url): url
+      case .editor(let url, _): "edit-\(url.absoluteString)"
+      case .reverseSearch(let url): "search-\(url.absoluteString)"
+      case .translate(let index): "translate-\(index)"
       }
     }
   }
@@ -415,6 +418,8 @@ private struct ArtworkViewer: View {
       switch tool {
       case .editor(let url, let filename): ArtworkEditorView(url: url, filename: filename)
       case .reverseSearch(let url): ReverseArtworkSearchView(url: url)
+      case .translate(let index):
+        MangaTranslationView(artworkID: artworkID, pages: pages, firstPage: index)
       }
     }
     .fileExporter(
@@ -454,6 +459,9 @@ private struct ArtworkViewer: View {
       }
       Button("以图搜图") {
         tool = .reverseSearch(page.image)
+      }
+      if isManga {
+        Button("漫画翻译") { tool = .translate(index) }
       }
     } label: {
       Label("图片工具", systemImage: "ellipsis.circle")
