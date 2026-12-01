@@ -13,6 +13,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private(set) var user: PixivTokens.User?
   private(set) var revision = UUID()
   private(set) var bookmarkRevision = 0
+  private(set) var seriesRevision = 0
   private(set) var signingIn = false
   private(set) var errorMessage: String?
 
@@ -125,6 +126,14 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
       try await client.setNovelBookmark(enabled, novelID: novelID, access: access)
     }
     bookmarkRevision += 1
+  }
+
+  func setWatching(_ enabled: Bool, series: WorkSeries, kind: SeriesKind) async throws {
+    try await request { access in
+      guard let access else { throw PixivError.authenticationRequired }
+      try await client.setWatching(enabled, series: series, kind: kind, access: access)
+    }
+    seriesRevision += 1
   }
 
   private func token() async throws -> String {

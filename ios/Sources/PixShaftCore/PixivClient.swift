@@ -73,11 +73,11 @@ public struct PixivClient: Sendable {
   ) async throws -> ArtworkBatch {
     if access == nil {
       switch feed {
-      case .ranking(let mode):
-        return try await webRanking(mode, cursor: cursor)
-      case .search(let word):
-        return try await webSearch(word, cursor: cursor)
-      case .bookmarks:
+      case .ranking(let mode, let category, let date):
+        return try await webRanking(mode, category: category, date: date, cursor: cursor)
+      case .search(let word, let category):
+        return try await webSearch(word, category: category, cursor: cursor)
+      case .latest, .bookmarks:
         throw PixivError.authenticationRequired
       case .recommendations:
         break
@@ -197,16 +197,18 @@ public struct PixivClient: Sendable {
       return signedIn
         ? ("/v1/illust/recommended", [("filter", "for_ios"), ("include_ranking_illusts", "false")])
         : ("/v1/walkthrough/illusts", [])
-    case .ranking(let mode):
-      return ("/v1/illust/ranking", [("filter", "for_ios"), ("mode", mode.appMode)])
-    case .search(let word):
-      return (
-        "/v1/search/illust",
-        [
-          ("filter", "for_ios"), ("word", word),
-          ("sort", "date_desc"), ("search_target", "partial_match_for_tags"),
-        ]
-      )
+    case .latest(let category):
+      return ("/v1/illust/new", [("filter", "for_ios"), ("content_type", category.rawValue)])
+    case .ranking(let mode, let category, let date):
+      let suffix = category == .manga ? "_manga" : ""
+      return ("/v1/illust/ranking", rankingParameters(mode: mode.appMode + suffix, date: date))
+    case .search(let word, let category):
+      var parameters = [
+        ("filter", "for_ios"), ("word", word),
+        ("sort", "date_desc"), ("search_target", "partial_match_for_tags"),
+      ]
+      if let category { parameters.append(("content_type", category.rawValue)) }
+      return ("/v1/search/illust", parameters)
     case .bookmarks(let id, let isPrivate):
       return (
         "/v1/user/bookmarks/illust",
@@ -218,31 +220,43 @@ public struct PixivClient: Sendable {
     }
   }
 
-  private func webRanking(_ mode: Ranking, cursor: PageCursor?) async throws -> ArtworkBatch {
+  func rankingParameters(mode: String, date: String?) -> [(String, String)] {
+    var parameters = [("filter", "for_ios"), ("mode", mode)]
+    if let date { parameters.append(("date", date)) }
+    return parameters
+  }
+
+  private func webRanking(
+    _ mode: Ranking, category: ArtworkCategory, date: String?, cursor: PageCursor?
+  ) async throws -> ArtworkBatch {
     let page = try webPage(cursor)
-    let url = Self.url(
-      Self.webHost, path: "/ranking.php",
-      parameters: [
-        ("format", "json"), ("mode", mode.rawValue),
-        ("content", "illust"), ("p", String(page)),
-      ])
+    var parameters = [
+      ("format", "json"), ("mode", mode.rawValue),
+      ("content", category.rawValue), ("p", String(page)),
+    ]
+    if let date { parameters.append(("date", date.replacingOccurrences(of: "-", with: ""))) }
+    let url = Self.url(Self.webHost, path: "/ranking.php", parameters: parameters)
     let result: WebRanking = try await decode(fetch(request(url)))
     let next = result.next.flatMap { $0 > page ? PageCursor.web($0) : nil }
     return ArtworkBatch(items: result.contents.compactMap(\.artwork), next: next)
   }
 
-  private func webSearch(_ word: String, cursor: PageCursor?) async throws -> ArtworkBatch {
+  private func webSearch(
+    _ word: String, category: ArtworkCategory?, cursor: PageCursor?
+  ) async throws -> ArtworkBatch {
     let page = try webPage(cursor)
+    let type = category == .illustration ? "illust_and_ugoira" : (category?.rawValue ?? "all")
     let result: WebSearch = try await webBody(
       "/ajax/search/artworks/\(Self.encode(word))",
       parameters: [
         ("word", word), ("p", String(page)), ("order", "date_d"),
-        ("mode", "safe"), ("s_mode", "s_tag"), ("type", "all"),
+        ("mode", "safe"), ("s_mode", "s_tag"), ("type", type),
       ]
     )
-    let results = result.illustManga
+    guard let results = result.results else { throw PixivError.unexpectedResponse }
+    let lastPage = results.lastPage ?? (max(results.total, 1) - 1) / 60 + 1
     let next =
-      results.data.isEmpty || page >= (max(results.total, 1) - 1) / 60 + 1
+      results.data.isEmpty || page >= lastPage
       ? nil : PageCursor.web(page + 1)
     return ArtworkBatch(items: results.data.compactMap(\.artwork), next: next)
   }

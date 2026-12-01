@@ -3,18 +3,75 @@ import SwiftUI
 
 struct DiscoverView: View {
   @Environment(SessionStore.self) private var session
+  @State private var section = DiscoverSection.recommendations
+
+  private enum DiscoverSection: String, CaseIterable {
+    case recommendations = "推荐"
+    case latestArt = "最新插画"
+    case latestManga = "最新漫画"
+
+    var feed: ArtworkFeed {
+      switch self {
+      case .recommendations: .recommendations
+      case .latestArt: .latest(.illustration)
+      case .latestManga: .latest(.manga)
+      }
+    }
+  }
 
   var body: some View {
-    ArtworkFeedView(
-      feed: .recommendations,
-      emptyMessage: "暂时没有推荐作品。"
-    )
-    .navigationTitle(session.user == nil ? "发现" : "为你推荐")
+    VStack(spacing: 0) {
+      Picker("发现分类", selection: $section) {
+        ForEach(DiscoverSection.allCases, id: \.self) { section in
+          Text(section.rawValue).tag(section)
+        }
+      }
+      .pickerStyle(.segmented)
+      .frame(minHeight: 48)
+      .padding(.horizontal, 20)
+      .frame(maxWidth: 720)
+      if session.user == nil && section != .recommendations {
+        ShaftStatus(title: "登录后浏览最新投稿", icon: "person.crop.circle")
+          .frame(maxHeight: .infinity)
+      } else {
+        ArtworkFeedView(feed: section.feed, emptyMessage: "暂时没有作品。")
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(ShaftTheme.background)
+    .navigationTitle("发现")
   }
 }
 
 struct RankingsView: View {
   @State private var mode = Ranking.daily
+  @State private var category = ArtworkCategory.illustration
+  @State private var day: Date?
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Picker("排行类别", selection: $category) {
+        Text("插画").tag(ArtworkCategory.illustration)
+        Text("漫画").tag(ArtworkCategory.manga)
+      }
+      .pickerStyle(.segmented)
+      .frame(minHeight: 48)
+      .padding(.horizontal, 20)
+      .frame(maxWidth: 720)
+      RankingControls(mode: $mode, date: $day)
+      ArtworkFeedView(
+        feed: .ranking(mode, category: category, date: day.map(rankingDay)),
+        emptyMessage: "这个榜单暂时没有作品。")
+    }
+    .background(ShaftTheme.background)
+    .navigationTitle("排行榜")
+  }
+}
+
+struct RankingControls: View {
+  @Binding var mode: Ranking
+  @Binding var date: Date?
+  @State private var choosingDate = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -25,19 +82,56 @@ struct RankingsView: View {
       }
       .pickerStyle(.segmented)
       .frame(minHeight: 48)
-      .padding(.horizontal, 20)
-      .frame(maxWidth: 720)
-
-      ArtworkFeedView(feed: .ranking(mode), emptyMessage: "这个榜单暂时没有作品。")
+      HStack {
+        Button {
+          choosingDate = true
+        } label: {
+          Label(
+            date?.formatted(date: .abbreviated, time: .omitted) ?? "选择日期", systemImage: "calendar"
+          )
+          .frame(minHeight: 48)
+        }
+        Spacer()
+        if date != nil {
+          Button("回到最新") { date = nil }
+            .frame(minHeight: 48)
+        }
+      }
     }
-    .background(ShaftTheme.background)
-    .navigationTitle("排行榜")
+    .padding(.horizontal, 20)
+    .frame(maxWidth: 720)
+    .sheet(isPresented: $choosingDate) {
+      NavigationStack {
+        DatePicker(
+          "榜单日期",
+          selection: Binding(
+            get: { date ?? Date() }, set: { date = $0 }
+          ), in: ...Date(), displayedComponents: .date
+        )
+        .datePickerStyle(.graphical)
+        .padding(20)
+        .navigationTitle("选择榜单日期")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("完成") { choosingDate = false } }
+      }
+      .presentationDetents([.medium, .large])
+    }
   }
+}
+
+func rankingDay(_ date: Date) -> String {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = .current
+  let components = calendar.dateComponents([.year, .month, .day], from: date)
+  return String(
+    format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0,
+    components.day ?? 0)
 }
 
 struct SearchView: View {
   @State private var text = ""
   @State private var keyword = ""
+  @State private var category: ArtworkCategory?
   @State private var route: ArtworkRoute?
 
   var body: some View {
@@ -49,7 +143,18 @@ struct SearchView: View {
         )
         .frame(maxHeight: .infinity)
       } else {
-        ArtworkFeedView(feed: .search(keyword), emptyMessage: "没有匹配的作品。")
+        VStack(spacing: 0) {
+          Picker("作品类别", selection: $category) {
+            Text("全部").tag(nil as ArtworkCategory?)
+            Text("插画").tag(Optional(ArtworkCategory.illustration))
+            Text("漫画").tag(Optional(ArtworkCategory.manga))
+          }
+          .pickerStyle(.segmented)
+          .frame(minHeight: 48)
+          .padding(.horizontal, 20)
+          .frame(maxWidth: 720)
+          ArtworkFeedView(feed: .search(keyword, category: category), emptyMessage: "没有匹配的作品。")
+        }
       }
     }
     .background(ShaftTheme.background)

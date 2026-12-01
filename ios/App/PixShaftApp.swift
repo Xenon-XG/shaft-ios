@@ -54,13 +54,14 @@ private struct AppNavigation<Content: View>: View {
             NovelDetailView(id: novel.id, initial: novel)
           case .id(let id):
             NovelDetailView(id: id, initial: nil)
-          case .series(let series):
-            NovelSeriesView(series: series)
           case .reader(let novel):
             NovelReaderView(source: .online(novel))
           case .stored(let entry):
             NovelReaderView(source: .stored(entry))
           }
+        }
+        .navigationDestination(for: SeriesRoute.self) { route in
+          SeriesView(route: route)
         }
     }
   }

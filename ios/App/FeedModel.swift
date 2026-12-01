@@ -17,7 +17,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   private var currentSession: UUID?
   private var seenCursors = Set<PageCursor>()
 
-  typealias Loader = (Source, PageCursor?, PixivAccess?) async throws -> FeedBatch<Item>
+  typealias Loader = @MainActor (Source, PageCursor?, PixivAccess?) async throws -> FeedBatch<Item>
 
   func load(_ feed: Source, session: SessionStore, using loader: Loader) async {
     let revision = session.revision

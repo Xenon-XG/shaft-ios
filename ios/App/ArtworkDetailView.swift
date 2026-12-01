@@ -20,6 +20,7 @@ struct ArtworkDetailView: View {
   private struct OpenPage: Identifiable {
     let id: Int
     let pages: [ArtworkPage]
+    let isManga: Bool
   }
   private struct LoadKey: Hashable {
     let session: UUID
@@ -61,7 +62,7 @@ struct ArtworkDetailView: View {
       }
     }
     .fullScreenCover(item: $openingPage) { page in
-      ArtworkViewer(artworkID: id, pages: page.pages, firstPage: page.id)
+      ArtworkViewer(artworkID: id, pages: page.pages, firstPage: page.id, isManga: page.isManga)
     }
     .alert(
       "收藏失败",
@@ -90,6 +91,17 @@ struct ArtworkDetailView: View {
         Text(item.creator)
           .font(ShaftTheme.body(15, relativeTo: .subheadline))
           .foregroundStyle(ShaftTheme.muted)
+      }
+      if item.kind == .manga, !visiblePages.isEmpty {
+        let previous = library.readingPage(for: id).flatMap {
+          visiblePages.indices.contains($0) ? $0 : nil
+        }
+        Button {
+          openPage(previous ?? 0, for: item)
+        } label: {
+          Label(previous.map { "继续阅读 · 第 \($0 + 1) 页" } ?? "阅读漫画", systemImage: "book")
+        }
+        .buttonStyle(ShaftPrimaryButton())
       }
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 12) { artworkActions(item) }
@@ -134,7 +146,7 @@ struct ArtworkDetailView: View {
     LazyVStack(spacing: 12) {
       ForEach(Array(visiblePages.enumerated()), id: \.offset) { index, page in
         Button {
-          openingPage = OpenPage(id: index, pages: visiblePages)
+          openPage(index, for: item)
         } label: {
           Color.clear
             .aspectRatio(ratio(page), contentMode: .fit)
@@ -151,8 +163,21 @@ struct ArtworkDetailView: View {
     }
   }
 
+  private func openPage(_ index: Int, for item: Artwork) {
+    let pages = visiblePages
+    guard pages.indices.contains(index) else { return }
+    openingPage = OpenPage(id: index, pages: pages, isManga: item.kind == .manga)
+  }
+
   private func metadata(_ item: Artwork) -> some View {
     VStack(alignment: .leading, spacing: 12) {
+      if let series = item.series {
+        NavigationLink(value: SeriesRoute(kind: .manga, series: series, creatorID: item.creatorID))
+        {
+          Label(series.title, systemImage: "rectangle.stack")
+            .frame(minHeight: 48)
+        }
+      }
       if !item.caption.isEmpty {
         Text(item.caption.plainPixivCaption)
           .textSelection(.enabled)
@@ -220,56 +245,71 @@ struct ArtworkDetailView: View {
 private struct ArtworkViewer: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(SessionStore.self) private var session
+  @Environment(LibraryStore.self) private var library
+  @AppStorage("mangaReadingDirection") private var mangaDirection = ReadingDirection.rightToLeft
   let artworkID: Int64
   let pages: [ArtworkPage]
+  let isManga: Bool
   @State private var selection: Int
+  @State private var scrollPage: Int?
   @State private var download: Task<Void, Never>?
   @State private var export: OriginalExport?
   @State private var isExporting = false
   @State private var error: String?
 
-  init(artworkID: Int64, pages: [ArtworkPage], firstPage: Int) {
+  init(artworkID: Int64, pages: [ArtworkPage], firstPage: Int, isManga: Bool) {
     self.artworkID = artworkID
     self.pages = pages
+    self.isManga = isManga
     _selection = State(initialValue: firstPage)
+    _scrollPage = State(initialValue: firstPage)
   }
 
   var body: some View {
     NavigationStack {
-      TabView(selection: $selection) {
-        ForEach(Array(pages.enumerated()), id: \.offset) { index, page in
-          PixivImage(
-            url: page.image, maxPixels: 3200,
-            label: "第 \(index + 1) 页", showsRetry: true, allowsZoom: true
-          )
-          .tag(index)
-        }
-      }
-      .tabViewStyle(.page(indexDisplayMode: .never))
-      .background(Color.black)
-      .navigationTitle("\(selection + 1) / \(pages.count)")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button("关闭") { dismiss() }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-          if download != nil {
-            ProgressView().accessibilityLabel("正在下载原图")
-          } else if let original = pages[selection].original {
-            Button {
-              startExport(original, page: selection)
-            } label: {
-              Label("导出原图", systemImage: "square.and.arrow.down")
+      reader
+        .background(Color.black)
+        .navigationTitle("\(selection + 1) / \(pages.count)")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .topBarLeading) {
+            Button("关闭") { dismiss() }
+          }
+          if isManga {
+            ToolbarItem(placement: .topBarTrailing) {
+              Menu {
+                Picker("阅读方向", selection: $mangaDirection) {
+                  ForEach(ReadingDirection.allCases) { direction in
+                    Text(direction.rawValue).tag(direction)
+                  }
+                }
+              } label: {
+                Label("阅读方向", systemImage: "book")
+              }
+            }
+          }
+          ToolbarItem(placement: .topBarTrailing) {
+            if download != nil {
+              ProgressView().accessibilityLabel("正在下载原图")
+            } else if let original = pages[selection].original {
+              Button {
+                startExport(original, page: selection)
+              } label: {
+                Label("导出原图", systemImage: "square.and.arrow.down")
+              }
             }
           }
         }
-      }
-      .toolbarColorScheme(.dark, for: .navigationBar)
-      .toolbarBackground(.visible, for: .navigationBar)
-      .toolbarBackground(Color.black, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarBackground(Color.black, for: .navigationBar)
     }
     .preferredColorScheme(.dark)
+    .onAppear { rememberPage() }
+    .onChange(of: selection) { _, _ in rememberPage() }
+    .onChange(of: mangaDirection) { _, direction in
+      if direction == .vertical { scrollPage = selection }
+    }
     .fileExporter(
       isPresented: $isExporting, document: export?.document,
       contentType: export?.type ?? .data, defaultFilename: export?.filename
@@ -288,6 +328,63 @@ private struct ArtworkViewer: View {
       Text(error ?? "")
     }
     .onDisappear { download?.cancel() }
+  }
+
+  @ViewBuilder
+  private var reader: some View {
+    if isManga && mangaDirection == .vertical {
+      ScrollView {
+        LazyVStack(spacing: 4) {
+          ForEach(Array(pages.enumerated()), id: \.offset) { index, page in
+            Color.clear
+              .aspectRatio(verticalRatio(page), contentMode: .fit)
+              .overlay {
+                PixivImage(
+                  url: page.image, maxPixels: 2000, label: "第 \(index + 1) 页", showsRetry: true)
+              }
+              .clipped()
+              .id(index)
+          }
+        }
+        .scrollTargetLayout()
+        .frame(maxWidth: 900)
+        .frame(maxWidth: .infinity)
+      }
+      .scrollPosition(id: $scrollPage, anchor: .top)
+      .onChange(of: scrollPage) { _, value in
+        if let value, pages.indices.contains(value) { selection = value }
+      }
+    } else {
+      TabView(selection: $selection) {
+        ForEach(Array(pages.enumerated()), id: \.offset) { index, page in
+          PixivImage(
+            url: page.image, maxPixels: 3200,
+            label: "第 \(index + 1) 页", showsRetry: true, allowsZoom: true
+          )
+          .tag(index)
+        }
+      }
+      .tabViewStyle(.page(indexDisplayMode: .never))
+      .environment(
+        \.layoutDirection, isManga && mangaDirection == .rightToLeft ? .rightToLeft : .leftToRight)
+    }
+  }
+
+  private func verticalRatio(_ page: ArtworkPage) -> CGFloat {
+    guard let width = page.width, let height = page.height, width > 0, height > 0
+    else { return 0.72 }
+    return max(0.1, CGFloat(width) / CGFloat(height))
+  }
+
+  private func rememberPage() {
+    if isManga { library.saveReadingPage(selection, for: artworkID) }
+  }
+
+  private enum ReadingDirection: String, CaseIterable, Identifiable {
+    case leftToRight = "从左到右"
+    case rightToLeft = "从右到左"
+    case vertical = "竖向滚动"
+    var id: Self { self }
   }
 
   private func startExport(_ original: URL, page: Int) {

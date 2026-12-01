@@ -10,6 +10,9 @@ public struct Artwork: Codable, Hashable, Identifiable, Sendable {
   public let caption: String
   public let tags: [String]
   public let isBookmarked: Bool
+  public let kind: ArtworkKind?
+  public let creatorID: Int64?
+  public let series: WorkSeries?
 
   public var pixivURL: URL {
     URL(string: "https://www.pixiv.net/artworks/\(id)")!
@@ -25,12 +28,26 @@ public struct Artwork: Codable, Hashable, Identifiable, Sendable {
     return number
   }
 
-  func replacingPages(_ pages: [ArtworkPage]) -> Self {
-    Self(
-      id: id, title: title, creator: creator, thumbnail: thumbnail,
-      pages: pages, pageCount: pageCount, caption: caption, tags: tags,
-      isBookmarked: isBookmarked)
+}
+
+public enum ArtworkKind: String, Codable, Sendable {
+  case illustration = "illust"
+  case manga
+  case animation = "ugoira"
+
+  init?(webType: Int?) {
+    switch webType {
+    case 0: self = .illustration
+    case 1: self = .manga
+    case 2: self = .animation
+    default: return nil
+    }
   }
+}
+
+public enum ArtworkCategory: String, CaseIterable, Sendable {
+  case illustration = "illust"
+  case manga
 }
 
 public struct ArtworkPage: Codable, Hashable, Sendable {
@@ -54,8 +71,9 @@ public enum Ranking: String, CaseIterable, Sendable {
 
 public enum ArtworkFeed: Hashable, Sendable {
   case recommendations
-  case ranking(Ranking)
-  case search(String)
+  case latest(ArtworkCategory)
+  case ranking(Ranking, category: ArtworkCategory = .illustration, date: String? = nil)
+  case search(String, category: ArtworkCategory? = nil)
   case bookmarks(userID: Int64, isPrivate: Bool)
 }
 
@@ -99,7 +117,10 @@ struct AppDetailResponse: Decodable {
 }
 
 struct AppArtwork: Decodable {
-  struct Creator: Decodable { let name: String? }
+  struct Creator: Decodable {
+    let id: WireID?
+    let name: String?
+  }
   struct Tag: Decodable { let name: String }
   struct Images: Decodable {
     let square_medium: URL?
@@ -115,6 +136,7 @@ struct AppArtwork: Decodable {
 
   let id: Int64
   let title: String?
+  let type: String?
   let user: Creator?
   let image_urls: Images?
   let caption: String?
@@ -129,6 +151,7 @@ struct AppArtwork: Decodable {
   let visible: Bool?
   let is_muted: Bool?
   let is_bookmarked: Bool?
+  let series: WorkSeries?
 
   var artwork: Artwork? {
     guard id > 0, let title, !title.isEmpty, visible != false, is_muted != true,
@@ -154,7 +177,9 @@ struct AppArtwork: Decodable {
       id: id, title: title, creator: user?.name ?? "", thumbnail: thumbnail,
       pages: pages, pageCount: max(page_count ?? 1, pages.count),
       caption: caption ?? "", tags: tags?.map(\.name) ?? [],
-      isBookmarked: is_bookmarked ?? false)
+      isBookmarked: is_bookmarked ?? false, kind: type.flatMap(ArtworkKind.init(rawValue:)),
+      creatorID: user?.id?.value,
+      series: series.flatMap { $0.id > 0 && !$0.title.isEmpty ? $0 : nil })
   }
 }
 
@@ -167,14 +192,21 @@ struct WebSearch: Decodable {
   struct Results: Decodable {
     let data: [WebThumbnail]
     let total: Int
+    let lastPage: Int?
   }
-  let illustManga: Results
+  let illustManga: Results?
+  let illust: Results?
+  let manga: Results?
+
+  var results: Results? { illustManga ?? illust ?? manga }
 }
 
 struct WebThumbnail: Decodable {
   let id: String?
   let title: String?
   let userName: String?
+  let userId: WireID?
+  let illustType: Int?
   let url: URL?
   let pageCount: Int?
   let xRestrict: Int?
@@ -187,7 +219,8 @@ struct WebThumbnail: Decodable {
     return Artwork(
       id: id, title: title, creator: userName ?? "", thumbnail: thumbnail,
       pages: [], pageCount: max(1, pageCount ?? 1),
-      caption: "", tags: [], isBookmarked: false)
+      caption: "", tags: [], isBookmarked: false, kind: ArtworkKind(webType: illustType),
+      creatorID: userId?.value, series: nil)
   }
 }
 
@@ -196,6 +229,8 @@ struct WebRanking: Decodable {
     let illust_id: Int64
     let title: String
     let user_name: String
+    let user_id: WireID?
+    let illust_type: Int?
     let url: URL?
     let illust_page_count: String?
 
@@ -204,16 +239,22 @@ struct WebRanking: Decodable {
       return Artwork(
         id: illust_id, title: title, creator: user_name, thumbnail: thumbnail,
         pages: [], pageCount: illust_page_count.flatMap(Int.init) ?? 1,
-        caption: "", tags: [], isBookmarked: false)
+        caption: "", tags: [], isBookmarked: false, kind: ArtworkKind(webType: illust_type),
+        creatorID: user_id?.value, series: nil)
     }
 
-    enum CodingKeys: String, CodingKey { case illust_id, title, user_name, url, illust_page_count }
+    enum CodingKeys: String, CodingKey {
+      case illust_id, title, user_name, user_id, illust_type, url, illust_page_count
+    }
 
     init(from decoder: Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
       illust_id = try container.decode(Int64.self, forKey: .illust_id)
       title = try container.decode(String.self, forKey: .title)
       user_name = try container.decode(String.self, forKey: .user_name)
+      user_id = try container.decodeIfPresent(WireID.self, forKey: .user_id)
+      illust_type = (try? container.decode(WireID.self, forKey: .illust_type))
+        .flatMap { Int(exactly: $0.value) }
       url = try container.decodeIfPresent(URL.self, forKey: .url)
       illust_page_count =
         (try? container.decode(String.self, forKey: .illust_page_count))
@@ -261,6 +302,8 @@ struct WebDetail: Decodable {
 
   let illustTitle: String
   let userName: String?
+  let userId: WireID?
+  let illustType: Int?
   let description: String?
   let pageCount: Int?
   let xRestrict: Int?
@@ -278,6 +321,7 @@ struct WebDetail: Decodable {
       id: id, title: illustTitle, creator: userName ?? "", thumbnail: page.image,
       pages: [page], pageCount: max(1, pageCount ?? 1),
       caption: description ?? "", tags: tags?.tags.map(\.tag) ?? [],
-      isBookmarked: false)
+      isBookmarked: false, kind: ArtworkKind(webType: illustType),
+      creatorID: userId?.value, series: nil)
   }
 }

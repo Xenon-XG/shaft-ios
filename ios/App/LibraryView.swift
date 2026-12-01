@@ -51,6 +51,12 @@ struct LibraryView: View {
           Label("Pixiv 收藏", systemImage: "bookmark")
             .frame(minHeight: 48)
         }
+        NavigationLink {
+          WatchlistView()
+        } label: {
+          Label("追更", systemImage: "bell")
+            .frame(minHeight: 48)
+        }
         Button("退出登录", role: .destructive) { confirmSignOut = true }
           .frame(minHeight: 48)
       } else if session.signingIn {

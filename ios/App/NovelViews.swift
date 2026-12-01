@@ -5,7 +5,6 @@ import UniformTypeIdentifiers
 enum NovelRoute: Hashable {
   case detail(Novel)
   case id(Int64)
-  case series(NovelSeries)
   case reader(Novel)
   case stored(NovelShelfEntry)
 }
@@ -14,6 +13,7 @@ struct NovelsView: View {
   @Environment(SessionStore.self) private var session
   @State private var section: Section = .recommended
   @State private var ranking = Ranking.daily
+  @State private var rankingDate: Date?
   @State private var input = ""
   @State private var keyword = ""
   @State private var directID: Int64?
@@ -47,15 +47,7 @@ struct NovelsView: View {
           .frame(maxHeight: .infinity)
         } else {
           if section == .ranking {
-            Picker("排行周期", selection: $ranking) {
-              Text("日榜").tag(Ranking.daily)
-              Text("周榜").tag(Ranking.weekly)
-              Text("月榜").tag(Ranking.monthly)
-            }
-            .pickerStyle(.segmented)
-            .frame(minHeight: 48)
-            .padding(.horizontal, 20)
-            .frame(maxWidth: 720)
+            RankingControls(mode: $ranking, date: $rankingDate)
           }
           NovelFeedView(feed: selectedFeed, emptyMessage: "这里暂时没有小说。")
         }
@@ -93,7 +85,7 @@ struct NovelsView: View {
     switch section {
     case .recommended: .recommendations
     case .latest: .latest
-    case .ranking: .ranking(ranking)
+    case .ranking: .ranking(ranking, date: rankingDate.map(rankingDay))
     }
   }
 }
@@ -109,13 +101,21 @@ struct NovelFeedView: View {
       feed: feed, emptyMessage: emptyMessage, contentRevision: contentRevision,
       loadPage: session.client.novels
     ) { novels in
-      LazyVStack(spacing: 12) {
-        ForEach(novels) { novel in
-          NavigationLink(value: NovelRoute.detail(novel)) {
-            NovelCard(novel: novel)
-          }
-          .buttonStyle(.plain)
+      NovelList(novels: novels)
+    }
+  }
+}
+
+struct NovelList: View {
+  let novels: [Novel]
+
+  var body: some View {
+    LazyVStack(spacing: 12) {
+      ForEach(novels) { novel in
+        NavigationLink(value: NovelRoute.detail(novel)) {
+          NovelCard(novel: novel)
         }
+        .buttonStyle(.plain)
       }
     }
   }
@@ -190,7 +190,7 @@ struct NovelDetailView: View {
               .foregroundStyle(ShaftTheme.muted)
           }
           if let series = novel.series {
-            NavigationLink(value: NovelRoute.series(series)) {
+            NavigationLink(value: SeriesRoute(kind: .novel, series: series)) {
               Label(series.title, systemImage: "list.bullet")
                 .frame(minHeight: 48)
             }
@@ -310,22 +310,6 @@ struct NovelDetailView: View {
     } catch {
       if session.revision == revision { actionError = error.localizedDescription }
     }
-  }
-}
-
-struct NovelSeriesView: View {
-  let series: NovelSeries
-
-  var body: some View {
-    NovelFeedView(feed: .series(series), emptyMessage: "该系列暂时没有可读章节。")
-      .navigationTitle(series.title)
-      .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          ShareLink(item: series.pixivURL) {
-            Label("分享系列", systemImage: "square.and.arrow.up")
-          }
-        }
-      }
   }
 }
 

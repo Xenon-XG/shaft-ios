@@ -8,7 +8,7 @@ public struct Novel: Codable, Hashable, Identifiable, Sendable {
   public let caption: String
   public let tags: [String]
   public let textLength: Int?
-  public let series: NovelSeries?
+  public let series: WorkSeries?
   public let isBookmarked: Bool
 
   public var pixivURL: URL { Self.pixivURL(id: id) }
@@ -32,30 +32,13 @@ public struct Novel: Codable, Hashable, Identifiable, Sendable {
   }
 }
 
-public struct NovelSeries: Codable, Hashable, Identifiable, Sendable {
-  public let id: Int64
-  public let title: String
-
-  private enum CodingKeys: String, CodingKey { case id, title }
-
-  public init(from decoder: Decoder) throws {
-    let values = try decoder.container(keyedBy: CodingKeys.self)
-    id = try values.decodeIfPresent(WireID.self, forKey: .id)?.value ?? 0
-    title = try values.decodeIfPresent(String.self, forKey: .title) ?? ""
-  }
-
-  public var pixivURL: URL {
-    PixivClient.url("www.pixiv.net", path: "/novel/series/\(id)")
-  }
-}
-
 public enum NovelFeed: Hashable, Sendable {
   case recommendations
   case latest
-  case ranking(Ranking)
+  case ranking(Ranking, date: String? = nil)
   case search(String)
   case bookmarks(userID: Int64, isPrivate: Bool)
-  case series(NovelSeries)
+  case series(WorkSeries)
 }
 
 public struct NovelDocument: Codable, Sendable {
@@ -109,7 +92,7 @@ struct AppNovel: Decodable {
   let caption: String?
   let tags: [Tag]?
   let text_length: Int?
-  let series: NovelSeries?
+  let series: WorkSeries?
   let visible: Bool?
   let x_restrict: Int?
   let is_x_restricted: Bool?

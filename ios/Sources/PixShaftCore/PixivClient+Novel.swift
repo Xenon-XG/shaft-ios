@@ -10,6 +10,9 @@ extension PixivClient {
       }
       throw PixivError.authenticationRequired
     }
+    if case .series(let series) = feed {
+      return try await novelSeries(series, cursor: cursor, access: access).episodes
+    }
     let (path, parameters) = appNovelFeed(feed)
     let url = try appPageURL(path: path, parameters: parameters, cursor: cursor)
     let response: AppNovels = try await decode(fetch(request(url, access: access)))
@@ -57,7 +60,7 @@ extension PixivClient {
     _ = try await fetch(request)
   }
 
-  private func appNovelFeed(_ feed: NovelFeed) -> (String, [(String, String)]) {
+  func appNovelFeed(_ feed: NovelFeed) -> (String, [(String, String)]) {
     switch feed {
     case .recommendations:
       return (
@@ -69,8 +72,8 @@ extension PixivClient {
       )
     case .latest:
       return ("/v1/novel/new", [("filter", "for_ios")])
-    case .ranking(let mode):
-      return ("/v1/novel/ranking", [("filter", "for_ios"), ("mode", mode.appMode)])
+    case .ranking(let mode, let date):
+      return ("/v1/novel/ranking", rankingParameters(mode: mode.appMode, date: date))
     case .search(let word):
       return (
         "/v1/search/novel",
