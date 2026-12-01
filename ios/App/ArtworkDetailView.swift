@@ -243,6 +243,9 @@ struct ArtworkDetailView: View {
         }
       }
       if session.user != nil {
+        BookmarkEditorButton(content: .artwork, id: item.id, workTags: item.tags) {
+          isBookmarked = true
+        }
         NavigationLink(value: CommentRoute(work: .illustration(item.id))) {
           Label("作品评论", systemImage: "bubble.left")
             .frame(minHeight: 48)

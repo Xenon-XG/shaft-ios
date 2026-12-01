@@ -145,6 +145,8 @@ private struct BookmarksView: View {
   let userID: Int64
   @State private var isPrivate = true
   @State private var showsNovels = false
+  @State private var tag: String?
+  @State private var pickingTag = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -165,14 +167,20 @@ private struct BookmarksView: View {
         .frame(minHeight: 48)
         .padding(.horizontal, 20)
         .frame(maxWidth: 720)
+        Button {
+          pickingTag = true
+        } label: {
+          Label(tag == "未分類" ? "未分类" : (tag ?? "全部标签"), systemImage: "tag")
+            .frame(minHeight: 48)
+        }
         if showsNovels {
           NovelFeedView(
-            feed: .bookmarks(userID: userID, isPrivate: isPrivate),
+            feed: .bookmarks(userID: userID, isPrivate: isPrivate, tag: tag),
             emptyMessage: "这里暂时没有收藏的小说。",
             contentRevision: session.bookmarkRevision)
         } else {
           ArtworkFeedView(
-            feed: .bookmarks(userID: userID, isPrivate: isPrivate),
+            feed: .bookmarks(userID: userID, isPrivate: isPrivate, tag: tag),
             emptyMessage: "这里暂时没有收藏的作品。",
             contentRevision: session.bookmarkRevision)
         }
@@ -182,6 +190,13 @@ private struct BookmarksView: View {
       }
     }
     .background(ShaftTheme.background)
+    .onChange(of: isPrivate) { _, _ in tag = nil }
+    .onChange(of: showsNovels) { _, _ in tag = nil }
+    .sheet(isPresented: $pickingTag) {
+      BookmarkTagBrowser(
+        userID: userID, content: showsNovels ? .novel : .artwork,
+        visibility: isPrivate ? .privateOnly : .publicOnly, tag: $tag)
+    }
     .navigationTitle("Pixiv 收藏")
   }
 }

@@ -75,7 +75,7 @@ public enum ArtworkFeed: Hashable, Sendable {
   case latest(ArtworkCategory)
   case ranking(Ranking, category: ArtworkCategory = .illustration, date: String? = nil)
   case search(String, category: ArtworkCategory? = nil, options: SearchOptions = .init())
-  case bookmarks(userID: Int64, isPrivate: Bool)
+  case bookmarks(userID: Int64, isPrivate: Bool, tag: String? = nil)
   case creator(Int64, ArtworkCategory)
   case following(WorkVisibility)
   case related(Int64)

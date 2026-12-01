@@ -53,15 +53,12 @@ extension PixivClient {
   }
 
   public func setNovelBookmark(
-    _ bookmarked: Bool, novelID: Int64, access: PixivAccess
+    _ bookmarked: Bool, novelID: Int64, visibility: WorkVisibility = .privateOnly,
+    tags: [String] = [], access: PixivAccess
   ) async throws {
-    guard novelID > 0 else { throw PixivError.invalidURL }
-    let path = bookmarked ? "/v2/novel/bookmark/add" : "/v1/novel/bookmark/delete"
-    var parameters = [("novel_id", String(novelID))]
-    if bookmarked { parameters.append(("restrict", "private")) }
-    var request = request(Self.url(Self.appHost, path: path), access: access)
-    Self.setForm(parameters, on: &request)
-    _ = try await fetch(request)
+    try await writeBookmark(
+      bookmarked, content: .novel, id: novelID, visibility: visibility,
+      tags: tags, access: access)
   }
 
   func appNovelFeed(_ feed: NovelFeed) -> (String, [(String, String)]) {
@@ -80,14 +77,13 @@ extension PixivClient {
       return ("/v1/novel/ranking", rankingParameters(mode: mode.appMode, date: date))
     case .search(let word, let options):
       return ("/v1/search/novel", options.appParameters(word: word, novel: true))
-    case .bookmarks(let userID, let isPrivate):
-      return (
-        "/v1/user/bookmarks/novel",
-        [
-          ("filter", "for_ios"), ("user_id", String(userID)),
-          ("restrict", isPrivate ? "private" : "public"),
-        ]
-      )
+    case .bookmarks(let id, let isPrivate, let tag):
+      var parameters = [
+        ("filter", "for_ios"), ("user_id", String(id)),
+        ("restrict", isPrivate ? "private" : "public"),
+      ]
+      if let tag { parameters.append(("tag", tag)) }
+      return ("/v1/user/bookmarks/novel", parameters)
     case .series(let series):
       return ("/v2/novel/series", [("series_id", String(series.id))])
     case .creator(let id):

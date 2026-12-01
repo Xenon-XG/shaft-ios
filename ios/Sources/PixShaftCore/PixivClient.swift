@@ -146,14 +146,13 @@ public struct PixivClient: Sendable {
     return try await fetch(request)
   }
 
-  public func setBookmark(_ bookmarked: Bool, artworkID: Int64, access: PixivAccess) async throws {
-    guard artworkID > 0 else { throw PixivError.invalidURL }
-    let path = bookmarked ? "/v2/illust/bookmark/add" : "/v1/illust/bookmark/delete"
-    var parameters = [("illust_id", String(artworkID))]
-    if bookmarked { parameters.append(("restrict", "private")) }
-    var request = request(Self.url(Self.appHost, path: path), access: access)
-    Self.setForm(parameters, on: &request)
-    _ = try await fetch(request)
+  public func setBookmark(
+    _ bookmarked: Bool, artworkID: Int64, visibility: WorkVisibility = .privateOnly,
+    tags: [String] = [], access: PixivAccess
+  ) async throws {
+    try await writeBookmark(
+      bookmarked, content: .artwork, id: artworkID, visibility: visibility,
+      tags: tags, access: access)
   }
 
   public func exchange(
@@ -209,14 +208,13 @@ public struct PixivClient: Sendable {
         "/v1/search/illust",
         options.using(category: category).appParameters(word: word, novel: false)
       )
-    case .bookmarks(let id, let isPrivate):
-      return (
-        "/v1/user/bookmarks/illust",
-        [
-          ("filter", "for_ios"), ("user_id", String(id)),
-          ("restrict", isPrivate ? "private" : "public"),
-        ]
-      )
+    case .bookmarks(let id, let isPrivate, let tag):
+      var parameters = [
+        ("filter", "for_ios"), ("user_id", String(id)),
+        ("restrict", isPrivate ? "private" : "public"),
+      ]
+      if let tag { parameters.append(("tag", tag)) }
+      return ("/v1/user/bookmarks/illust", parameters)
     case .creator(let id, let category):
       return (
         "/v1/user/illusts",

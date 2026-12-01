@@ -1,6 +1,6 @@
 import Foundation
 
-public enum WorkVisibility: String, CaseIterable, Sendable {
+public enum WorkVisibility: String, Codable, CaseIterable, Sendable {
   case all
   case publicOnly = "public"
   case privateOnly = "private"

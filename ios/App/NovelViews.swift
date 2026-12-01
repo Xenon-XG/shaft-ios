@@ -333,6 +333,9 @@ struct NovelDetailView: View {
           .disabled(updatingBookmark)
         }
         if let change { ChangeIndicator(change: change) }
+        BookmarkEditorButton(content: .novel, id: id, workTags: novel.tags) {
+          bookmark = true
+        }
       }
     }
   }

@@ -12,14 +12,21 @@ public struct PendingChange: Codable, Identifiable, Equatable, Sendable {
   public let targetID: Int64
   public let enabled: Bool
   public let privately: Bool
+  public let bookmarkVisibility: WorkVisibility?
+  public let bookmarkTags: [String]?
   public fileprivate(set) var failure: String?
 
-  public init(kind: Kind, targetID: Int64, enabled: Bool, privately: Bool = false) {
+  public init(
+    kind: Kind, targetID: Int64, enabled: Bool, privately: Bool = false,
+    bookmarkVisibility: WorkVisibility? = nil, bookmarkTags: [String]? = nil
+  ) {
     id = UUID()
     self.kind = kind
     self.targetID = targetID
     self.enabled = enabled
     self.privately = privately
+    self.bookmarkVisibility = bookmarkVisibility
+    self.bookmarkTags = bookmarkTags
   }
 }
 

@@ -192,12 +192,24 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     }
   }
 
-  func setBookmark(_ enabled: Bool, artworkID: Int64) async throws {
-    try await enqueue(PendingChange(kind: .artworkBookmark, targetID: artworkID, enabled: enabled))
+  func setBookmark(
+    _ enabled: Bool, artworkID: Int64, visibility: WorkVisibility = .privateOnly,
+    tags: [String] = []
+  ) async throws {
+    try await enqueue(
+      PendingChange(
+        kind: .artworkBookmark, targetID: artworkID, enabled: enabled,
+        bookmarkVisibility: visibility, bookmarkTags: tags))
   }
 
-  func setNovelBookmark(_ enabled: Bool, novelID: Int64) async throws {
-    try await enqueue(PendingChange(kind: .novelBookmark, targetID: novelID, enabled: enabled))
+  func setNovelBookmark(
+    _ enabled: Bool, novelID: Int64, visibility: WorkVisibility = .privateOnly,
+    tags: [String] = []
+  ) async throws {
+    try await enqueue(
+      PendingChange(
+        kind: .novelBookmark, targetID: novelID, enabled: enabled,
+        bookmarkVisibility: visibility, bookmarkTags: tags))
   }
 
   func setWatching(_ enabled: Bool, series: WorkSeries, kind: SeriesKind) async throws {
@@ -301,9 +313,15 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private func transmit(_ change: PendingChange, access: PixivAccess) async throws {
     switch change.kind {
     case .artworkBookmark:
-      try await client.setBookmark(change.enabled, artworkID: change.targetID, access: access)
+      try await client.setBookmark(
+        change.enabled, artworkID: change.targetID,
+        visibility: change.bookmarkVisibility ?? .privateOnly,
+        tags: change.bookmarkTags ?? [], access: access)
     case .novelBookmark:
-      try await client.setNovelBookmark(change.enabled, novelID: change.targetID, access: access)
+      try await client.setNovelBookmark(
+        change.enabled, novelID: change.targetID,
+        visibility: change.bookmarkVisibility ?? .privateOnly,
+        tags: change.bookmarkTags ?? [], access: access)
     case .artistFollow:
       try await client.setArtistFollowed(
         change.enabled, id: change.targetID, isPrivate: change.privately, access: access)
