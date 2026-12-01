@@ -50,7 +50,9 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 
 ## 可选的 Pixiv 登录配置
 
-未配置时应用以访客模式运行。若已有获准用于 Pixiv 移动 OAuth 流程的客户端配置，在 `ios/Local.xcconfig` 写入以下本机构建设置：
+未配置时应用以访客模式运行。工作流产物支持从「设置 → Pixiv 登录配置」录入获准用于 Pixiv 移动 OAuth 的客户端 ID、密钥及哈希盐。本机配置保存在当前设备的钥匙串。切换客户端 ID 会切换账号列表，恢复相同的 ID 后可重新访问原先保存的会话。
+
+进行本机构建时，也可以在 `ios/Local.xcconfig` 写入以下设置：
 
 ```xcconfig
 PIXIV_CLIENT_ID = …
@@ -58,7 +60,7 @@ PIXIV_CLIENT_SECRET = …
 PIXIV_CLIENT_HASH_SALT = …
 ```
 
-该文件已被 Git 忽略。以上值会进入构建产物，仅适用于允许分发到移动客户端的配置。账号认证在系统浏览器会话中进行，PKCE 登录回调由应用验证，刷新令牌储存在此设备的钥匙串中。
+该文件已被 Git 忽略。写入其中的值会进入构建产物，仅适用于允许分发到移动客户端的配置。本机配置优先于构建内配置。账号认证在系统浏览器会话中进行，PKCE 登录回调由应用验证，刷新令牌储存在此设备的钥匙串中。
 
 ## 模拟器验收
 

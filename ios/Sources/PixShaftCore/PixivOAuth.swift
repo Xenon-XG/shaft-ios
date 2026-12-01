@@ -36,6 +36,46 @@ public struct PixivOAuthConfiguration: Sendable {
   }
 }
 
+public struct PixivLoginProfile: Codable, Sendable {
+  public let configuration: PixivOAuthConfiguration
+  public let hashSalt: String
+  public var clientID: String { configuration.clientID }
+
+  public init?(clientID: String, clientSecret: String, hashSalt: String) {
+    let values = [clientID, clientSecret, hashSalt].map {
+      $0.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    guard values.allSatisfy({
+      !$0.isEmpty && $0.rangeOfCharacter(from: .controlCharacters) == nil
+    }), let configuration = PixivOAuthConfiguration(clientID: values[0], clientSecret: values[1])
+    else { return nil }
+    self.configuration = configuration
+    self.hashSalt = values[2]
+  }
+
+  private enum CodingKeys: String, CodingKey { case clientID, clientSecret, hashSalt }
+
+  public init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    guard let profile = Self(
+      clientID: try values.decode(String.self, forKey: .clientID),
+      clientSecret: try values.decode(String.self, forKey: .clientSecret),
+      hashSalt: try values.decode(String.self, forKey: .hashSalt)
+    ) else {
+      throw DecodingError.dataCorrupted(
+        .init(codingPath: decoder.codingPath, debugDescription: "Invalid Pixiv login profile"))
+    }
+    self = profile
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var values = encoder.container(keyedBy: CodingKeys.self)
+    try values.encode(configuration.clientID, forKey: .clientID)
+    try values.encode(configuration.clientSecret, forKey: .clientSecret)
+    try values.encode(hashSalt, forKey: .hashSalt)
+  }
+}
+
 public enum PixivGrant: Sendable {
   case code(String, verifier: String)
   case refresh(String)

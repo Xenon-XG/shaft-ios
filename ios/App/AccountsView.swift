@@ -50,6 +50,10 @@ struct AccountsView: View {
             .disabled(session.signingIn)
         }
       }
+      Section {
+        NavigationLink("Pixiv 登录配置") { PixivLoginSettingsView() }
+          .disabled(session.signingIn)
+      }
       if let error = session.errorMessage {
         Text(error).font(.subheadline).foregroundStyle(.secondary)
       }
@@ -70,6 +74,79 @@ struct AccountsView: View {
     } message: { account in
       let name = account.name.isEmpty ? "Pixiv ID \(account.id)" : account.name
       Text("移除 \(name) 会清除此账号尚未同步的收藏和关注。")
+    }
+  }
+}
+
+struct PixivLoginSettingsView: View {
+  @Environment(SessionStore.self) private var session
+  @State private var clientID = ""
+  @State private var secret = ""
+  @State private var salt = ""
+  @State private var feedback: String?
+  @State private var confirmingRemoval = false
+
+  private var draft: PixivLoginProfile? {
+    PixivLoginProfile(clientID: clientID, clientSecret: secret, hashSalt: salt)
+  }
+
+  var body: some View {
+    Form {
+      Section {
+        LabeledContent("当前方式", value: session.loginSource.rawValue)
+        if session.canSignIn {
+          Button(session.user == nil ? "登录 Pixiv" : "添加 Pixiv 账号") {
+            Task { await session.signIn() }
+          }
+        }
+        if session.signingIn { ProgressView("正在登录…") }
+        if let error = session.errorMessage {
+          Text(error).font(.footnote).foregroundStyle(.secondary)
+        }
+      }
+      Section {
+        TextField("客户端 ID", text: $clientID)
+        SecureField("客户端密钥", text: $secret)
+        SecureField("客户端哈希盐", text: $salt)
+        Button("保存本机配置") {
+          if let draft { save(draft) }
+        }
+        .disabled(draft == nil)
+        if session.loginSource == .device {
+          Button("移除本机配置", role: .destructive) { confirmingRemoval = true }
+        }
+      } header: {
+        Text("本机客户端配置")
+      } footer: {
+        Text("填写获准用于 Pixiv 移动 OAuth 的配置。配置保存在此设备的钥匙串，已登录账号按客户端 ID 保存。")
+      }
+      .textInputAutocapitalization(.never)
+      .autocorrectionDisabled()
+    }
+    .disabled(session.signingIn)
+    .navigationTitle("Pixiv 登录配置")
+    .confirmationDialog("移除本机登录配置？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+      Button("移除", role: .destructive) { save(nil) }
+    } message: {
+      Text("应用会恢复构建内的配置或进入访客模式。原账号资料仍保存在对应客户端 ID 下。")
+    }
+    .alert(
+      "Pixiv 登录配置",
+      isPresented: Binding(get: { feedback != nil }, set: { if !$0 { feedback = nil } })
+    ) {
+      Button("好", role: .cancel) { feedback = nil }
+    } message: { Text(feedback ?? "") }
+  }
+
+  private func save(_ profile: PixivLoginProfile?) {
+    do {
+      try session.setDeviceLoginProfile(profile)
+      clientID = ""
+      secret = ""
+      salt = ""
+      feedback = profile == nil ? "已移除本机配置。" : "本机登录配置已保存。"
+    } catch {
+      feedback = error.localizedDescription
     }
   }
 }

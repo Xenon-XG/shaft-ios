@@ -23,6 +23,13 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private(set) var followRevision = 0
   private(set) var signingIn = false
   private(set) var errorMessage: String?
+  private(set) var loginSource = LoginSource.guest
+
+  enum LoginSource: String {
+    case guest = "访客模式"
+    case bundled = "构建内配置"
+    case device = "本机配置"
+  }
 
   @ObservationIgnored private let changes = PendingChanges(
     directory: URL.applicationSupportDirectory.appending(
@@ -30,9 +37,9 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   @ObservationIgnored private var syncTask: Task<Void, Never>?
   @ObservationIgnored private var rescanChanges = false
 
-  @ObservationIgnored private let configuration: PixivOAuthConfiguration?
-  @ObservationIgnored private let hashSalt: String
-  @ObservationIgnored private var vault = SessionVault()
+  @ObservationIgnored private let bundledProfile: PixivLoginProfile?
+  @ObservationIgnored private var loginProfile: PixivLoginProfile?
+  @ObservationIgnored private var vault = PixivSessionVault()
   @ObservationIgnored private var vaultLoaded = false
   @ObservationIgnored private var accessToken: String?
   @ObservationIgnored private var expiration = Date.distantPast
@@ -41,7 +48,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   @ObservationIgnored private var loginCallback: (UUID, CheckedContinuation<URL, Error>)?
   @ObservationIgnored private weak var presentationWindow: UIWindow?
 
-  var canSignIn: Bool { configuration != nil }
+  var canSignIn: Bool { loginSource != .guest }
 
   init(bundle: Bundle = .main) {
     func value(_ key: String) -> String {
@@ -49,25 +56,39 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
         .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    hashSalt = value("PixivClientHashSalt")
-    configuration =
-      hashSalt.isEmpty
-      ? nil
-      : PixivOAuthConfiguration(
-        clientID: value("PixivClientID"), clientSecret: value("PixivClientSecret")
-      )
+    bundledProfile = PixivLoginProfile(
+      clientID: value("PixivClientID"), clientSecret: value("PixivClientSecret"),
+      hashSalt: value("PixivClientHashSalt"))
     super.init()
-    if configuration != nil {
-      do {
-        try loadVault()
-      } catch {
-        errorMessage = error.localizedDescription
+    do {
+      if let data = try SessionKeychain.data(for: "pixiv-login-profile-v1") {
+        loginProfile = try JSONDecoder().decode(PixivLoginProfile.self, from: data)
+        loginSource = .device
+      } else if let bundledProfile {
+        loginProfile = bundledProfile
+        loginSource = .bundled
       }
+      if loginProfile != nil { try loadVault() }
+    } catch {
+      errorMessage = error.localizedDescription
     }
   }
 
+  func setDeviceLoginProfile(_ profile: PixivLoginProfile?) throws {
+    guard !signingIn else { throw SignInError.loginInProgress }
+    let next = profile ?? bundledProfile
+    let accounts = try readVault(for: next)
+    let data = try profile.map { try JSONEncoder().encode($0) }
+    try SessionKeychain.write(data, for: "pixiv-login-profile-v1")
+    loginProfile = next
+    loginSource = profile != nil ? .device : (next != nil ? .bundled : .guest)
+    apply(accounts)
+    resetAccess()
+    errorMessage = nil
+  }
+
   func signIn() async {
-    guard let configuration, !signingIn else { return }
+    guard let profile = loginProfile, !signingIn else { return }
     signingIn = true
     errorMessage = nil
     defer { signingIn = false }
@@ -76,13 +97,13 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
       let verifier = try Self.makeVerifier()
       let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
       let redirect = try await authorize(
-        at: configuration.loginURL(challenge: challenge), ephemeral: !accounts.isEmpty)
+        at: profile.configuration.loginURL(challenge: challenge), ephemeral: !accounts.isEmpty)
       guard let code = PixivOAuthConfiguration.authorizationCode(from: redirect) else {
         throw PixivError.loginRejected
       }
-      let tokens = try await exchange(.code(code, verifier: verifier), using: configuration)
-      guard let profile = tokens.user, profile.id > 0 else { throw PixivError.unexpectedResponse }
-      try save(tokens, user: profile, activate: true)
+      let tokens = try await exchange(.code(code, verifier: verifier), using: profile)
+      guard let user = tokens.user, user.id > 0 else { throw PixivError.unexpectedResponse }
+      try save(tokens, user: user, activate: true)
     } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
       return
     } catch {
@@ -131,16 +152,29 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     }
   }
 
-  private func commit(_ changes: SessionVault) throws {
-    try changes.write()
+  private func commit(_ changes: PixivSessionVault) throws {
+    guard let loginProfile else { throw PixivError.authenticationRequired }
+    try SessionKeychain.write(JSONEncoder().encode(changes), for: Self.vaultKey(loginProfile.clientID))
     apply(changes)
   }
 
   private func loadVault() throws {
-    apply(try SessionVault.read())
+    apply(try readVault(for: loginProfile))
   }
 
-  private func apply(_ changes: SessionVault) {
+  private func readVault(for profile: PixivLoginProfile?) throws -> PixivSessionVault {
+    guard let profile else { return PixivSessionVault() }
+    return try PixivSessionVault.restore(
+      for: Self.vaultKey(profile.clientID), canMigrateLegacy: profile.clientID == bundledProfile?.clientID,
+      read: SessionKeychain.data(for:), write: SessionKeychain.write(_:for:))
+  }
+
+  private static func vaultKey(_ clientID: String) -> String {
+    "pixiv-sessions-v3-" + SHA256.hash(data: Data(clientID.utf8))
+      .map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func apply(_ changes: PixivSessionVault) {
     vault = changes
     vaultLoaded = true
     accounts = changes.sessions.map(\.user)
@@ -165,7 +199,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     _ operation: (PixivAccess?) async throws -> Value
   ) async throws -> Value {
     let currentRevision = revision
-    guard vault.activeSession != nil else {
+    guard let loginProfile, vault.activeSession != nil else {
       let result = try await operation(nil)
       try Task.checkCancellation()
       guard revision == currentRevision else { throw CancellationError() }
@@ -175,7 +209,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     try Task.checkCancellation()
     guard revision == currentRevision else { throw CancellationError() }
     do {
-      let result = try await operation(access(token))
+      let result = try await operation(access(token, salt: loginProfile.hashSalt))
       try Task.checkCancellation()
       guard revision == currentRevision else { throw CancellationError() }
       return result
@@ -186,7 +220,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
       let renewed = try await self.token()
       try Task.checkCancellation()
       guard revision == currentRevision else { throw CancellationError() }
-      let result = try await operation(access(renewed))
+      let result = try await operation(access(renewed, salt: loginProfile.hashSalt))
       try Task.checkCancellation()
       guard revision == currentRevision else { throw CancellationError() }
       return result
@@ -357,7 +391,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private func token() async throws -> String {
     if let accessToken, expiration.timeIntervalSinceNow > 30 { return accessToken }
     if let refreshTask { return try await refreshTask.value }
-    guard let configuration, let savedSession = vault.activeSession else {
+    guard let profile = loginProfile, let savedSession = vault.activeSession else {
       throw PixivError.authenticationRequired
     }
     let currentRevision = revision
@@ -367,7 +401,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
       }
 
       do {
-        let tokens = try await exchange(.refresh(savedSession.refreshToken), using: configuration)
+        let tokens = try await exchange(.refresh(savedSession.refreshToken), using: profile)
         try Task.checkCancellation()
         guard revision == currentRevision else { throw CancellationError() }
         if let profile = tokens.user, profile.id != savedSession.user.id {
@@ -390,7 +424,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     _ tokens: PixivTokens, user: PixivTokens.User, activate: Bool = false
   ) throws {
     var updated = vault
-    let record = StoredSession(refreshToken: tokens.refreshToken, user: user)
+    let record = PixivSessionVault.Session(refreshToken: tokens.refreshToken, user: user)
     if let index = updated.sessions.firstIndex(where: { $0.user.id == user.id }) {
       updated.sessions[index] = record
     } else {
@@ -404,18 +438,19 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   }
 
   private func exchange(
-    _ grant: PixivGrant, using configuration: PixivOAuthConfiguration
+    _ grant: PixivGrant, using profile: PixivLoginProfile
   ) async throws -> PixivTokens {
-    let stamp = access("")
+    try Task.checkCancellation()
+    let stamp = access("", salt: profile.hashSalt)
     return try await client.exchange(
-      grant, configuration: configuration,
+      grant, configuration: profile.configuration,
       clientTime: stamp.clientTime, clientHash: stamp.clientHash)
   }
 
-  private func access(_ token: String) -> PixivAccess {
+  private func access(_ token: String, salt: String) -> PixivAccess {
     let time = ISO8601DateFormatter().string(from: Date())
     // Pixiv's existing request format uses MD5 here. PKCE uses SHA-256.
-    let hash = Insecure.MD5.hash(data: Data((time + hashSalt).utf8))
+    let hash = Insecure.MD5.hash(data: Data((time + salt).utf8))
       .map { String(format: "%02x", $0) }.joined()
     return PixivAccess(token: token, clientTime: time, clientHash: hash)
   }
@@ -486,50 +521,26 @@ private enum SignInError: LocalizedError {
   case presentationFailed
   case randomFailed
   case keychain
+  case loginInProgress
 
   var errorDescription: String? {
     switch self {
     case .presentationFailed: "无法打开 Pixiv 登录窗口。"
     case .randomFailed: "无法启动安全登录会话。"
     case .keychain: "无法访问此设备的钥匙串。"
+    case .loginInProgress: "请先完成或取消当前登录。"
     }
   }
 }
 
-private struct StoredSession: Codable {
-  let refreshToken: String
-  let user: PixivTokens.User
-}
-
-private struct SessionVault: Codable {
-  private static let currentKey = "pixiv-sessions-v2"
-  private static let legacyKey = "pixiv-session"
-
-  var sessions: [StoredSession] = []
-  var activeID: Int64?
-
-  var activeSession: StoredSession? {
-    sessions.first { $0.user.id == activeID }
-  }
-
-  static func read() throws -> Self {
-    let decoder = JSONDecoder()
-    if let saved = try data(for: currentKey) {
-      return try decoder.decode(Self.self, from: saved)
+private enum SessionKeychain {
+  static func write(_ data: Data?, for key: String) throws {
+    let attributes = query(key)
+    guard let data else {
+      let status = SecItemDelete(attributes as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else { throw SignInError.keychain }
+      return
     }
-    if let legacy = try data(for: legacyKey) {
-      let record = try decoder.decode(StoredSession.self, from: legacy)
-      let imported = Self(sessions: [record], activeID: record.user.id)
-      try imported.write()
-      SecItemDelete(query(legacyKey) as CFDictionary)
-      return imported
-    }
-    return Self()
-  }
-
-  func write() throws {
-    let data = try JSONEncoder().encode(self)
-    let attributes = Self.query(Self.currentKey)
     let update = [kSecValueData as String: data]
     let status = SecItemUpdate(attributes as CFDictionary, update as CFDictionary)
     if status == errSecItemNotFound {
@@ -544,7 +555,7 @@ private struct SessionVault: Codable {
     }
   }
 
-  private static func data(for key: String) throws -> Data? {
+  static func data(for key: String) throws -> Data? {
     var lookup = query(key)
     lookup[kSecReturnData as String] = true
     lookup[kSecMatchLimit as String] = kSecMatchLimitOne

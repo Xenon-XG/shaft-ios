@@ -14,6 +14,9 @@ struct SettingsView: View {
     @Bindable var preferences = preferences
     @Bindable var downloads = downloads
     Form {
+      Section("账号") {
+        NavigationLink("Pixiv 登录配置") { PixivLoginSettingsView() }
+      }
       Section("外观") {
         Picker("界面", selection: $preferences.appearance) {
           ForEach(AppAppearance.allCases) { appearance in

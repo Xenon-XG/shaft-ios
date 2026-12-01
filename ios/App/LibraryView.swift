@@ -137,9 +137,12 @@ struct LibraryView: View {
         }
         .buttonStyle(ShaftPrimaryButton())
       } else {
-        Text("此构建未配置 Pixiv 登录。你仍可浏览公开作品。")
-          .font(.subheadline)
-          .foregroundStyle(ShaftTheme.muted)
+        NavigationLink {
+          PixivLoginSettingsView()
+        } label: {
+          Label("配置 Pixiv 登录", systemImage: "person.crop.circle.badge.plus")
+            .frame(minHeight: 48)
+        }
       }
       if let error = session.errorMessage {
         Text(error)
