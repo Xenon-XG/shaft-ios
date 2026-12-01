@@ -423,7 +423,8 @@ struct NovelDetailView: View {
 
   private func visit(_ novel: Novel) async {
     await history.visit(
-      HistoryEntry(kind: .novel, targetID: novel.id, title: novel.title, thumbnail: novel.cover))
+      HistoryEntry(kind: .novel, targetID: novel.id, title: novel.title, thumbnail: novel.cover),
+      accountID: session.user?.id)
   }
 
   private func updateBookmark(_ enabled: Bool) async {

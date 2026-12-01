@@ -337,7 +337,9 @@ struct ArtworkDetailView: View {
 
   private func visit(_ item: Artwork) async {
     await history.visit(
-      HistoryEntry(kind: .artwork, targetID: item.id, title: item.title, thumbnail: item.thumbnail))
+      HistoryEntry(
+        kind: .artwork, targetID: item.id, title: item.title,
+        thumbnail: item.thumbnail, artworkKind: item.kind), accountID: session.user?.id)
   }
 
   private func setBookmark(_ enabled: Bool) async {
@@ -615,8 +617,9 @@ private struct ArtworkViewer: View {
         showingContents = false
         await history.visit(
           HistoryEntry(
-            kind: .artwork, targetID: chapter.id, title: chapter.title, thumbnail: chapter.thumbnail
-          ))
+            kind: .artwork, targetID: chapter.id, title: chapter.title,
+            thumbnail: chapter.thumbnail, artworkKind: .manga
+          ), accountID: session.user?.id)
       } catch {
         if !Task.isCancelled { chapterError = error.localizedDescription }
       }

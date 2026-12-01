@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 @MainActor
 @Observable
 final class HistoryStore {
+  let cloud = CloudHistoryStore()
   private let history = BrowsingHistory(
     file: URL.applicationSupportDirectory.appending(path: "PixShaft/History.json"))
   private(set) var entries: [HistoryEntry] = []
@@ -14,10 +15,13 @@ final class HistoryStore {
     await update { try await history.entries() }
   }
 
-  func visit(_ entry: HistoryEntry) async {
+  func visit(_ entry: HistoryEntry, accountID: Int64?) async {
     guard UserDefaults.standard.object(forKey: "recordBrowsingHistory.v1") as? Bool ?? true
     else { return }
-    await update { try await history.record(entry) }
+    let scope = cloud.revision
+    if await update({ try await history.record(entry) }), let accountID {
+      await cloud.enqueue(entry, owner: accountID, scope: scope)
+    }
   }
 
   func remove(_ id: String) async {
@@ -48,12 +52,15 @@ final class HistoryStore {
     }
   }
 
-  private func update(_ operation: () async throws -> [HistoryEntry]) async {
+  @discardableResult
+  private func update(_ operation: () async throws -> [HistoryEntry]) async -> Bool {
     do {
       entries = try await operation()
       error = nil
+      return true
     } catch {
       self.error = error.localizedDescription
+      return false
     }
   }
 }
@@ -83,21 +90,7 @@ struct BrowsingHistoryView: View {
       }
       ForEach(results) { item in
         NavigationLink(value: item.link) {
-          HStack(spacing: 12) {
-            if let cover = item.thumbnail {
-              PixivImage(url: cover, maxPixels: 132, label: "", contentMode: .fill)
-                .frame(width: 46, height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 5) {
-              Text(item.title).font(.subheadline)
-              Text(item.date.formatted(date: .abbreviated, time: .shortened))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-          }
-          .frame(minHeight: 48)
+          HistoryEntryRow(entry: item)
         }
         .swipeActions(allowsFullSwipe: false) {
           Button("删除", role: .destructive) { Task { await store.remove(item.id) } }
@@ -110,6 +103,13 @@ struct BrowsingHistoryView: View {
     .navigationTitle("浏览记录")
     .task { await store.reload() }
     .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        NavigationLink {
+          ShaftCloudHistoryView()
+        } label: {
+          Label("云端浏览记录", systemImage: "cloud")
+        }
+      }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
           Button("导入 JSON 备份") { importing = true }
@@ -151,5 +151,28 @@ struct BrowsingHistoryView: View {
         failure = error.localizedDescription
       }
     }
+  }
+}
+
+struct HistoryEntryRow: View {
+  let entry: HistoryEntry
+
+  var body: some View {
+    HStack(spacing: 12) {
+      if let cover = entry.thumbnail {
+        PixivImage(url: cover, maxPixels: 132, label: "", contentMode: .fill)
+          .frame(width: 46, height: 46)
+          .clipShape(RoundedRectangle(cornerRadius: 8))
+          .accessibilityHidden(true)
+      }
+      VStack(alignment: .leading, spacing: 5) {
+        Text(entry.title).font(.subheadline)
+        Text(entry.date.formatted(date: .abbreviated, time: .shortened))
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+    }
+    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+    .contentShape(Rectangle())
   }
 }

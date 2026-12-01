@@ -101,6 +101,7 @@ public enum PageCursor: Hashable, Sendable {
   case app(URL)
   case web(Int)
   case shaft(URL)
+  case history(Int64, ShaftHistoryQuery, String)
 }
 
 extension URL {

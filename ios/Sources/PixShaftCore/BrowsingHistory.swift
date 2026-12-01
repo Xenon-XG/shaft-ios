@@ -10,6 +10,7 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
   public let title: String
   public let thumbnail: URL?
   public let date: Date
+  public let artworkKind: ArtworkKind?
 
   public var id: String { "\(kind.rawValue)-\(targetID)" }
 
@@ -21,12 +22,16 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     }
   }
 
-  public init(kind: Kind, targetID: Int64, title: String, thumbnail: URL?, date: Date = .now) {
+  public init(
+    kind: Kind, targetID: Int64, title: String, thumbnail: URL?, date: Date = .now,
+    artworkKind: ArtworkKind? = nil
+  ) {
     self.kind = kind
     self.targetID = targetID
     self.title = title
     self.thumbnail = thumbnail?.pixivDisplayImage
     self.date = date
+    self.artworkKind = kind == .artwork ? artworkKind : nil
   }
 }
 
@@ -55,6 +60,13 @@ public actor BrowsingHistory {
 
   public func clear() throws -> [HistoryEntry] {
     try persist([])
+  }
+
+  public func acknowledge(_ uploaded: [HistoryEntry]) throws {
+    let sent = Dictionary(uploaded.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    let pending = try entries()
+    let remaining = pending.filter { sent[$0.id] != $0 }
+    if remaining.count != pending.count { _ = try persist(remaining) }
   }
 
   public func export() throws -> Data {
@@ -97,7 +109,7 @@ public actor BrowsingHistory {
       if let prior = records[entry.id], prior.date > entry.date { continue }
       records[entry.id] = HistoryEntry(
         kind: entry.kind, targetID: entry.targetID, title: entry.title,
-        thumbnail: entry.thumbnail, date: entry.date)
+        thumbnail: entry.thumbnail, date: entry.date, artworkKind: entry.artworkKind)
     }
     return records.values.sorted {
       if $0.date != $1.date { return $0.date > $1.date }

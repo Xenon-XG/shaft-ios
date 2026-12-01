@@ -242,7 +242,7 @@ struct ArtistProfileView: View {
       await history.visit(
         HistoryEntry(
           kind: .artist, targetID: info.artist.id,
-          title: info.artist.name, thumbnail: info.artist.avatar))
+          title: info.artist.name, thumbnail: info.artist.avatar), accountID: session.user?.id)
     } catch {
       if !Task.isCancelled && session.revision == revision {
         self.error = error.localizedDescription

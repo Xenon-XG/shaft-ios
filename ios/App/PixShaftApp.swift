@@ -79,11 +79,15 @@ struct PixShaftApp: App {
         await downloads.start()
       }
       .onChange(of: preferences.imageRoute) { _, route in downloads.imageRoute = route }
+      .onChange(of: session.revision, initial: true) { _, _ in
+        backups.history.cloud.selectAccount(session.user?.id)
+      }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { preferences.lockWhenBackgrounded() }
         if phase == .active {
           backups.searches.loadIfNeeded()
           session.startChangeSync()
+          backups.history.cloud.schedule()
           backups.schedule()
         }
       }
