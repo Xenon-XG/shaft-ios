@@ -222,3 +222,34 @@ private func partialResponse(
   #expect(String(decoding: caption, as: UTF8.self).contains("First\nSecond & third"))
   #expect(try await ledger.files(for: plan.id) == originals)
 }
+
+@Test func aria2ReceivesExplicitJobsWithASecretAndThePixivImageReferer() async throws {
+  let plan = try downloadPlan()
+  let job = try #require(plan.aria2Jobs(template: "{id}-p{page}").first)
+  let transport = PixivClient { request in
+    let endpoint = try #require(request.url)
+    #expect(endpoint.absoluteString == "https://nas.example.test:6800/jsonrpc")
+    #expect(request.httpMethod == "POST")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    let data = try #require(request.httpBody)
+    let rpc = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(rpc["method"] as? String == "aria2.addUri")
+    let id = try #require(rpc["id"] as? String)
+    let values = try #require(rpc["params"] as? [Any])
+    #expect(values.count == 3)
+    #expect(values.first as? String == "token:example-token")
+    #expect(values.dropFirst().first as? [String] == ["https://i.pixiv.re/raw1.jpg"])
+    let options = try #require(values.last as? [String: Any])
+    #expect(options["out"] as? String == "24-p1.jpg")
+    #expect(options["header"] as? [String] == ["Referer: https://www.pixiv.net/"])
+    let response = try #require(
+      HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil))
+    let result = try JSONSerialization.data(withJSONObject: ["id": id, "result": "a1234"])
+    return (result, response)
+  }
+  let client = try #require(
+    Aria2Client(endpoint: "https://nas.example.test:6800/", client: transport))
+  #expect(try await client.enqueue(job, token: "example-token", imageRoute: .pixivRe) == "a1234")
+  #expect(Aria2Client(endpoint: "http://nas.local:6800") != nil)
+  #expect(Aria2Client(endpoint: "http://nas.example.test:6800") == nil)
+}

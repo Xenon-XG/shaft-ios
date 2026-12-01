@@ -26,7 +26,7 @@ public struct ArtworkDownload: Codable, Identifiable, Sendable {
   public let title: String
   public let creator: String
   public let caption: String?
-  fileprivate let originals: [URL]
+  let originals: [URL]
   public fileprivate(set) var status: Status
   public fileprivate(set) var completedPages: Int
   public fileprivate(set) var failure: String?

@@ -36,9 +36,16 @@ struct DownloadsView: View {
     .background(ShaftTheme.background)
     .navigationTitle("下载")
     .toolbar {
-      if store.downloads.contains(where: { $0.status == .complete }) {
+      if !store.downloads.isEmpty {
         ToolbarItem(placement: .topBarTrailing) {
-          NavigationLink("批量导出") { DownloadExportView() }
+          Menu {
+            NavigationLink("发送到 aria2") { Aria2View() }
+            if store.downloads.contains(where: { $0.status == .complete }) {
+              NavigationLink("批量导出") { DownloadExportView() }
+            }
+          } label: {
+            Label("下载选项", systemImage: "ellipsis.circle")
+          }
         }
       }
     }

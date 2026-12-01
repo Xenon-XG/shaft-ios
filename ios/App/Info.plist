@@ -36,6 +36,13 @@
     <true/>
     <key>NSFaceIDUsageDescription</key>
     <string>用于验证设备身份并解锁 PixShaft。</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>用于连接你指定的局域网 aria2 下载服务。</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>PixivClientID</key>
     <string>$(PIXIV_CLIENT_ID)</string>
     <key>PixivClientSecret</key>
