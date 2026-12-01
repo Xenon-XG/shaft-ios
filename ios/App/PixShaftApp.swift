@@ -9,6 +9,7 @@ struct PixShaftApp: App {
   @State private var session = SessionStore()
   @State private var library = LibraryStore()
   @State private var novelLibrary = NovelLibraryStore()
+  @State private var readingStatistics = ReadingStatisticsStore()
   @State private var downloads = DownloadStore()
   @State private var synonyms = TagSynonymStore()
   @State private var link: PixivWorkLink?
@@ -62,6 +63,7 @@ struct PixShaftApp: App {
       .environment(library)
       .environment(backups.history)
       .environment(novelLibrary)
+      .environment(readingStatistics)
       .environment(downloads)
       .environment(backups.searches)
       .environment(backups.artists)

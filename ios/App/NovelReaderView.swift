@@ -185,6 +185,15 @@ struct NovelReaderView: View {
       }
     }
     .task(id: LoadKey(session: session.revision, retry: retry)) { await load() }
+    .modifier(RecordReadingStatistics(point: readingPoint))
+  }
+
+  private var readingPoint: ReadingPoint? {
+    guard panel == nil, !isExporting, document != nil,
+      let index = position ?? blocks.first?.id else { return nil }
+    return ReadingPoint(
+      key: source.key, kind: .novel, pixivID: source.pixivID, title: source.title,
+      position: index, count: blocks.count)
   }
 
   private var readingContent: some View {

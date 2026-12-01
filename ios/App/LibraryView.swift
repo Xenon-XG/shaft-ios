@@ -29,6 +29,12 @@ struct LibraryView: View {
             .frame(minHeight: 48)
         }
         NavigationLink {
+          ReadingStatisticsView()
+        } label: {
+          Label("阅读统计", systemImage: "chart.bar")
+            .frame(minHeight: 48)
+        }
+        NavigationLink {
           PinnedContentView()
         } label: {
           Label("我置顶的内容", systemImage: "pin")

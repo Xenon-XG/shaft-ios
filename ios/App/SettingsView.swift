@@ -44,7 +44,7 @@ struct SettingsView: View {
         NavigationLink("备份与恢复") { BackupSettingsView() }
       }
       Section("内容") {
-        Toggle("记录浏览历史", isOn: $recordHistory)
+        Toggle("记录浏览历史与阅读统计", isOn: $recordHistory)
         Picker("AI 作品", selection: $preferences.filter.aiVisibility) {
           Text("不限").tag(ContentFilter.AIVisibility.all)
           Text("隐藏 AI 作品").tag(ContentFilter.AIVisibility.exclude)

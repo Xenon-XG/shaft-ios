@@ -24,6 +24,7 @@ struct ArtworkDetailView: View {
 
   private struct OpenPage: Identifiable {
     let id: Int
+    let title: String
     let pages: [ArtworkPage]
     let isManga: Bool
     let series: WorkSeries?
@@ -80,7 +81,7 @@ struct ArtworkDetailView: View {
     }
     .fullScreenCover(item: $openingPage) { page in
       ArtworkViewer(
-        artworkID: id, pages: page.pages, firstPage: page.id, isManga: page.isManga,
+        artworkID: id, title: page.title, pages: page.pages, firstPage: page.id, isManga: page.isManga,
         series: page.series)
     }
     .fullScreenCover(item: $animationArtwork) { item in
@@ -227,7 +228,7 @@ struct ArtworkDetailView: View {
     let pages = visiblePages
     guard pages.indices.contains(index) else { return }
     openingPage = OpenPage(
-      id: index, pages: pages, isManga: item.kind == .manga, series: item.series)
+      id: index, title: item.title, pages: pages, isManga: item.kind == .manga, series: item.series)
   }
 
   private func metadata(_ item: Artwork) -> some View {
@@ -364,6 +365,7 @@ private struct ArtworkViewer: View {
   let isManga: Bool
   let series: WorkSeries?
   @State private var artworkID: Int64
+  @State private var artworkTitle: String
   @State private var pages: [ArtworkPage]
   @State private var selection: Int
   @State private var scrollPage: Int?
@@ -393,10 +395,11 @@ private struct ArtworkViewer: View {
     }
   }
 
-  init(artworkID: Int64, pages: [ArtworkPage], firstPage: Int, isManga: Bool, series: WorkSeries?) {
+  init(artworkID: Int64, title: String, pages: [ArtworkPage], firstPage: Int, isManga: Bool, series: WorkSeries?) {
     self.isManga = isManga
     self.series = series
     _artworkID = State(initialValue: artworkID)
+    _artworkTitle = State(initialValue: title)
     _pages = State(initialValue: pages)
     _selection = State(initialValue: firstPage)
     _scrollPage = State(initialValue: firstPage)
@@ -464,6 +467,14 @@ private struct ArtworkViewer: View {
       download?.cancel()
       chapterTask?.cancel()
     }
+    .modifier(RecordReadingStatistics(point: readingPoint))
+  }
+
+  private var readingPoint: ReadingPoint? {
+    guard isManga, tool == nil, !showingContents, !isExporting, chapterTask == nil else { return nil }
+    return ReadingPoint(
+      key: String(artworkID), kind: .manga, pixivID: artworkID, title: artworkTitle,
+      position: selection, count: pages.count)
   }
 
   private var mangaMenu: some View {
@@ -595,6 +606,7 @@ private struct ArtworkViewer: View {
         let previous = library.readingPage(for: chapter.id) ?? 0
         let index = nextPages.indices.contains(previous) ? previous : 0
         artworkID = chapter.id
+        artworkTitle = chapter.title
         pages = nextPages
         selection = index
         scrollPage = index
