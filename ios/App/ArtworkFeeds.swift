@@ -77,10 +77,28 @@ struct ArtworkFeedView: View {
   let feed: ArtworkFeed
   let emptyMessage: String
   var contentRevision: Int = 0
-  @State private var model = ArtworkFeedModel()
+
+  var body: some View {
+    PagedFeedView(
+      feed: feed, emptyMessage: emptyMessage, contentRevision: contentRevision,
+      loadPage: session.client.feed
+    ) { items in
+      ArtworkGrid(artworks: items)
+    }
+  }
+}
+
+struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: View>: View {
+  @Environment(SessionStore.self) private var session
+  let feed: Source
+  let emptyMessage: String
+  var contentRevision: Int = 0
+  let loadPage: FeedModel<Source, Item>.Loader
+  @ViewBuilder let content: ([Item]) -> Content
+  @State private var model = FeedModel<Source, Item>()
 
   private struct FeedIdentity: Hashable {
-    let feed: ArtworkFeed
+    let feed: Source
     let session: UUID
     let content: Int
   }
@@ -88,13 +106,13 @@ struct ArtworkFeedView: View {
   var body: some View {
     ScrollView {
       VStack(spacing: 18) {
-        if model.artworks.isEmpty {
+        if model.items.isEmpty {
           if model.isLoading {
             ProgressView("加载作品…")
               .frame(maxWidth: .infinity, minHeight: 300)
           } else if let error = model.error {
             ShaftStatus(title: "加载失败", icon: "wifi.exclamationmark", message: error) {
-              Task { await model.load(feed, session: session) }
+              Task { await model.load(feed, session: session, using: loadPage) }
             }
             .frame(minHeight: 300)
           } else {
@@ -104,10 +122,10 @@ struct ArtworkFeedView: View {
         } else {
           if let error = model.error {
             ShaftStatus(title: "刷新失败", icon: "arrow.clockwise", message: error) {
-              Task { await model.load(feed, session: session) }
+              Task { await model.load(feed, session: session, using: loadPage) }
             }
           }
-          ArtworkGrid(artworks: model.artworks)
+          content(model.items)
         }
 
         if model.isLoadingMore {
@@ -118,7 +136,7 @@ struct ArtworkFeedView: View {
             Text(message).font(.footnote).foregroundStyle(ShaftTheme.muted)
           }
           Button(model.pagingError == nil ? "加载更多" : "重试下一页") {
-            Task { await model.loadMore(feed, session: session) }
+            Task { await model.loadMore(feed, session: session, using: loadPage) }
           }
           .buttonStyle(ShaftPrimaryButton())
         }
@@ -129,9 +147,9 @@ struct ArtworkFeedView: View {
       .frame(maxWidth: .infinity)
     }
     .background(ShaftTheme.background)
-    .refreshable { await model.load(feed, session: session) }
+    .refreshable { await model.load(feed, session: session, using: loadPage) }
     .task(id: FeedIdentity(feed: feed, session: session.revision, content: contentRevision)) {
-      await model.load(feed, session: session)
+      await model.load(feed, session: session, using: loadPage)
     }
   }
 }

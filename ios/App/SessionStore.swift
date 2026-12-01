@@ -119,6 +119,14 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     bookmarkRevision += 1
   }
 
+  func setNovelBookmark(_ enabled: Bool, novelID: Int64) async throws {
+    try await request { access in
+      guard let access else { throw PixivError.authenticationRequired }
+      try await client.setNovelBookmark(enabled, novelID: novelID, access: access)
+    }
+    bookmarkRevision += 1
+  }
+
   private func token() async throws -> String {
     if let accessToken, expiration.timeIntervalSinceNow > 30 { return accessToken }
     if let refreshTask { return try await refreshTask.value }

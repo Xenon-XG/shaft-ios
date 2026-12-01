@@ -10,6 +10,12 @@ struct LibraryView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         account
+        NavigationLink {
+          NovelShelfView()
+        } label: {
+          Label("本地书库", systemImage: "books.vertical")
+            .frame(minHeight: 48)
+        }
         Text("稍后再看")
           .font(ShaftTheme.title(22, relativeTo: .title2))
           .accessibilityAddTraits(.isHeader)
@@ -80,10 +86,19 @@ private struct BookmarksView: View {
   @Environment(SessionStore.self) private var session
   let userID: Int64
   @State private var isPrivate = true
+  @State private var showsNovels = false
 
   var body: some View {
     VStack(spacing: 0) {
       if session.user?.id == userID {
+        Picker("作品类型", selection: $showsNovels) {
+          Text("插画与漫画").tag(false)
+          Text("小说").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .frame(minHeight: 48)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 720)
         Picker("收藏范围", selection: $isPrivate) {
           Text("私密").tag(true)
           Text("公开").tag(false)
@@ -92,10 +107,17 @@ private struct BookmarksView: View {
         .frame(minHeight: 48)
         .padding(.horizontal, 20)
         .frame(maxWidth: 720)
-        ArtworkFeedView(
-          feed: .bookmarks(userID: userID, isPrivate: isPrivate),
-          emptyMessage: "这里暂时没有收藏的作品。",
-          contentRevision: session.bookmarkRevision)
+        if showsNovels {
+          NovelFeedView(
+            feed: .bookmarks(userID: userID, isPrivate: isPrivate),
+            emptyMessage: "这里暂时没有收藏的小说。",
+            contentRevision: session.bookmarkRevision)
+        } else {
+          ArtworkFeedView(
+            feed: .bookmarks(userID: userID, isPrivate: isPrivate),
+            emptyMessage: "这里暂时没有收藏的作品。",
+            contentRevision: session.bookmarkRevision)
+        }
       } else {
         ShaftStatus(title: "登录后查看 Pixiv 收藏", icon: "person.crop.circle")
           .frame(maxHeight: .infinity)

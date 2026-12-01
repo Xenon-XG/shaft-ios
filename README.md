@@ -2,7 +2,7 @@
 
 [CeuiLiSA/Pixiv-Shaft](https://github.com/CeuiLiSA/Pixiv-Shaft) 的原生 SwiftUI 移植，面向 iOS 17 及以上的 iPhone 和 iPad。
 
-访客可浏览推荐、搜索与排行榜，查看多页作品并保存到本地「稍后再看」。Pixiv 登录与收藏需要配置移动 OAuth 客户端。完整功能范围、构建和验收步骤见 [iOS 开发说明](ios/README.md)。
+插画支持推荐、搜索、排行榜、多页查看和本地「稍后再看」。小说支持在线阅读、系列目录、本地 TXT 书库、阅读进度和书签。Pixiv 登录与收藏需要配置移动 OAuth 客户端。功能范围、构建和验收步骤见 [iOS 开发说明](ios/README.md)。
 
 用 Xcode 16 或更新版本打开 [PixShaft.xcodeproj](ios/PixShaft.xcodeproj)，选择 **PixShaft** scheme 并运行。仓库的 [iOS 工作流](.github/workflows/ios.yml) 会运行 Swift 测试，并分别编译模拟器和真机目标。
 

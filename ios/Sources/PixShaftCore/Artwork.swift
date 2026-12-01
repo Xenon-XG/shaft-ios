@@ -59,9 +59,15 @@ public enum ArtworkFeed: Hashable, Sendable {
   case bookmarks(userID: Int64, isPrivate: Bool)
 }
 
-public struct ArtworkBatch: Sendable {
-  public let artworks: [Artwork]
+public struct FeedBatch<Item: Sendable>: Sendable {
+  public let items: [Item]
   public let next: PageCursor?
+}
+
+public typealias ArtworkBatch = FeedBatch<Artwork>
+
+extension FeedBatch where Item == Artwork {
+  public var artworks: [Artwork] { items }
 }
 
 public enum PageCursor: Hashable, Sendable {
@@ -75,7 +81,7 @@ extension URL {
       && user == nil && password == nil && (port == nil || port == 443)
   }
 
-  fileprivate var pixivImage: URL? { isSecure(on: "i.pximg.net") ? self : nil }
+  var pixivImage: URL? { isSecure(on: "i.pximg.net") ? self : nil }
 }
 
 struct AppFeedResponse: Decodable {

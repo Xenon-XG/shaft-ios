@@ -154,7 +154,7 @@ struct ArtworkDetailView: View {
   private func metadata(_ item: Artwork) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       if !item.caption.isEmpty {
-        Text(plainText(item.caption))
+        Text(item.caption.plainPixivCaption)
           .textSelection(.enabled)
       }
       if !item.tags.isEmpty {
@@ -173,16 +173,6 @@ struct ArtworkDetailView: View {
     guard let width = page.width, let height = page.height, width > 0, height > 0
     else { return 0.8 }
     return min(3, max(0.36, CGFloat(width) / CGFloat(height)))
-  }
-
-  private func plainText(_ text: String) -> String {
-    text.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
-      .replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
-      .replacingOccurrences(of: "&lt;", with: "<")
-      .replacingOccurrences(of: "&gt;", with: ">")
-      .replacingOccurrences(of: "&quot;", with: "\"")
-      .replacingOccurrences(of: "&#39;", with: "'")
-      .replacingOccurrences(of: "&amp;", with: "&")
   }
 
   private func load() async {

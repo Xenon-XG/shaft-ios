@@ -5,22 +5,26 @@ import SwiftUI
 struct PixShaftApp: App {
   @State private var session = SessionStore()
   @State private var library = LibraryStore()
+  @State private var novelLibrary = NovelLibraryStore()
 
   var body: some Scene {
     WindowGroup {
       TabView {
-        ArtworkStack { DiscoverView() }
+        AppNavigation { DiscoverView() }
           .tabItem { Label("首页", systemImage: "square.grid.2x2") }
-        ArtworkStack { RankingsView() }
+        AppNavigation { RankingsView() }
           .tabItem { Label("排行", systemImage: "chart.bar.xaxis") }
-        ArtworkStack { SearchView() }
+        AppNavigation { NovelsView() }
+          .tabItem { Label("小说", systemImage: "book.closed") }
+        AppNavigation { SearchView() }
           .tabItem { Label("搜索", systemImage: "magnifyingglass") }
-        ArtworkStack { LibraryView() }
+        AppNavigation { LibraryView() }
           .tabItem { Label("我的", systemImage: "person.crop.circle") }
       }
       .tint(ShaftTheme.accent)
       .environment(session)
       .environment(library)
+      .environment(novelLibrary)
     }
   }
 }
@@ -30,7 +34,7 @@ enum ArtworkRoute: Hashable {
   case id(Int64)
 }
 
-private struct ArtworkStack<Content: View>: View {
+private struct AppNavigation<Content: View>: View {
   @ViewBuilder let content: () -> Content
 
   var body: some View {
@@ -42,6 +46,20 @@ private struct ArtworkStack<Content: View>: View {
             ArtworkDetailView(id: artwork.id, initial: artwork)
           case .id(let id):
             ArtworkDetailView(id: id, initial: nil)
+          }
+        }
+        .navigationDestination(for: NovelRoute.self) { route in
+          switch route {
+          case .detail(let novel):
+            NovelDetailView(id: novel.id, initial: novel)
+          case .id(let id):
+            NovelDetailView(id: id, initial: nil)
+          case .series(let series):
+            NovelSeriesView(series: series)
+          case .reader(let novel):
+            NovelReaderView(source: .online(novel))
+          case .stored(let entry):
+            NovelReaderView(source: .stored(entry))
           }
         }
     }

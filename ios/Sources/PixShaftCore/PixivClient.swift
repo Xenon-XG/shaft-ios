@@ -43,7 +43,7 @@ public struct PixivAccess: Sendable {
 }
 
 public struct PixivClient: Sendable {
-  private static let appHost = "app-api.pixiv.net"
+  static let appHost = "app-api.pixiv.net"
   private static let webHost = "www.pixiv.net"
   private static let imageHost = "i.pximg.net"
   private static let oauthHost = "oauth.secure.pixiv.net"
@@ -85,21 +85,26 @@ public struct PixivClient: Sendable {
     }
 
     let (path, parameters) = appFeed(feed, signedIn: access != nil)
-    let url: URL
-    if let cursor {
-      guard case .app(let next) = cursor,
-        next.isSecure(on: Self.appHost), next.path == path
-      else { throw PixivError.invalidURL }
-      url = next
-    } else {
-      url = Self.url(Self.appHost, path: path, parameters: parameters)
-    }
-    let data = try await fetch(request(url, access: access))
-    let result: AppFeedResponse = try decode(data)
-    let next = result.nextURL.flatMap {
-      $0.isSecure(on: Self.appHost) && $0.path == path && $0 != url ? PageCursor.app($0) : nil
-    }
-    return ArtworkBatch(artworks: result.illusts.compactMap(\.artwork), next: next)
+    let url = try appPageURL(path: path, parameters: parameters, cursor: cursor)
+    let result: AppFeedResponse = try await decode(fetch(request(url, access: access)))
+    return ArtworkBatch(
+      items: result.illusts.compactMap(\.artwork), next: nextAppPage(result.nextURL, after: url))
+  }
+
+  func appPageURL(
+    path: String, parameters: [(String, String)], cursor: PageCursor?
+  ) throws -> URL {
+    guard let cursor else { return Self.url(Self.appHost, path: path, parameters: parameters) }
+    guard case .app(let next) = cursor,
+      next.isSecure(on: Self.appHost), next.path == path
+    else { throw PixivError.invalidURL }
+    return next
+  }
+
+  func nextAppPage(_ next: URL?, after current: URL) -> PageCursor? {
+    guard let next, next.isSecure(on: Self.appHost), next.path == current.path, next != current
+    else { return nil }
+    return .app(next)
   }
 
   public func artwork(id: Int64, access: PixivAccess? = nil) async throws -> Artwork {
@@ -223,7 +228,7 @@ public struct PixivClient: Sendable {
       ])
     let result: WebRanking = try await decode(fetch(request(url)))
     let next = result.next.flatMap { $0 > page ? PageCursor.web($0) : nil }
-    return ArtworkBatch(artworks: result.contents.compactMap(\.artwork), next: next)
+    return ArtworkBatch(items: result.contents.compactMap(\.artwork), next: next)
   }
 
   private func webSearch(_ word: String, cursor: PageCursor?) async throws -> ArtworkBatch {
@@ -239,16 +244,16 @@ public struct PixivClient: Sendable {
     let next =
       results.data.isEmpty || page >= (max(results.total, 1) - 1) / 60 + 1
       ? nil : PageCursor.web(page + 1)
-    return ArtworkBatch(artworks: results.data.compactMap(\.artwork), next: next)
+    return ArtworkBatch(items: results.data.compactMap(\.artwork), next: next)
   }
 
-  private func webPage(_ cursor: PageCursor?) throws -> Int {
+  func webPage(_ cursor: PageCursor?) throws -> Int {
     guard let cursor else { return 1 }
     guard case .web(let page) = cursor, page > 0 else { throw PixivError.invalidURL }
     return page
   }
 
-  private func webBody<Body: Decodable>(
+  func webBody<Body: Decodable>(
     _ path: String, parameters: [(String, String)]
   ) async throws -> Body {
     let url = Self.url(Self.webHost, path: path, parameters: parameters)
@@ -257,7 +262,7 @@ public struct PixivClient: Sendable {
     return body
   }
 
-  private func request(_ url: URL, access: PixivAccess? = nil) -> URLRequest {
+  func request(_ url: URL, access: PixivAccess? = nil) -> URLRequest {
     var request = URLRequest(url: url)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
@@ -275,7 +280,7 @@ public struct PixivClient: Sendable {
     return request
   }
 
-  private func fetch(_ request: URLRequest) async throws -> Data {
+  func fetch(_ request: URLRequest) async throws -> Data {
     let (data, response) = try await transport(request)
     guard let response = response as? HTTPURLResponse else { throw PixivError.unexpectedResponse }
     switch response.statusCode {
@@ -309,7 +314,7 @@ public struct PixivClient: Sendable {
     }
   }
 
-  private func decode<Value: Decodable>(_ data: Data) throws -> Value {
+  func decode<Value: Decodable>(_ data: Data) throws -> Value {
     do { return try JSONDecoder().decode(Value.self, from: data) } catch {
       throw PixivError.unexpectedResponse
     }
@@ -324,7 +329,7 @@ public struct PixivClient: Sendable {
     return components.url!
   }
 
-  private static func setForm(_ parameters: [(String, String)], on request: inout URLRequest) {
+  static func setForm(_ parameters: [(String, String)], on request: inout URLRequest) {
     request.httpMethod = "POST"
     request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
     request.httpBody = Data(query(parameters).utf8)
@@ -334,7 +339,7 @@ public struct PixivClient: Sendable {
     parameters.map { "\(encode($0.0))=\(encode($0.1))" }.joined(separator: "&")
   }
 
-  private static func encode(_ value: String) -> String {
+  static func encode(_ value: String) -> String {
     let unreserved = CharacterSet(
       charactersIn:
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")

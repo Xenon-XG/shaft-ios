@@ -1,0 +1,432 @@
+import PixShaftCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum NovelRoute: Hashable {
+  case detail(Novel)
+  case id(Int64)
+  case series(NovelSeries)
+  case reader(Novel)
+  case stored(NovelShelfEntry)
+}
+
+struct NovelsView: View {
+  @Environment(SessionStore.self) private var session
+  @State private var section: Section = .recommended
+  @State private var ranking = Ranking.daily
+  @State private var input = ""
+  @State private var keyword = ""
+  @State private var directID: Int64?
+
+  private enum Section: String, CaseIterable {
+    case recommended = "推荐"
+    case latest = "最新"
+    case ranking = "排行"
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if !keyword.isEmpty {
+        NovelFeedView(feed: .search(keyword), emptyMessage: "没有匹配的小说。")
+      } else {
+        Picker("小说来源", selection: $section) {
+          ForEach(Section.allCases, id: \.self) { section in
+            Text(section.rawValue).tag(section)
+          }
+        }
+        .pickerStyle(.segmented)
+        .frame(minHeight: 48)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 720)
+
+        if session.user == nil {
+          ShaftStatus(
+            title: "登录后浏览小说推荐、最新与排行", icon: "books.vertical",
+            message: "也可以搜索公开小说，或打开本地书库阅读 TXT。"
+          )
+          .frame(maxHeight: .infinity)
+        } else {
+          if section == .ranking {
+            Picker("排行周期", selection: $ranking) {
+              Text("日榜").tag(Ranking.daily)
+              Text("周榜").tag(Ranking.weekly)
+              Text("月榜").tag(Ranking.monthly)
+            }
+            .pickerStyle(.segmented)
+            .frame(minHeight: 48)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: 720)
+          }
+          NovelFeedView(feed: selectedFeed, emptyMessage: "这里暂时没有小说。")
+        }
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(ShaftTheme.background)
+    .navigationTitle("小说")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        NavigationLink {
+          NovelShelfView()
+        } label: {
+          Label("本地书库", systemImage: "books.vertical")
+        }
+      }
+    }
+    .searchable(text: $input, prompt: "标签、关键词或小说 ID")
+    .onSubmit(of: .search) {
+      if let id = Novel.id(from: input) {
+        directID = id
+      } else {
+        keyword = input.trimmingCharacters(in: .whitespacesAndNewlines)
+      }
+    }
+    .onChange(of: input) { _, value in
+      if value.isEmpty { keyword = "" }
+    }
+    .navigationDestination(item: $directID) { id in
+      NovelDetailView(id: id, initial: nil)
+    }
+  }
+
+  private var selectedFeed: NovelFeed {
+    switch section {
+    case .recommended: .recommendations
+    case .latest: .latest
+    case .ranking: .ranking(ranking)
+    }
+  }
+}
+
+struct NovelFeedView: View {
+  @Environment(SessionStore.self) private var session
+  let feed: NovelFeed
+  let emptyMessage: String
+  var contentRevision = 0
+
+  var body: some View {
+    PagedFeedView(
+      feed: feed, emptyMessage: emptyMessage, contentRevision: contentRevision,
+      loadPage: session.client.novels
+    ) { novels in
+      LazyVStack(spacing: 12) {
+        ForEach(novels) { novel in
+          NavigationLink(value: NovelRoute.detail(novel)) {
+            NovelCard(novel: novel)
+          }
+          .buttonStyle(.plain)
+        }
+      }
+    }
+  }
+}
+
+private struct NovelCard: View {
+  let novel: Novel
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 14) {
+      if let cover = novel.cover {
+        PixivImage(url: cover, maxPixels: 360, label: novel.title, contentMode: .fill)
+          .frame(width: 62, height: 84)
+          .clipShape(RoundedRectangle(cornerRadius: 12))
+          .accessibilityHidden(true)
+      }
+      VStack(alignment: .leading, spacing: 5) {
+        Text(novel.title)
+          .font(ShaftTheme.title(16, relativeTo: .headline))
+          .lineLimit(3)
+        if !novel.creator.isEmpty {
+          Text(novel.creator)
+            .font(.subheadline)
+            .foregroundStyle(ShaftTheme.muted)
+        }
+        if let series = novel.series {
+          Text(series.title)
+            .font(.footnote)
+            .foregroundStyle(ShaftTheme.muted)
+            .lineLimit(2)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(14)
+    .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 22))
+    .contentShape(RoundedRectangle(cornerRadius: 22))
+    .accessibilityElement(children: .combine)
+  }
+}
+
+struct NovelDetailView: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(NovelLibraryStore.self) private var library
+  let id: Int64
+  let initial: Novel?
+  @State private var fetched: Novel?
+  @State private var error: String?
+  @State private var actionError: String?
+  @State private var retry = 0
+  @State private var bookmark: Bool?
+  @State private var updatingBookmark = false
+
+  private struct LoadKey: Hashable {
+    let session: UUID
+    let retry: Int
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        if let novel = fetched ?? initial {
+          header(novel)
+          actions(novel)
+          if !novel.caption.isEmpty {
+            Text(novel.caption.plainPixivCaption)
+              .textSelection(.enabled)
+          }
+          if !novel.tags.isEmpty {
+            Text(novel.tags.map { "#\($0)" }.joined(separator: "  "))
+              .font(.subheadline)
+              .foregroundStyle(ShaftTheme.muted)
+          }
+          if let series = novel.series {
+            NavigationLink(value: NovelRoute.series(series)) {
+              Label(series.title, systemImage: "list.bullet")
+                .frame(minHeight: 48)
+            }
+          }
+          Link(destination: novel.pixivURL) {
+            Label("在 Pixiv 打开", systemImage: "arrow.up.right")
+              .frame(minHeight: 48)
+          }
+        } else if error == nil {
+          ProgressView("加载小说…")
+            .frame(maxWidth: .infinity, minHeight: 240)
+        }
+        if let error {
+          ShaftStatus(title: "小说详情加载失败", icon: "wifi.exclamationmark", message: error) {
+            retry += 1
+          }
+        }
+      }
+      .padding(20)
+      .frame(maxWidth: 720, alignment: .leading)
+      .frame(maxWidth: .infinity)
+    }
+    .background(ShaftTheme.background)
+    .navigationTitle("小说详情")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        ShareLink(item: Novel.pixivURL(id: id)) {
+          Label("分享小说", systemImage: "square.and.arrow.up")
+        }
+      }
+    }
+    .alert(
+      "收藏失败",
+      isPresented: Binding(
+        get: { actionError != nil }, set: { if !$0 { actionError = nil } }
+      )
+    ) {
+      Button("好", role: .cancel) { actionError = nil }
+    } message: {
+      Text(actionError ?? "")
+    }
+    .task(id: LoadKey(session: session.revision, retry: retry)) { await load() }
+  }
+
+  private func header(_ novel: Novel) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if let cover = novel.cover {
+        PixivImage(url: cover, maxPixels: 960, label: novel.title)
+          .frame(height: 210)
+          .clipShape(RoundedRectangle(cornerRadius: 22))
+      }
+      Text(novel.title)
+        .font(ShaftTheme.title(26, relativeTo: .title))
+        .accessibilityAddTraits(.isHeader)
+      if !novel.creator.isEmpty {
+        Text(novel.creator)
+          .foregroundStyle(ShaftTheme.muted)
+      }
+      if let count = novel.textLength, count > 0 {
+        Text("\(count) 字符")
+          .font(.footnote)
+          .foregroundStyle(ShaftTheme.muted)
+      }
+    }
+  }
+
+  private func actions(_ novel: Novel) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      NavigationLink(value: NovelRoute.reader(novel)) {
+        Label(
+          library.readingState(for: NovelShelfEntry.key(pixivID: id)).position == nil
+            ? "开始阅读" : "继续阅读", systemImage: "book")
+      }
+      .buttonStyle(ShaftPrimaryButton())
+      if let bookmark, session.user != nil {
+        Button {
+          Task { await updateBookmark(!bookmark) }
+        } label: {
+          Label(
+            bookmark ? "取消 Pixiv 收藏" : "收藏到 Pixiv",
+            systemImage: bookmark ? "bookmark.fill" : "bookmark"
+          )
+          .frame(minHeight: 48)
+        }
+        .disabled(updatingBookmark)
+      }
+    }
+  }
+
+  private func load() async {
+    let revision = session.revision
+    fetched = nil
+    bookmark = nil
+    error = nil
+    do {
+      let loaded = try await session.request { access in
+        try await session.client.novel(id: id, access: access)
+      }
+      try Task.checkCancellation()
+      guard session.revision == revision else { return }
+      fetched = loaded
+      bookmark = loaded.isBookmarked
+    } catch {
+      if !Task.isCancelled, session.revision == revision { self.error = error.localizedDescription }
+    }
+  }
+
+  private func updateBookmark(_ enabled: Bool) async {
+    guard !updatingBookmark else { return }
+    let revision = session.revision
+    updatingBookmark = true
+    defer { updatingBookmark = false }
+    do {
+      try await session.setNovelBookmark(enabled, novelID: id)
+      if session.revision == revision { bookmark = enabled }
+    } catch {
+      if session.revision == revision { actionError = error.localizedDescription }
+    }
+  }
+}
+
+struct NovelSeriesView: View {
+  let series: NovelSeries
+
+  var body: some View {
+    NovelFeedView(feed: .series(series), emptyMessage: "该系列暂时没有可读章节。")
+      .navigationTitle(series.title)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          ShareLink(item: series.pixivURL) {
+            Label("分享系列", systemImage: "square.and.arrow.up")
+          }
+        }
+      }
+  }
+}
+
+struct NovelShelfView: View {
+  @Environment(NovelLibraryStore.self) private var library
+  @State private var importing = false
+  @State private var showImporter = false
+  @State private var deleting: NovelShelfEntry?
+  @State private var error: String?
+
+  var body: some View {
+    List {
+      if let loadError = library.loadError {
+        ShaftStatus(title: "无法打开书库", icon: "books.vertical", message: loadError) {
+          library.reload()
+        }
+      } else if library.entries.isEmpty {
+        VStack(alignment: .leading, spacing: 14) {
+          Text("书库为空").font(.headline)
+          Text("导入 TXT，或在在线阅读时将小说保存到书库。")
+            .foregroundStyle(ShaftTheme.muted)
+          Button("导入 TXT") { showImporter = true }
+            .buttonStyle(ShaftPrimaryButton())
+        }
+        .padding(.vertical, 12)
+      }
+      ForEach(library.entries) { entry in
+        NavigationLink(value: NovelRoute.stored(entry)) {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(entry.title).font(.headline)
+            Text(entry.creator.isEmpty ? (entry.pixivID == nil ? "TXT" : "Pixiv") : entry.creator)
+              .font(.subheadline)
+              .foregroundStyle(ShaftTheme.muted)
+          }
+          .padding(.vertical, 6)
+        }
+        .swipeActions {
+          Button(role: .destructive) {
+            deleting = entry
+          } label: {
+            Label("移除", systemImage: "trash")
+          }
+        }
+      }
+    }
+    .scrollContentBackground(.hidden)
+    .background(ShaftTheme.background)
+    .navigationTitle("本地书库")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button {
+          showImporter = true
+        } label: {
+          if importing {
+            ProgressView().accessibilityLabel("正在导入 TXT")
+          } else {
+            Label("导入 TXT", systemImage: "plus")
+          }
+        }
+        .disabled(importing)
+      }
+    }
+    .fileImporter(
+      isPresented: $showImporter, allowedContentTypes: [.plainText],
+      allowsMultipleSelection: false
+    ) { result in
+      guard !importing else { return }
+      Task { await importText(result) }
+    }
+    .confirmationDialog(
+      "从书库移除？",
+      isPresented: Binding(
+        get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+      ), titleVisibility: .visible, presenting: deleting
+    ) { entry in
+      Button("移除", role: .destructive) {
+        do { try library.remove(entry) } catch { self.error = error.localizedDescription }
+        deleting = nil
+      }
+    } message: { entry in
+      Text(entry.title)
+    }
+    .alert(
+      "书库操作失败",
+      isPresented: Binding(
+        get: { error != nil }, set: { if !$0 { error = nil } }
+      )
+    ) {
+      Button("好", role: .cancel) { error = nil }
+    } message: {
+      Text(error ?? "")
+    }
+  }
+
+  private func importText(_ result: Result<[URL], Error>) async {
+    importing = true
+    defer { importing = false }
+    do {
+      if let url = try result.get().first { try await library.importText(from: url) }
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+}
