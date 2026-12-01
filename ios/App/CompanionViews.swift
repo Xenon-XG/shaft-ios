@@ -2,6 +2,7 @@ import PixShaftCore
 import SwiftUI
 
 struct CompanionServicesView: View {
+  @State private var fanbox = FanboxConnection()
   @State private var showsComic = false
 
   var body: some View {
@@ -18,6 +19,7 @@ struct CompanionServicesView: View {
     }
     .background(ShaftTheme.background)
     .navigationTitle("FANBOX 与 COMIC")
+    .environment(fanbox)
   }
 }
 
@@ -34,6 +36,11 @@ private struct FanboxCreatorsView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
+        NavigationLink {
+          FanboxFollowingView()
+        } label: {
+          Label("FANBOX 关注动态", systemImage: "person.2").frame(minHeight: 48)
+        }
         TextField("FANBOX 创作者 ID 或链接", text: $input)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
@@ -107,6 +114,71 @@ private struct FanboxCreatorsView: View {
   }
 }
 
+private struct FanboxFollowingView: View {
+  @Environment(FanboxConnection.self) private var fanbox
+  @Environment(SessionStore.self) private var session
+  @State private var connecting = false
+  @State private var confirmingSignOut = false
+
+  var body: some View {
+    Group {
+      if fanbox.clearing {
+        ProgressView("正在退出…").frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if let access = fanbox.access {
+        PagedFeedView(
+          feed: fanbox.revision, emptyMessage: "最近没有关注的创作者投稿。", usesAccount: false,
+          loadPage: { revision, cursor, _ in
+            let page = try await session.client.fanboxFollowing(access: access, cursor: cursor)
+            guard revision == fanbox.revision else { throw CancellationError() }
+            return page
+          }
+        ) { posts in
+          LazyVStack(spacing: 12) {
+            ForEach(posts) { post in
+              NavigationLink {
+                FanboxPostView(post: post, access: access)
+              } label: {
+                FanboxPostCard(post: post)
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+        .id(fanbox.revision)
+      } else {
+        VStack(spacing: 16) {
+          ShaftStatus(
+            title: "登录 FANBOX 后查看关注动态", icon: "person.2",
+            message: "登录在 FANBOX 的官方页面完成。")
+          Button("登录 FANBOX") { connecting = true }
+            .buttonStyle(ShaftPrimaryButton())
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(20)
+      }
+    }
+    .navigationTitle("FANBOX 关注动态")
+    .background(ShaftTheme.background)
+    .toolbar {
+      if fanbox.access != nil {
+        ToolbarItem(placement: .topBarTrailing) {
+          Menu {
+            Button("重新登录 FANBOX") { connecting = true }
+            Button("退出 FANBOX", role: .destructive) { confirmingSignOut = true }
+          } label: { Label("FANBOX 账号", systemImage: "person.crop.circle") }
+        }
+      }
+    }
+    .task { await fanbox.reload() }
+    .sheet(isPresented: $connecting, onDismiss: { Task { await fanbox.reload() } }) {
+      FanboxLoginSheet(websiteData: fanbox.websiteData)
+    }
+    .confirmationDialog("退出 FANBOX？", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+      Button("退出", role: .destructive) { Task { await fanbox.signOut() } }
+    }
+  }
+}
+
 private struct FanboxProfileView: View {
   @Environment(SessionStore.self) private var session
   let creatorID: String
@@ -150,7 +222,7 @@ private struct FanboxProfileView: View {
               NavigationLink {
                 FanboxPostView(post: post)
               } label: {
-                postCard(post)
+                FanboxPostCard(post: post)
               }
               .buttonStyle(.plain)
             }
@@ -188,26 +260,6 @@ private struct FanboxProfileView: View {
     .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 22))
   }
 
-  private func postCard(_ post: FanboxPost) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if let image = post.image { ServiceCover(url: image, height: 150) }
-      Text(post.title ?? "FANBOX 投稿").font(.headline)
-      if post.isRestricted == true {
-        Label("赞助后阅读", systemImage: "lock")
-          .font(.subheadline)
-          .foregroundStyle(ShaftTheme.muted)
-      } else if let excerpt = post.excerpt, !excerpt.isEmpty {
-        Text(excerpt).font(.subheadline).lineLimit(3)
-      }
-      if let date = post.publishedDatetime, date.count >= 10 {
-        Text(String(date.prefix(10))).font(.footnote).foregroundStyle(ShaftTheme.muted)
-      }
-    }
-    .padding(14)
-    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-    .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 22))
-  }
-
   private func load() async {
     loading = true
     defer { loading = false }
@@ -231,9 +283,38 @@ private struct FanboxProfileView: View {
   }
 }
 
+private struct FanboxPostCard: View {
+  let post: FanboxPost
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if let image = post.image { ServiceCover(url: image, height: 150) }
+      Text(post.title ?? "FANBOX 投稿").font(.headline)
+      if let creator = post.creatorName, !creator.isEmpty {
+        Text(creator).font(.caption).foregroundStyle(ShaftTheme.muted)
+      }
+      if post.isRestricted == true {
+        Label("赞助后阅读", systemImage: "lock")
+          .font(.subheadline)
+          .foregroundStyle(ShaftTheme.muted)
+      } else if let excerpt = post.excerpt, !excerpt.isEmpty {
+        Text(excerpt).font(.subheadline).lineLimit(3)
+      }
+      if let date = post.publishedDatetime, date.count >= 10 {
+        Text(String(date.prefix(10))).font(.footnote).foregroundStyle(ShaftTheme.muted)
+      }
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+    .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 22))
+  }
+
+}
+
 private struct FanboxPostView: View {
   @Environment(SessionStore.self) private var session
   let post: FanboxPost
+  var access: FanboxAccess? = nil
   @State private var detail: FanboxPost?
   @State private var comments: [FanboxComment] = []
   @State private var commentsFailed = false
@@ -373,7 +454,7 @@ private struct FanboxPostView: View {
     failure = nil
     commentsFailed = false
     do {
-      let post = try await session.client.fanboxPost(id: self.post.id)
+      let post = try await session.client.fanboxPost(id: self.post.id, access: access)
       try Task.checkCancellation()
       detail = post
     } catch {
@@ -381,7 +462,7 @@ private struct FanboxPostView: View {
       return
     }
     do {
-      let result = try await session.client.fanboxComments(for: current)
+      let result = try await session.client.fanboxComments(for: current, access: access)
       try Task.checkCancellation()
       comments = result
     } catch {

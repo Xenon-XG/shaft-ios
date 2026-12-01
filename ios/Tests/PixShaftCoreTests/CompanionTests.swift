@@ -7,6 +7,46 @@ import Testing
   import FoundationNetworking
 #endif
 
+@Test func signedInFanboxFeedKeepsItsSessionAndPaginationOnTheOfficialEndpoint() async throws {
+  #expect(FanboxAccess(sessionCookieValue: "invalid; other=value") == nil)
+  let access = try #require(FanboxAccess(sessionCookieValue: "fixture-session+/="))
+  let transport = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(url.host == "api.fanbox.cc")
+    #expect(url.path == "/post.listHome")
+    #expect(request.value(forHTTPHeaderField: "Cookie") == "FANBOXSESSID=fixture-session+/=")
+    #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
+    #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    #expect(request.value(forHTTPHeaderField: "Origin") == "https://www.fanbox.cc")
+    let data: Data
+    if url.query == "limit=20" {
+      data = Data(#"""
+        {"body":{"items":[{"id":"42","creatorId":"artist","hasAdultContent":false},
+        {"id":"43","creatorId":"artist","hasAdultContent":true}],
+        "nextUrl":"https://api.fanbox.cc/post.listHome?cursor=2"}}
+        """#.utf8)
+    } else {
+      #expect(url.query == "cursor=2")
+      data = Data(#"""
+        {"body":{"items":[{"id":"44","creatorId":"artist","hasAdultContent":false}],
+        "nextUrl":"https://other.example.test/post.listHome?cursor=3"}}
+        """#.utf8)
+    }
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (data, response)
+  }
+  let first = try await transport.fanboxFollowing(access: access)
+  #expect(first.items.map(\.id) == [42])
+  let second = try await transport.fanboxFollowing(access: access, cursor: #require(first.next))
+  #expect(second.items.map(\.id) == [44])
+  #expect(second.next == nil)
+  let invalid = try #require(URL(string: "https://other.example.test/post.listHome"))
+  await #expect(throws: PixivError.invalidURL) {
+    try await transport.fanboxFollowing(access: access, cursor: .app(invalid))
+  }
+}
+
 @Test func fanboxRecognizesOfficialCreatorLinks() {
   #expect(FanboxCreator.identifier(from: "@sample-user") == "sample-user")
   #expect(FanboxCreator.identifier(from: "https://sample-user.fanbox.cc/posts/1") == "sample-user")

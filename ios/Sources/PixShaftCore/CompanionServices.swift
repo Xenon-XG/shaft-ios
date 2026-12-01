@@ -230,6 +230,18 @@ public struct FanboxPlan: Decodable, Identifiable, Sendable {
   fileprivate let hasAdultContent: Bool?
 }
 
+public struct FanboxAccess: Equatable, Sendable {
+  fileprivate let cookieValue: String
+
+  public init?(sessionCookieValue: String) {
+    guard !sessionCookieValue.isEmpty, sessionCookieValue.utf8.allSatisfy({
+      $0 == 0x21 || (0x23...0x2B).contains($0) || (0x2D...0x3A).contains($0)
+        || (0x3C...0x5B).contains($0) || (0x5D...0x7E).contains($0)
+    }) else { return nil }
+    cookieValue = sessionCookieValue
+  }
+}
+
 public struct ComicBanner: Decodable, Identifiable, Sendable {
   public let id: Int64
   private let image_url: URL?
@@ -264,6 +276,10 @@ public struct ComicCatalog: Sendable {
 private struct FanboxMessage<Body: Decodable>: Decodable { let body: Body }
 private struct FanboxRecommendation: Decodable { let creators: [FanboxCreator] }
 private struct FanboxPosts: Decodable { let posts: [FanboxPost] }
+private struct FanboxFollowingPage: Decodable {
+  let items: [FanboxPost]
+  let nextUrl: URL?
+}
 private struct FanboxPlans: Decodable { let plans: [FanboxPlan] }
 private struct FanboxPostPayload: Decodable { let post: FanboxPost }
 private struct FanboxCommentPage: Decodable {
@@ -305,14 +321,39 @@ extension PixivClient {
     return list.posts.filter { $0.hasAdultContent == false && $0.url != nil }
   }
 
-  public func fanboxPost(id: Int64) async throws -> FanboxPost {
+  public func fanboxFollowing(access: FanboxAccess, cursor: PageCursor? = nil) async throws
+    -> FeedBatch<FanboxPost>
+  {
+    let path = "/post.listHome"
+    let url: URL
+    switch cursor {
+    case nil:
+      url = Self.url("api.fanbox.cc", path: path, parameters: [("limit", "20")])
+    case .app(let next) where next.isSecure(on: "api.fanbox.cc") && next.path == path
+      && next.fragment == nil:
+      url = next
+    default:
+      throw PixivError.invalidURL
+    }
+    let page: FanboxFollowingPage = try await fanbox(url, access: access)
+    let next = page.nextUrl.flatMap { cursor -> PageCursor? in
+      guard cursor != url, cursor.isSecure(on: "api.fanbox.cc"), cursor.path == path,
+        cursor.fragment == nil
+      else { return nil }
+      return .app(cursor)
+    }
+    return FeedBatch(
+      items: page.items.filter { $0.hasAdultContent == false && $0.url != nil }, next: next)
+  }
+
+  public func fanboxPost(id: Int64, access: FanboxAccess? = nil) async throws -> FanboxPost {
     guard id > 0 else { throw PixivError.invalidURL }
     let parameters = [("postId", String(id))]
     let result: FanboxPostPayload
     do {
-      result = try await fanbox("/post.info", parameters: parameters)
+      result = try await fanbox("/post.info", parameters: parameters, access: access)
     } catch PixivError.forbidden {
-      result = try await fanbox("/post.get", parameters: parameters)
+      result = try await fanbox("/post.get", parameters: parameters, access: access)
     }
     guard result.post.id == id, result.post.hasAdultContent == false, result.post.url != nil else {
       throw PixivError.unavailable
@@ -320,10 +361,12 @@ extension PixivClient {
     return result.post
   }
 
-  public func fanboxComments(for post: FanboxPost) async throws -> [FanboxComment] {
+  public func fanboxComments(for post: FanboxPost, access: FanboxAccess? = nil) async throws
+    -> [FanboxComment]
+  {
     guard post.hasAdultContent == false, post.isRestricted == false else { return [] }
     let result: FanboxCommentPage = try await fanbox(
-      "/post.getComments", parameters: [("postId", String(post.id)), ("limit", "20")])
+      "/post.getComments", parameters: [("postId", String(post.id)), ("limit", "20")], access: access)
     return result.commentList?.items ?? []
   }
 
@@ -342,14 +385,31 @@ extension PixivClient {
       works: (page.data.recent_updated_official_works ?? []).filter { $0.id > 0 })
   }
 
-  private func fanbox<Body: Decodable>(_ path: String, parameters: [(String, String)]) async throws
-    -> Body
-  {
+  private func fanbox<Body: Decodable>(
+    _ path: String, parameters: [(String, String)], access: FanboxAccess? = nil
+  ) async throws -> Body {
     let url = Self.url("api.fanbox.cc", path: path, parameters: parameters)
+    return try await fanbox(url, access: access)
+  }
+
+  private func fanbox<Body: Decodable>(_ url: URL, access: FanboxAccess?) async throws -> Body {
+    guard url.isSecure(on: "api.fanbox.cc") else { throw PixivError.invalidURL }
     var request = request(url)
     request.setValue("https://www.fanbox.cc", forHTTPHeaderField: "Origin")
     request.setValue("https://www.fanbox.cc/", forHTTPHeaderField: "Referer")
-    let result: FanboxMessage<Body> = try await decode(fetch(request))
-    return result.body
+    if let access {
+      request.cachePolicy = .reloadIgnoringLocalCacheData
+      request.setValue("FANBOXSESSID=\(access.cookieValue)", forHTTPHeaderField: "Cookie")
+    }
+    do {
+      let result: FanboxMessage<Body> = try await decode(fetch(request))
+      return result.body
+    } catch PixivError.authenticationRequired where access != nil {
+      throw FanboxSessionExpired()
+    }
   }
+}
+
+private struct FanboxSessionExpired: LocalizedError {
+  var errorDescription: String? { "FANBOX 会话已失效，请重新登录。" }
 }
