@@ -15,17 +15,26 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   private var requestID = UUID()
   private var currentFeed: Source?
   private var currentSession: UUID?
+  private var currentContentRevision: Int?
   private var seenCursors = Set<PageCursor>()
 
   typealias Loader = @MainActor (Source, PageCursor?, PixivAccess?) async throws -> FeedBatch<Item>
 
-  func load(_ feed: Source, session: SessionStore, using loader: Loader) async {
+  typealias SnapshotReader = @MainActor () async -> [Item]
+
+  func load(
+    _ feed: Source, session: SessionStore, contentRevision: Int, snapshot: SnapshotReader?,
+    using loader: Loader
+  ) async {
     let revision = session.revision
-    if currentFeed != feed || currentSession != revision {
+    if currentFeed != feed || currentSession != revision
+      || currentContentRevision != contentRevision
+    {
       items = []
     }
     currentFeed = feed
     currentSession = revision
+    currentContentRevision = contentRevision
     let id = UUID()
     requestID = id
     isLoading = true
@@ -35,6 +44,12 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     cursor = nil
     seenCursors.removeAll()
     defer { if requestID == id { isLoading = false } }
+
+    if items.isEmpty, let snapshot {
+      let cached = await snapshot()
+      guard requestID == id, session.revision == revision, !Task.isCancelled else { return }
+      items = cached
+    }
 
     do {
       let batch = try await session.request { access in

@@ -108,11 +108,22 @@ struct NovelFeedView: View {
   var contentRevision = 0
 
   var body: some View {
+    let key = feed.snapshotKey(accountID: session.user?.id)
+    let revision = session.revision
     PagedFeedView(
       feed: feed, emptyMessage: emptyMessage,
       contentRevision: contentRevision &+ preferences.filterRevision,
+      snapshot: key.map { key in
+        {
+          let cached: [Novel] = await session.snapshots.load(for: key)
+          return cached.filter { preferences.filter.allows($0) }
+        }
+      },
       loadPage: { feed, cursor, access in
         let page = try await session.client.novels(feed, cursor: cursor, access: access)
+        if cursor == nil, let key, session.revision == revision, !Task.isCancelled {
+          await session.snapshots.save(page.items, for: key)
+        }
         return page.filtering { preferences.filter.allows($0) }
       }
     ) { novels in

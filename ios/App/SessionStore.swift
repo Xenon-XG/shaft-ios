@@ -10,6 +10,8 @@ import UIKit
 @Observable
 final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProviding {
   let client = PixivClient()
+  let snapshots = FeedSnapshots(
+    directory: URL.cachesDirectory.appending(path: "PixShaft/Feeds", directoryHint: .isDirectory))
   private(set) var user: PixivTokens.User?
   private(set) var accounts: [PixivTokens.User] = []
   private(set) var revision = UUID()
@@ -106,6 +108,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     do {
       try commit(updated)
       if wasActive { resetAccess() }
+      Task { await snapshots.remove(accountID: id) }
       errorMessage = nil
     } catch {
       errorMessage = error.localizedDescription

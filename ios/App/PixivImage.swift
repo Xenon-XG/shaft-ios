@@ -7,13 +7,24 @@ import UIKit
 private final class ArtworkImageCache {
   static let shared = ArtworkImageCache()
   private let cache = NSCache<NSString, UIImage>()
+  private let thumbnails = URLCache(
+    memoryCapacity: 0, diskCapacity: 64 * 1024 * 1024,
+    directory: URL.cachesDirectory.appending(
+      path: "PixShaft/Thumbnails", directoryHint: .isDirectory))
 
   private init() { cache.totalCostLimit = 48 * 1024 * 1024 }
 
   func image(at url: URL, size: Int, client: PixivClient) async throws -> UIImage {
     let key = "\(size):\(url.absoluteString)" as NSString
     if let cached = cache.object(forKey: key) { return cached }
-    let data = try await client.image(at: url)
+    let request = size <= 480 ? URLRequest(url: url) : nil
+    let cached = request.flatMap { thumbnails.cachedResponse(for: $0)?.data }
+    let data: Data
+    if let cached {
+      data = cached
+    } else {
+      data = try await client.image(at: url)
+    }
     let decoder = Task.detached(priority: .utility) {
       try Task.checkCancellation()
       let options: [CFString: Any] = [
@@ -27,14 +38,26 @@ private final class ArtworkImageCache {
       else { throw PixivError.unexpectedResponse }
       return DecodedImage(image: image)
     }
-    let decoded = try await withTaskCancellationHandler {
-      try await decoder.value.image
-    } onCancel: {
-      decoder.cancel()
+    let decoded: CGImage
+    do {
+      decoded = try await withTaskCancellationHandler {
+        try await decoder.value.image
+      } onCancel: {
+        decoder.cancel()
+      }
+    } catch {
+      if let request, !Task.isCancelled { thumbnails.removeCachedResponse(for: request) }
+      throw error
     }
     try Task.checkCancellation()
     let image = UIImage(cgImage: decoded)
     cache.setObject(image, forKey: key, cost: decoded.bytesPerRow * decoded.height)
+    if let request, cached == nil, data.count <= 512 * 1024 {
+      let response = URLResponse(
+        url: url, mimeType: nil, expectedContentLength: data.count, textEncodingName: nil)
+      thumbnails.storeCachedResponse(
+        CachedURLResponse(response: response, data: data), for: request)
+    }
     return image
   }
 

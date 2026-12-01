@@ -213,11 +213,22 @@ struct ArtworkFeedView: View {
   var contentRevision: Int = 0
 
   var body: some View {
+    let key = feed.snapshotKey(accountID: session.user?.id)
+    let revision = session.revision
     PagedFeedView(
       feed: feed, emptyMessage: emptyMessage,
       contentRevision: contentRevision &+ preferences.filterRevision,
+      snapshot: key.map { key in
+        {
+          let cached: [Artwork] = await session.snapshots.load(for: key)
+          return cached.filter { preferences.filter.allows($0) }
+        }
+      },
       loadPage: { feed, cursor, access in
         let page = try await session.client.feed(feed, cursor: cursor, access: access)
+        if cursor == nil, let key, session.revision == revision, !Task.isCancelled {
+          await session.snapshots.save(page.items, for: key)
+        }
         return page.filtering { preferences.filter.allows($0) }
       }
     ) { items in
@@ -231,6 +242,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   let feed: Source
   let emptyMessage: String
   var contentRevision: Int = 0
+  var snapshot: FeedModel<Source, Item>.SnapshotReader? = nil
   let loadPage: FeedModel<Source, Item>.Loader
   @ViewBuilder let content: ([Item]) -> Content
   @State private var model = FeedModel<Source, Item>()
@@ -250,7 +262,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
               .frame(maxWidth: .infinity, minHeight: 300)
           } else if let error = model.error {
             ShaftStatus(title: "加载失败", icon: "wifi.exclamationmark", message: error) {
-              Task { await model.load(feed, session: session, using: loadPage) }
+              Task { await refresh() }
             }
             .frame(minHeight: 300)
           } else {
@@ -260,7 +272,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
         } else {
           if let error = model.error {
             ShaftStatus(title: "刷新失败", icon: "arrow.clockwise", message: error) {
-              Task { await model.load(feed, session: session, using: loadPage) }
+              Task { await refresh() }
             }
           }
           content(model.items)
@@ -285,10 +297,15 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
       .frame(maxWidth: .infinity)
     }
     .background(ShaftTheme.background)
-    .refreshable { await model.load(feed, session: session, using: loadPage) }
+    .refreshable { await refresh() }
     .task(id: FeedIdentity(feed: feed, session: session.revision, content: contentRevision)) {
-      await model.load(feed, session: session, using: loadPage)
+      await refresh()
     }
+  }
+
+  private func refresh() async {
+    await model.load(
+      feed, session: session, contentRevision: contentRevision, snapshot: snapshot, using: loadPage)
   }
 }
 
