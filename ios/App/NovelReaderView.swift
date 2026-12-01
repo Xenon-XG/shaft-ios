@@ -54,6 +54,13 @@ struct NovelReaderView: View {
   @AppStorage("novelReaderTheme") private var theme = ReaderTheme.system
   @AppStorage("novelReaderFontStep") private var fontStep = 0
   @AppStorage("novelReaderLineSpacing") private var lineSpacing = 7.0
+  @AppStorage("novelReaderTypeface") private var typeface = ReaderTypeface.system
+  @AppStorage("novelReaderFontWeight") private var fontWeight = ReaderFontWeight.regular
+  @AppStorage("novelReaderLetterSpacing") private var letterSpacing = 0.0
+  @AppStorage("novelReaderParagraphSpacing") private var paragraphSpacing = 12.0
+  @AppStorage("novelReaderHorizontalMargin") private var horizontalMargin = 24.0
+  @AppStorage("novelReaderVerticalMargin") private var verticalMargin = 22.0
+  @AppStorage("novelReaderIndent") private var paragraphIndent = 0
   @AppStorage("novelSpeechLanguage") private var speechLanguage = NovelSpeechLanguage.automatic
   @AppStorage("novelSpeechSpeed") private var speechSpeed = 1.0
   @AppStorage("novelSpeechPitch") private var speechPitch = 1.0
@@ -131,7 +138,7 @@ struct NovelReaderView: View {
       case .contents:
         contentsPanel
       case .settings:
-        settingsPanel
+        settingsPanel.presentationDetents([.medium, .large])
       }
     }
     .fileExporter(
@@ -198,7 +205,7 @@ struct NovelReaderView: View {
 
   private var readingContent: some View {
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 12) {
+      LazyVStack(alignment: .leading, spacing: paragraphSpacing) {
         ForEach(blocks) { block in
           blockView(block)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -211,8 +218,8 @@ struct NovelReaderView: View {
         }
       }
       .scrollTargetLayout()
-      .padding(.horizontal, 24)
-      .padding(.vertical, 22)
+      .padding(.horizontal, horizontalMargin)
+      .padding(.vertical, verticalMargin)
       .frame(maxWidth: 720)
       .frame(maxWidth: .infinity)
     }
@@ -232,8 +239,11 @@ struct NovelReaderView: View {
   private func blockView(_ block: NovelBlock) -> some View {
     switch block.content {
     case .paragraph(let parts):
-      Text(attributed(parts))
-        .font(.system(size: max(14, baseFontSize + Double(fontStep) * 2)))
+      Text(attributed(parts, indent: paragraphIndent))
+        .tracking(letterSpacing)
+        .font(.system(
+          size: max(14, baseFontSize + Double(fontStep) * 2), weight: fontWeight.weight,
+          design: typeface.design))
         .foregroundStyle(theme.foreground)
         .lineSpacing(lineSpacing)
         .textSelection(.enabled)
@@ -535,11 +545,28 @@ struct NovelReaderView: View {
   private var settingsPanel: some View {
     NavigationStack {
       Form {
-        Picker("背景", selection: $theme) {
-          ForEach(ReaderTheme.allCases) { theme in Text(theme.rawValue).tag(theme) }
+        Section("背景") {
+          Picker("配色", selection: $theme) {
+            ForEach(ReaderTheme.allCases) { theme in Text(theme.rawValue).tag(theme) }
+          }
         }
-        Stepper("字号 \(19 + fontStep * 2)", value: $fontStep, in: -2...6)
-        Stepper("行距 \(Int(lineSpacing))", value: $lineSpacing, in: 3...16)
+        Section("排版") {
+          Picker("字体", selection: $typeface) {
+            ForEach(ReaderTypeface.allCases) { font in Text(font.rawValue).tag(font) }
+          }
+          Picker("字重", selection: $fontWeight) {
+            ForEach(ReaderFontWeight.allCases) { weight in Text(weight.rawValue).tag(weight) }
+          }
+          Stepper("字号 \(19 + fontStep * 2)", value: $fontStep, in: -2...6)
+          Stepper("行距 \(Int(lineSpacing))", value: $lineSpacing, in: 0...24)
+          Stepper("段距 \(Int(paragraphSpacing))", value: $paragraphSpacing, in: 0...36, step: 2)
+          Stepper("字距 \(letterSpacing.formatted(.number.precision(.fractionLength(1))))",
+                  value: $letterSpacing, in: -0.5...3, step: 0.5)
+          Stepper("首行缩进 \(paragraphIndent) 字", value: $paragraphIndent, in: 0...4)
+          Stepper("左右边距 \(Int(horizontalMargin))", value: $horizontalMargin, in: 0...56, step: 4)
+          Stepper("上下边距 \(Int(verticalMargin))", value: $verticalMargin, in: 0...64, step: 2)
+          Button("恢复默认排版") { resetTypography() }
+        }
         Section("朗读") {
           Picker("语言", selection: $speechLanguage) {
             ForEach(NovelSpeechLanguage.allCases, id: \.self) { language in
@@ -557,6 +584,18 @@ struct NovelReaderView: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("完成") { panel = nil } }
     }
+  }
+
+  private func resetTypography() {
+    fontStep = 0
+    lineSpacing = 7
+    typeface = .system
+    fontWeight = .regular
+    letterSpacing = 0
+    paragraphSpacing = 12
+    horizontalMargin = 24
+    verticalMargin = 22
+    paragraphIndent = 0
   }
 
   private var progress: Double {
@@ -627,7 +666,7 @@ struct NovelReaderView: View {
     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { position = id }
   }
 
-  private func attributed(_ parts: [NovelText]) -> AttributedString {
+  private func attributed(_ parts: [NovelText], indent: Int = 0) -> AttributedString {
     var result = AttributedString()
     for part in parts {
       switch part {
@@ -640,6 +679,9 @@ struct NovelReaderView: View {
         link.link = url
         result += link
       }
+    }
+    if indent > 0, result.characters.first?.isWhitespace == false {
+      result = AttributedString(String(repeating: "\u{3000}", count: indent)) + result
     }
     return result
   }
@@ -731,6 +773,8 @@ private enum ReaderTheme: String, CaseIterable, Identifiable {
   case system = "跟随系统"
   case light = "浅色"
   case sepia = "纸色"
+  case kraft = "牛皮纸"
+  case green = "淡绿"
   case dark = "深色"
 
   var id: Self { self }
@@ -740,6 +784,8 @@ private enum ReaderTheme: String, CaseIterable, Identifiable {
     case .system: ShaftTheme.background
     case .light: .white
     case .sepia: Color(red: 0.97, green: 0.92, blue: 0.83)
+    case .kraft: Color(red: 217 / 255, green: 196 / 255, blue: 155 / 255)
+    case .green: Color(red: 199 / 255, green: 237 / 255, blue: 204 / 255)
     case .dark: Color(red: 0.07, green: 0.07, blue: 0.09)
     }
   }
@@ -749,7 +795,47 @@ private enum ReaderTheme: String, CaseIterable, Identifiable {
     case .system: .primary
     case .light: Color(red: 0.14, green: 0.13, blue: 0.17)
     case .sepia: Color(red: 0.24, green: 0.17, blue: 0.11)
+    case .kraft: Color(red: 63 / 255, green: 51 / 255, blue: 34 / 255)
+    case .green: Color(red: 46 / 255, green: 58 / 255, blue: 47 / 255)
     case .dark: Color(red: 0.91, green: 0.88, blue: 0.95)
+    }
+  }
+}
+
+private enum ReaderTypeface: String, CaseIterable, Identifiable {
+  case system = "系统默认"
+  case serif = "衬线"
+  case rounded = "圆体"
+  case monospaced = "等宽"
+
+  var id: Self { self }
+
+  var design: Font.Design {
+    switch self {
+    case .system: .default
+    case .serif: .serif
+    case .rounded: .rounded
+    case .monospaced: .monospaced
+    }
+  }
+}
+
+private enum ReaderFontWeight: String, CaseIterable, Identifiable {
+  case light = "较细"
+  case regular = "标准"
+  case medium = "适中"
+  case semibold = "较粗"
+  case bold = "粗体"
+
+  var id: Self { self }
+
+  var weight: Font.Weight {
+    switch self {
+    case .light: .light
+    case .regular: .regular
+    case .medium: .medium
+    case .semibold: .semibold
+    case .bold: .bold
     }
   }
 }
