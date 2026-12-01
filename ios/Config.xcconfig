@@ -1,0 +1,5 @@
+// Optional local overrides for a Pixiv mobile OAuth client.
+PIXIV_CLIENT_ID =
+PIXIV_CLIENT_SECRET =
+PIXIV_CLIENT_HASH_SALT =
+#include? "Local.xcconfig"

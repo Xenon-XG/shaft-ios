@@ -1,0 +1,292 @@
+import Foundation
+import Testing
+
+@testable import PixShaftCore
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+@Test func guestRecommendationsUseWalkthroughAndFilterRestrictedWorks() async throws {
+  let batch = try await fixtureClient().feed(.recommendations)
+  let artwork = try #require(batch.artworks.first)
+  #expect(batch.artworks.map(\.id) == [17])
+  #expect(artwork.title == "An illustration")
+  #expect(artwork.pages.count == 2)
+  #expect(artwork.pages.last?.original?.lastPathComponent == "second.jpg")
+  #expect(batch.next == nil)
+}
+
+@Test func signedInRankingPaginatesOnlyWithinItsEndpoint() async throws {
+  let client = fixtureClient()
+  let first = try await client.feed(.ranking(.weekly), access: testAccess)
+  let next = try #require(first.next)
+  let second = try await client.feed(.ranking(.weekly), cursor: next, access: testAccess)
+  #expect(second.artworks.isEmpty)
+  #expect(second.next == nil)
+
+  let otherEndpoint = try #require(URL(string: "https://app-api.pixiv.net/v1/illust/detail"))
+  await #expect(throws: PixivError.invalidURL) {
+    try await client.feed(.ranking(.weekly), cursor: .app(otherEndpoint), access: testAccess)
+  }
+  let wrongHost = try #require(URL(string: "https://example.org/v1/illust/ranking"))
+  await #expect(throws: PixivError.invalidURL) {
+    try await client.feed(.ranking(.weekly), cursor: .app(wrongHost), access: testAccess)
+  }
+}
+
+@Test func guestSearchEscapesItsPathAndQueryAndKeepsTheNextPage() async throws {
+  let batch = try await fixtureClient().feed(.search("猫/犬 + &"))
+  #expect(batch.artworks.map(\.id) == [921])
+  #expect(batch.next == .web(2))
+}
+
+@Test func guestRankingDecodesTheLastPage() async throws {
+  let batch = try await fixtureClient().feed(.ranking(.daily))
+  #expect(batch.artworks.map(\.id) == [17])
+  #expect(batch.artworks.first?.pageCount == 2)
+  #expect(batch.next == nil)
+}
+
+@Test func detailCanLoadEveryPageForAGuest() async throws {
+  let client = fixtureClient()
+  let artwork = try await client.artwork(id: 17)
+  let pages = try await client.pages(for: artwork)
+  #expect(artwork.tags == ["flowers"])
+  #expect(pages.count == 2)
+  #expect(pages[1].width == 950)
+  #expect(pages[1].original?.lastPathComponent == "second.jpg")
+}
+
+@Test func imageFetchSuppliesTheRefererAndNeverSendsAccountHeaders() async throws {
+  let client = fixtureClient()
+  let url = try #require(URL(string: "https://i.pximg.net/thumb.jpg"))
+  let bytes = try await client.image(at: url)
+  #expect(bytes == Data([1, 2, 3]))
+
+  let notPixiv = try #require(URL(string: "https://i.pximg.net.example.org/thumb.jpg"))
+  await #expect(throws: PixivError.invalidURL) { try await client.image(at: notPixiv) }
+}
+
+@Test func accountRequestReportsAuthExpiryAndSavesBookmarksPrivately() async throws {
+  let client = fixtureClient()
+  await #expect(throws: PixivError.authenticationRequired) {
+    try await client.feed(.bookmarks(userID: 42, isPrivate: true), access: testAccess)
+  }
+  try await client.setBookmark(true, artworkID: 17, access: testAccess)
+  try await client.setBookmark(false, artworkID: 17, access: testAccess)
+}
+
+@Test func oauthValidatesTheCallbackAndEncodesTheTokenRequest() async throws {
+  let config = try #require(
+    PixivOAuthConfiguration(
+      clientID: "example-id",
+      clientSecret: "fake + secret"))
+  let login = config.loginURL(challenge: "abc-_")
+  let components = try #require(URLComponents(url: login, resolvingAgainstBaseURL: false))
+  #expect(components.host == "app-api.pixiv.net")
+  #expect(
+    components.queryItems?.contains(URLQueryItem(name: "code_challenge_method", value: "S256"))
+      == true)
+
+  let accepted = try #require(URL(string: "pixiv://account/login?code=a%2Bb"))
+  #expect(PixivOAuthConfiguration.authorizationCode(from: accepted) == "a+b")
+  for invalid in [
+    "pixiv://other/login?code=1",
+    "pixiv://account/elsewhere?code=1",
+    "pixiv://account/login?code=1&code=2",
+    "pixiv://account/login?code=1&error=access_denied",
+    "https://account/login?code=1",
+  ] {
+    let url = try #require(URL(string: invalid))
+    #expect(PixivOAuthConfiguration.authorizationCode(from: url) == nil)
+  }
+
+  let tokens = try await fixtureClient().exchange(
+    .code("a+b", verifier: "verifier"), configuration: config,
+    clientTime: "time", clientHash: "hash"
+  )
+  #expect(tokens.user?.id == 42)
+  #expect(tokens.expiresIn == 3600)
+}
+
+@Test func oauthRefreshDistinguishesRevocationFromBadClientConfiguration() async throws {
+  let config = try #require(PixivOAuthConfiguration(clientID: "example-id", clientSecret: "secret"))
+  let client = fixtureClient()
+  await #expect(throws: PixivError.sessionExpired) {
+    try await client.exchange(
+      .refresh("revoked"), configuration: config,
+      clientTime: "time", clientHash: "hash")
+  }
+  await #expect(throws: PixivError.loginRejected) {
+    try await client.exchange(
+      .refresh("wrong-client"), configuration: config,
+      clientTime: "time", clientHash: "hash")
+  }
+  let renewed = try await client.exchange(
+    .refresh("valid"), configuration: config,
+    clientTime: "time", clientHash: "hash")
+  #expect(renewed.user == nil)
+  #expect(renewed.refreshToken == "rotated")
+}
+
+@Test func artworkSearchAcceptsPositiveIDsAndPixivLinks() {
+  #expect(Artwork.id(from: "1234") == 1234)
+  #expect(Artwork.id(from: "https://www.pixiv.net/en/artworks/1234") == 1234)
+  #expect(Artwork.id(from: "0") == nil)
+  #expect(Artwork.id(from: "https://example.org/artworks/1234") == nil)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["PIXSHAFT_LIVE_TEST"] == "1"))
+func liveGuestCanLoadArtworkAndAThumbnail() async throws {
+  let client = PixivClient()
+  let batch = try await client.feed(.recommendations)
+  let artwork = try #require(batch.artworks.first { $0.thumbnail != nil })
+  let thumbnail = try #require(artwork.thumbnail)
+  let data = try await client.image(at: thumbnail)
+  #expect(data.count > 1024)
+  #expect(!artwork.pages.isEmpty)
+  #expect(data.starts(with: [0xFF, 0xD8]) || data.starts(with: Data("RIFF".utf8)))
+}
+
+private let testAccess = PixivAccess(token: "fake-token", clientTime: "time", clientHash: "hash")
+
+private func fixtureClient() -> PixivClient {
+  let configuration = URLSessionConfiguration.ephemeral
+  configuration.protocolClasses = [FixtureProtocol.self]
+  return PixivClient(session: URLSession(configuration: configuration))
+}
+
+private final class FixtureProtocol: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    guard let url = request.url,
+      let response = Self.fixture(for: request),
+      let reply = HTTPURLResponse(
+        url: url, statusCode: response.0,
+        httpVersion: "HTTP/1.1", headerFields: nil)
+    else {
+      client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+      return
+    }
+    client?.urlProtocol(self, didReceive: reply, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: response.1)
+    client?.urlProtocolDidFinishLoading(self)
+  }
+
+  override func stopLoading() {}
+
+  private static func fixture(for request: URLRequest) -> (Int, Data)? {
+    guard let url = request.url,
+      let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    else { return nil }
+    let authorization = request.value(forHTTPHeaderField: "Authorization")
+    let referer = request.value(forHTTPHeaderField: "Referer")
+    let signed =
+      authorization == "Bearer fake-token"
+      && request.value(forHTTPHeaderField: "X-Client-Hash") == "hash"
+    let body = request.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? ""
+    func success(_ json: String) -> (Int, Data) { (200, Data(json.utf8)) }
+    func query(_ name: String) -> String? {
+      components.queryItems?.first { $0.name == name }?.value
+    }
+
+    switch (components.host, components.percentEncodedPath) {
+    case ("app-api.pixiv.net", "/v1/walkthrough/illusts") where authorization == nil:
+      return success(
+        """
+        {"illusts":[\(artwork),
+          {"id":18,"title":"Restricted","x_restrict":1,
+           "image_urls":{"medium":"https://i.pximg.net/restricted.jpg"}},
+          {"id":19,"title":"Invalid image","x_restrict":0,
+           "image_urls":{"medium":"https://example.org/invalid.jpg"}}],
+         "next_url":"https://example.org/v1/walkthrough/illusts?offset=30"}
+        """)
+    case ("app-api.pixiv.net", "/v1/illust/ranking") where signed && query("mode") == "week":
+      if query("offset") == "30" {
+        return success(#"{"illusts":[],"next_url":null}"#)
+      }
+      return success(
+        """
+        {"illusts":[\(artwork)],
+         "next_url":"https://app-api.pixiv.net/v1/illust/ranking?mode=week&offset=30"}
+        """)
+    case ("www.pixiv.net", "/ajax/search/artworks/%E7%8C%AB%2F%E7%8A%AC%20%2B%20%26")
+    where query("word") == "猫/犬 + &" && query("mode") == "safe":
+      return success(
+        """
+        {"error":false,"body":{"illustManga":{"total":61,"data":[
+           {"id":"921","title":"Flowers","userName":"Artist","xRestrict":0,
+            "url":"https://i.pximg.net/thumb.jpg"}
+        ]}}}
+        """)
+    case ("www.pixiv.net", "/ranking.php") where query("mode") == "daily":
+      return success(
+        """
+        {"contents":[{"illust_id":17,"title":"An illustration","user_name":"Artist",
+                      "illust_page_count":"2","url":"https://i.pximg.net/thumb.jpg"}],
+         "next":false}
+        """)
+    case ("www.pixiv.net", "/ajax/illust/17") where authorization == nil:
+      return success(
+        """
+        {"error":false,"body":{"illustTitle":"An illustration","userName":"Artist",
+         "xRestrict":0,"pageCount":2,"urls":{"regular":"https://i.pximg.net/first.jpg"},
+         "tags":{"tags":[{"tag":"flowers"}]}}}
+        """)
+    case ("www.pixiv.net", "/ajax/illust/17/pages") where authorization == nil:
+      return success(
+        """
+        {"error":false,"body":[
+         {"width":900,"urls":{"regular":"https://i.pximg.net/first-preview.jpg"}},
+         {"width":950,"urls":{"regular":"https://i.pximg.net/second-preview.jpg",
+                               "original":"https://i.pximg.net/second.jpg"}}
+        ]}
+        """)
+    case ("i.pximg.net", "/thumb.jpg")
+    where referer == "https://www.pixiv.net/" && authorization == nil:
+      return (200, Data([1, 2, 3]))
+    case ("app-api.pixiv.net", "/v1/user/bookmarks/illust") where signed:
+      return (400, Data(#"{"error":{"message":"Error occurred at the OAuth process"}}"#.utf8))
+    case ("app-api.pixiv.net", "/v2/illust/bookmark/add")
+    where signed && request.httpMethod == "POST" && body == "illust_id=17&restrict=private":
+      return success("{}")
+    case ("app-api.pixiv.net", "/v1/illust/bookmark/delete")
+    where signed && request.httpMethod == "POST" && body == "illust_id=17":
+      return success("{}")
+    case ("oauth.secure.pixiv.net", "/auth/token")
+    where authorization == nil && request.httpMethod == "POST":
+      if body.contains("grant_type=authorization_code")
+        && body.contains("client_secret=fake%20%2B%20secret") && body.contains("code=a%2Bb")
+      {
+        return success(
+          #"{"access_token":"a","refresh_token":"r","user":{"id":"42","name":"Member"}}"#)
+      }
+      if body.contains("refresh_token=valid") {
+        return success(#"{"access_token":"renewed","refresh_token":"rotated"}"#)
+      }
+      if body.contains("refresh_token=revoked") {
+        return (400, Data(#"{"message":"Invalid refresh token"}"#.utf8))
+      }
+      if body.contains("refresh_token=wrong-client") {
+        return (400, Data(#"{"message":"Invalid client"}"#.utf8))
+      }
+      return nil
+    default:
+      return nil
+    }
+  }
+
+  private static let artwork = """
+    {"id":17,"title":"An illustration","user":{"name":"Artist"},
+     "visible":true,"x_restrict":0,"page_count":2,
+     "image_urls":{"square_medium":"https://i.pximg.net/thumb.jpg"},
+     "meta_pages":[
+       {"image_urls":{"large":"https://i.pximg.net/first-preview.jpg"}},
+       {"image_urls":{"large":"https://i.pximg.net/second-preview.jpg",
+                      "original":"https://i.pximg.net/second.jpg"}}
+     ]}
+    """
+}

@@ -1,0 +1,107 @@
+import PixShaftCore
+import SwiftUI
+
+struct LibraryView: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(LibraryStore.self) private var library
+  @State private var confirmSignOut = false
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 24) {
+        account
+        Text("稍后再看")
+          .font(ShaftTheme.title(22, relativeTo: .title2))
+          .accessibilityAddTraits(.isHeader)
+        if library.artworks.isEmpty {
+          ShaftStatus(
+            title: "还没有保存的作品", icon: "clock",
+            message: "在作品详情中点按「稍后再看」，即可在此找到作品。")
+        } else {
+          ArtworkGrid(artworks: library.artworks)
+        }
+      }
+      .padding(20)
+      .frame(maxWidth: 720, alignment: .leading)
+      .frame(maxWidth: .infinity)
+    }
+    .background(ShaftTheme.background)
+    .navigationTitle("我的")
+    .confirmationDialog("退出 Pixiv 登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
+      Button("退出登录", role: .destructive) { session.signOut() }
+    } message: {
+      Text("此设备上保存的「稍后再看」会保留。")
+    }
+  }
+
+  private var account: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Label(accountName, systemImage: "person.crop.circle")
+        .font(ShaftTheme.title(19, relativeTo: .headline))
+      if let user = session.user {
+        NavigationLink {
+          BookmarksView(userID: user.id)
+        } label: {
+          Label("Pixiv 收藏", systemImage: "bookmark")
+            .frame(minHeight: 48)
+        }
+        Button("退出登录", role: .destructive) { confirmSignOut = true }
+          .frame(minHeight: 48)
+      } else if session.signingIn {
+        ProgressView("正在登录…")
+      } else if session.canSignIn {
+        Button("登录 Pixiv") {
+          Task { await session.signIn() }
+        }
+        .buttonStyle(ShaftPrimaryButton())
+      } else {
+        Text("此构建未配置 Pixiv 登录。你仍可浏览公开作品。")
+          .font(.subheadline)
+          .foregroundStyle(ShaftTheme.muted)
+      }
+      if let error = session.errorMessage {
+        Text(error)
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+      }
+    }
+    .padding(18)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 22))
+  }
+
+  private var accountName: String {
+    guard let user = session.user else { return "访客" }
+    return user.name.isEmpty ? "Pixiv 账号" : user.name
+  }
+}
+
+private struct BookmarksView: View {
+  @Environment(SessionStore.self) private var session
+  let userID: Int64
+  @State private var isPrivate = true
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if session.user?.id == userID {
+        Picker("收藏范围", selection: $isPrivate) {
+          Text("私密").tag(true)
+          Text("公开").tag(false)
+        }
+        .pickerStyle(.segmented)
+        .frame(minHeight: 48)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 720)
+        ArtworkFeedView(
+          feed: .bookmarks(userID: userID, isPrivate: isPrivate),
+          emptyMessage: "这里暂时没有收藏的作品。",
+          contentRevision: session.bookmarkRevision)
+      } else {
+        ShaftStatus(title: "登录后查看 Pixiv 收藏", icon: "person.crop.circle")
+          .frame(maxHeight: .infinity)
+      }
+    }
+    .background(ShaftTheme.background)
+    .navigationTitle("Pixiv 收藏")
+  }
+}

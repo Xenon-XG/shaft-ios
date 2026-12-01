@@ -1,0 +1,344 @@
+import PixShaftCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ArtworkDetailView: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(LibraryStore.self) private var library
+
+  let id: Int64
+  let initial: Artwork?
+  @State private var artwork: Artwork?
+  @State private var pages: [ArtworkPage] = []
+  @State private var isBookmarked: Bool?
+  @State private var isUpdatingBookmark = false
+  @State private var error: String?
+  @State private var bookmarkError: String?
+  @State private var retry = 0
+  @State private var openingPage: OpenPage?
+
+  private struct OpenPage: Identifiable {
+    let id: Int
+    let pages: [ArtworkPage]
+  }
+  private struct LoadKey: Hashable {
+    let session: UUID
+    let retry: Int
+  }
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 22) {
+        if let item = artwork ?? initial {
+          header(item)
+          gallery(item)
+          metadata(item)
+        } else if error == nil {
+          ProgressView("加载作品…")
+            .frame(maxWidth: .infinity, minHeight: 300)
+        }
+        if let error {
+          ShaftStatus(
+            title: "无法加载完整作品", icon: "wifi.exclamationmark",
+            message: error
+          ) { retry += 1 }
+        }
+      }
+      .padding(20)
+      .frame(maxWidth: 720, alignment: .leading)
+      .frame(maxWidth: .infinity)
+    }
+    .background(ShaftTheme.background)
+    .navigationTitle("作品")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      if let item = artwork ?? initial {
+        ToolbarItem(placement: .topBarTrailing) {
+          ShareLink(item: item.pixivURL) {
+            Label("分享作品", systemImage: "square.and.arrow.up")
+          }
+        }
+      }
+    }
+    .fullScreenCover(item: $openingPage) { page in
+      ArtworkViewer(artworkID: id, pages: page.pages, firstPage: page.id)
+    }
+    .alert(
+      "收藏失败",
+      isPresented: Binding(
+        get: { bookmarkError != nil },
+        set: { if !$0 { bookmarkError = nil } }
+      )
+    ) {
+      Button("好", role: .cancel) { bookmarkError = nil }
+    } message: {
+      Text(bookmarkError ?? "")
+    }
+    .task(id: LoadKey(session: session.revision, retry: retry)) { await load() }
+  }
+
+  private var visiblePages: [ArtworkPage] {
+    pages.isEmpty ? ((artwork ?? initial)?.pages ?? []) : pages
+  }
+
+  private func header(_ item: Artwork) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(item.title)
+        .font(ShaftTheme.title(26, relativeTo: .title))
+        .accessibilityAddTraits(.isHeader)
+      if !item.creator.isEmpty {
+        Text(item.creator)
+          .font(ShaftTheme.body(15, relativeTo: .subheadline))
+          .foregroundStyle(ShaftTheme.muted)
+      }
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) { artworkActions(item) }
+        VStack(alignment: .leading, spacing: 0) { artworkActions(item) }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func artworkActions(_ item: Artwork) -> some View {
+    let saved = library.contains(item.id)
+    Button {
+      library.toggle(item)
+    } label: {
+      Label(
+        saved ? "移出稍后再看" : "稍后再看",
+        systemImage: saved ? "clock.badge.checkmark" : "clock"
+      )
+      .frame(minHeight: 48)
+    }
+    if let isBookmarked, session.user != nil {
+      Button {
+        Task { await setBookmark(!isBookmarked) }
+      } label: {
+        Label(
+          isBookmarked ? "取消 Pixiv 收藏" : "收藏到 Pixiv",
+          systemImage: isBookmarked ? "bookmark.fill" : "bookmark"
+        )
+        .frame(minHeight: 48)
+      }
+      .disabled(isUpdatingBookmark)
+    }
+  }
+
+  @ViewBuilder
+  private func gallery(_ item: Artwork) -> some View {
+    if visiblePages.isEmpty {
+      PixivImage(url: item.thumbnail, maxPixels: 880, label: item.title, showsRetry: true)
+        .frame(height: 260)
+        .clipShape(RoundedRectangle(cornerRadius: 22))
+    }
+    LazyVStack(spacing: 12) {
+      ForEach(Array(visiblePages.enumerated()), id: \.offset) { index, page in
+        Button {
+          openingPage = OpenPage(id: index, pages: visiblePages)
+        } label: {
+          Color.clear
+            .aspectRatio(ratio(page), contentMode: .fit)
+            .overlay {
+              PixivImage(
+                url: page.image, maxPixels: 1800,
+                label: "第 \(index + 1) 页")
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("打开第 \(index + 1) 页大图")
+      }
+    }
+  }
+
+  private func metadata(_ item: Artwork) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if !item.caption.isEmpty {
+        Text(plainText(item.caption))
+          .textSelection(.enabled)
+      }
+      if !item.tags.isEmpty {
+        Text(item.tags.map { "#\($0)" }.joined(separator: "  "))
+          .font(.subheadline)
+          .foregroundStyle(ShaftTheme.muted)
+      }
+      Link(destination: item.pixivURL) {
+        Label("在 Pixiv 打开", systemImage: "arrow.up.right")
+          .frame(minHeight: 48)
+      }
+    }
+  }
+
+  private func ratio(_ page: ArtworkPage) -> CGFloat {
+    guard let width = page.width, let height = page.height, width > 0, height > 0
+    else { return 0.8 }
+    return min(3, max(0.36, CGFloat(width) / CGFloat(height)))
+  }
+
+  private func plainText(_ text: String) -> String {
+    text.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
+      .replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+      .replacingOccurrences(of: "&lt;", with: "<")
+      .replacingOccurrences(of: "&gt;", with: ">")
+      .replacingOccurrences(of: "&quot;", with: "\"")
+      .replacingOccurrences(of: "&#39;", with: "'")
+      .replacingOccurrences(of: "&amp;", with: "&")
+  }
+
+  private func load() async {
+    let revision = session.revision
+    error = nil
+    artwork = nil
+    pages = []
+    isBookmarked = nil
+    do {
+      let item: Artwork
+      if session.user == nil, let initial, !initial.pages.isEmpty {
+        item = initial
+      } else {
+        item = try await session.request { access in
+          try await session.client.artwork(id: id, access: access)
+        }
+      }
+      try Task.checkCancellation()
+      guard session.revision == revision else { return }
+      artwork = item
+      if session.user != nil { isBookmarked = item.isBookmarked }
+      let loadedPages = try await session.client.pages(for: item)
+      try Task.checkCancellation()
+      guard session.revision == revision else { return }
+      pages = loadedPages
+    } catch {
+      if !Task.isCancelled, session.revision == revision { self.error = error.localizedDescription }
+    }
+  }
+
+  private func setBookmark(_ enabled: Bool) async {
+    guard !isUpdatingBookmark else { return }
+    let revision = session.revision
+    isUpdatingBookmark = true
+    defer { isUpdatingBookmark = false }
+    do {
+      try await session.setBookmark(enabled, artworkID: id)
+      if session.revision == revision { isBookmarked = enabled }
+    } catch {
+      if session.revision == revision { bookmarkError = error.localizedDescription }
+    }
+  }
+}
+
+private struct ArtworkViewer: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(SessionStore.self) private var session
+  let artworkID: Int64
+  let pages: [ArtworkPage]
+  @State private var selection: Int
+  @State private var download: Task<Void, Never>?
+  @State private var export: OriginalExport?
+  @State private var isExporting = false
+  @State private var error: String?
+
+  init(artworkID: Int64, pages: [ArtworkPage], firstPage: Int) {
+    self.artworkID = artworkID
+    self.pages = pages
+    _selection = State(initialValue: firstPage)
+  }
+
+  var body: some View {
+    NavigationStack {
+      TabView(selection: $selection) {
+        ForEach(Array(pages.enumerated()), id: \.offset) { index, page in
+          PixivImage(
+            url: page.image, maxPixels: 3200,
+            label: "第 \(index + 1) 页", showsRetry: true, allowsZoom: true
+          )
+          .tag(index)
+        }
+      }
+      .tabViewStyle(.page(indexDisplayMode: .never))
+      .background(Color.black)
+      .navigationTitle("\(selection + 1) / \(pages.count)")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button("关闭") { dismiss() }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          if download != nil {
+            ProgressView().accessibilityLabel("正在下载原图")
+          } else if let original = pages[selection].original {
+            Button {
+              startExport(original, page: selection)
+            } label: {
+              Label("导出原图", systemImage: "square.and.arrow.down")
+            }
+          }
+        }
+      }
+      .toolbarColorScheme(.dark, for: .navigationBar)
+      .toolbarBackground(.visible, for: .navigationBar)
+      .toolbarBackground(Color.black, for: .navigationBar)
+    }
+    .preferredColorScheme(.dark)
+    .fileExporter(
+      isPresented: $isExporting, document: export?.document,
+      contentType: export?.type ?? .data, defaultFilename: export?.filename
+    ) { result in
+      if case .failure(let failure) = result { error = failure.localizedDescription }
+      export = nil
+    }
+    .alert(
+      "导出失败",
+      isPresented: Binding(
+        get: { error != nil }, set: { if !$0 { error = nil } }
+      )
+    ) {
+      Button("好", role: .cancel) { error = nil }
+    } message: {
+      Text(error ?? "")
+    }
+    .onDisappear { download?.cancel() }
+  }
+
+  private func startExport(_ original: URL, page: Int) {
+    guard download == nil else { return }
+    download = Task {
+      defer { download = nil }
+      do {
+        let data = try await session.client.image(at: original)
+        try Task.checkCancellation()
+        export = OriginalExport(
+          document: OriginalImage(data: data),
+          type: UTType(filenameExtension: original.pathExtension) ?? .data,
+          filename: "pixiv-\(artworkID)-p\(page + 1)")
+        isExporting = true
+      } catch {
+        if !Task.isCancelled { self.error = error.localizedDescription }
+      }
+    }
+  }
+
+  private struct OriginalExport {
+    let document: OriginalImage
+    let type: UTType
+    let filename: String
+  }
+
+  private struct OriginalImage: FileDocument {
+    static let readableContentTypes: [UTType] = [.data]
+    let data: Data
+
+    init(data: Data) { self.data = data }
+
+    init(configuration: ReadConfiguration) throws {
+      guard let data = configuration.file.regularFileContents else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      self.data = data
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+      FileWrapper(regularFileWithContents: data)
+    }
+  }
+}

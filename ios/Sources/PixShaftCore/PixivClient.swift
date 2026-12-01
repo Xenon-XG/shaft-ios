@@ -1,0 +1,349 @@
+import Foundation
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+public enum PixivError: LocalizedError, Equatable {
+  case unexpectedResponse
+  case invalidURL
+  case authenticationRequired
+  case loginRejected
+  case sessionExpired
+  case forbidden
+  case unavailable
+  case missingPages
+  case http(Int)
+
+  public var errorDescription: String? {
+    switch self {
+    case .unexpectedResponse: "Pixiv 返回了无法读取的数据。"
+    case .invalidURL: "Pixiv 返回的链接无效。"
+    case .authenticationRequired: "请登录 Pixiv 后重试。"
+    case .loginRejected: "Pixiv 拒绝了登录请求，请检查配置或重新登录。"
+    case .sessionExpired: "Pixiv 登录已过期，请重新登录。"
+    case .forbidden: "Pixiv 拒绝了该请求，请稍后重试或登录后再试。"
+    case .unavailable: "该作品已不可用，或超出了当前的内容范围。"
+    case .missingPages: "部分作品图片暂时无法获取。"
+    case .http(let status): "Pixiv 请求失败（HTTP \(status)）。"
+    }
+  }
+}
+
+public struct PixivAccess: Sendable {
+  public let token: String
+  public let clientTime: String
+  public let clientHash: String
+
+  public init(token: String, clientTime: String, clientHash: String) {
+    self.token = token
+    self.clientTime = clientTime
+    self.clientHash = clientHash
+  }
+}
+
+public struct PixivClient: Sendable {
+  private static let appHost = "app-api.pixiv.net"
+  private static let webHost = "www.pixiv.net"
+  private static let imageHost = "i.pximg.net"
+  private static let oauthHost = "oauth.secure.pixiv.net"
+  private static let defaultSession: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpShouldSetCookies = false
+    config.httpCookieStorage = nil
+    config.timeoutIntervalForRequest = 20
+    config.timeoutIntervalForResource = 60
+    return URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
+  }()
+
+  private let session: URLSession
+
+  public init(session: URLSession? = nil) {
+    self.session = session ?? Self.defaultSession
+  }
+
+  public func feed(
+    _ feed: ArtworkFeed,
+    cursor: PageCursor? = nil,
+    access: PixivAccess? = nil
+  ) async throws -> ArtworkBatch {
+    if access == nil {
+      switch feed {
+      case .ranking(let mode):
+        return try await webRanking(mode, cursor: cursor)
+      case .search(let word):
+        return try await webSearch(word, cursor: cursor)
+      case .bookmarks:
+        throw PixivError.authenticationRequired
+      case .recommendations:
+        break
+      }
+    }
+
+    let (path, parameters) = appFeed(feed, signedIn: access != nil)
+    let url: URL
+    if let cursor {
+      guard case .app(let next) = cursor,
+        next.isSecure(on: Self.appHost), next.path == path
+      else { throw PixivError.invalidURL }
+      url = next
+    } else {
+      url = Self.url(Self.appHost, path: path, parameters: parameters)
+    }
+    let data = try await fetch(request(url, access: access))
+    let result: AppFeedResponse = try decode(data)
+    let next = result.nextURL.flatMap {
+      $0.isSecure(on: Self.appHost) && $0.path == path && $0 != url ? PageCursor.app($0) : nil
+    }
+    return ArtworkBatch(artworks: result.illusts.compactMap(\.artwork), next: next)
+  }
+
+  public func artwork(id: Int64, access: PixivAccess? = nil) async throws -> Artwork {
+    guard id > 0 else { throw PixivError.invalidURL }
+    if let access {
+      let url = Self.url(
+        Self.appHost, path: "/v1/illust/detail",
+        parameters: [("illust_id", String(id)), ("filter", "for_ios")])
+      let result: AppDetailResponse = try await decode(fetch(request(url, access: access)))
+      guard result.illust.id == id, let artwork = result.illust.artwork else {
+        throw PixivError.unavailable
+      }
+      return artwork
+    }
+
+    let path = "/ajax/illust/\(id)"
+    let detail: WebDetail = try await webBody(path, parameters: [("lang", "zh")])
+    guard let artwork = detail.artwork(id: id) else { throw PixivError.unavailable }
+    return artwork
+  }
+
+  public func pages(for artwork: Artwork) async throws -> [ArtworkPage] {
+    guard artwork.pages.count < artwork.pageCount else { return artwork.pages }
+    let pages: [WebPage] = try await webBody(
+      "/ajax/illust/\(artwork.id)/pages", parameters: [("lang", "zh")]
+    )
+    let available = pages.compactMap(\.page)
+    guard available.count == artwork.pageCount else { throw PixivError.missingPages }
+    return available
+  }
+
+  public func image(at url: URL) async throws -> Data {
+    guard url.isSecure(on: Self.imageHost) else { throw PixivError.invalidURL }
+    var request = URLRequest(url: url)
+    request.setValue("https://www.pixiv.net/", forHTTPHeaderField: "Referer")
+    request.setValue("image/*", forHTTPHeaderField: "Accept")
+    return try await fetch(request)
+  }
+
+  public func setBookmark(_ bookmarked: Bool, artworkID: Int64, access: PixivAccess) async throws {
+    guard artworkID > 0 else { throw PixivError.invalidURL }
+    let path = bookmarked ? "/v2/illust/bookmark/add" : "/v1/illust/bookmark/delete"
+    var parameters = [("illust_id", String(artworkID))]
+    if bookmarked { parameters.append(("restrict", "private")) }
+    var request = request(Self.url(Self.appHost, path: path), access: access)
+    Self.setForm(parameters, on: &request)
+    _ = try await fetch(request)
+  }
+
+  public func exchange(
+    _ grant: PixivGrant,
+    configuration: PixivOAuthConfiguration,
+    clientTime: String,
+    clientHash: String
+  ) async throws -> PixivTokens {
+    var parameters = [
+      ("client_id", configuration.clientID),
+      ("client_secret", configuration.clientSecret),
+      ("include_policy", "true"),
+      ("get_secure_url", "true"),
+    ]
+    switch grant {
+    case .code(let code, let verifier):
+      parameters += [
+        ("grant_type", "authorization_code"), ("code", code),
+        ("code_verifier", verifier), ("redirect_uri", PixivOAuthConfiguration.redirectURI),
+      ]
+    case .refresh(let token):
+      parameters += [("grant_type", "refresh_token"), ("refresh_token", token)]
+    }
+
+    var request = request(Self.url(Self.oauthHost, path: "/auth/token"))
+    request.setValue(clientTime, forHTTPHeaderField: "X-Client-Time")
+    request.setValue(clientHash, forHTTPHeaderField: "X-Client-Hash")
+    Self.setForm(parameters, on: &request)
+    do {
+      let payload: PixivTokens = try await decode(fetch(request))
+      guard !payload.accessToken.isEmpty, !payload.refreshToken.isEmpty,
+        payload.expiresIn > 0
+      else { throw PixivError.unexpectedResponse }
+      return payload
+    } catch PixivError.http(400), PixivError.authenticationRequired {
+      throw PixivError.loginRejected
+    }
+  }
+
+  private func appFeed(_ feed: ArtworkFeed, signedIn: Bool) -> (String, [(String, String)]) {
+    switch feed {
+    case .recommendations:
+      return signedIn
+        ? ("/v1/illust/recommended", [("filter", "for_ios"), ("include_ranking_illusts", "false")])
+        : ("/v1/walkthrough/illusts", [])
+    case .ranking(let mode):
+      return ("/v1/illust/ranking", [("filter", "for_ios"), ("mode", mode.appMode)])
+    case .search(let word):
+      return (
+        "/v1/search/illust",
+        [
+          ("filter", "for_ios"), ("word", word),
+          ("sort", "date_desc"), ("search_target", "partial_match_for_tags"),
+        ]
+      )
+    case .bookmarks(let id, let isPrivate):
+      return (
+        "/v1/user/bookmarks/illust",
+        [
+          ("filter", "for_ios"), ("user_id", String(id)),
+          ("restrict", isPrivate ? "private" : "public"),
+        ]
+      )
+    }
+  }
+
+  private func webRanking(_ mode: Ranking, cursor: PageCursor?) async throws -> ArtworkBatch {
+    let page = try webPage(cursor)
+    let url = Self.url(
+      Self.webHost, path: "/ranking.php",
+      parameters: [
+        ("format", "json"), ("mode", mode.rawValue),
+        ("content", "illust"), ("p", String(page)),
+      ])
+    let result: WebRanking = try await decode(fetch(request(url)))
+    let next = result.next.flatMap { $0 > page ? PageCursor.web($0) : nil }
+    return ArtworkBatch(artworks: result.contents.compactMap(\.artwork), next: next)
+  }
+
+  private func webSearch(_ word: String, cursor: PageCursor?) async throws -> ArtworkBatch {
+    let page = try webPage(cursor)
+    let result: WebSearch = try await webBody(
+      "/ajax/search/artworks/\(Self.encode(word))",
+      parameters: [
+        ("word", word), ("p", String(page)), ("order", "date_d"),
+        ("mode", "safe"), ("s_mode", "s_tag"), ("type", "all"),
+      ]
+    )
+    let results = result.illustManga
+    let next =
+      results.data.isEmpty || page >= (max(results.total, 1) - 1) / 60 + 1
+      ? nil : PageCursor.web(page + 1)
+    return ArtworkBatch(artworks: results.data.compactMap(\.artwork), next: next)
+  }
+
+  private func webPage(_ cursor: PageCursor?) throws -> Int {
+    guard let cursor else { return 1 }
+    guard case .web(let page) = cursor, page > 0 else { throw PixivError.invalidURL }
+    return page
+  }
+
+  private func webBody<Body: Decodable>(
+    _ path: String, parameters: [(String, String)]
+  ) async throws -> Body {
+    let url = Self.url(Self.webHost, path: path, parameters: parameters)
+    let result: WebResponse<Body> = try await decode(fetch(request(url)))
+    guard !result.error, let body = result.body else { throw PixivError.unavailable }
+    return body
+  }
+
+  private func request(_ url: URL, access: PixivAccess? = nil) -> URLRequest {
+    var request = URLRequest(url: url)
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+    if url.host == Self.webHost {
+      request.setValue("https://www.pixiv.net/", forHTTPHeaderField: "Referer")
+    } else {
+      request.setValue("PixShaft-iOS/0.1", forHTTPHeaderField: "User-Agent")
+      request.setValue("ios", forHTTPHeaderField: "App-OS")
+    }
+    if let access {
+      request.setValue("Bearer \(access.token)", forHTTPHeaderField: "Authorization")
+      request.setValue(access.clientTime, forHTTPHeaderField: "X-Client-Time")
+      request.setValue(access.clientHash, forHTTPHeaderField: "X-Client-Hash")
+    }
+    return request
+  }
+
+  private func fetch(_ request: URLRequest) async throws -> Data {
+    let (data, response) = try await session.data(for: request)
+    guard let response = response as? HTTPURLResponse else { throw PixivError.unexpectedResponse }
+    switch response.statusCode {
+    case 200..<300:
+      return data
+    case 401:
+      throw PixivError.authenticationRequired
+    case 403:
+      throw PixivError.forbidden
+    case 400 where request.url?.host == Self.oauthHost:
+      // A rejected client configuration is different from a revoked user session.
+      let reason = String(decoding: data, as: UTF8.self)
+      if reason.localizedCaseInsensitiveContains("Invalid refresh token") {
+        throw PixivError.sessionExpired
+      }
+      throw PixivError.http(response.statusCode)
+    case 400 where request.url?.host == Self.appHost:
+      struct ErrorResponse: Decodable {
+        struct Body: Decodable { let message: String? }
+        let error: Body
+      }
+
+      if let message = (try? JSONDecoder().decode(ErrorResponse.self, from: data))?
+        .error.message, message.localizedCaseInsensitiveContains("OAuth")
+      {
+        throw PixivError.authenticationRequired
+      }
+      throw PixivError.http(response.statusCode)
+    default:
+      throw PixivError.http(response.statusCode)
+    }
+  }
+
+  private func decode<Value: Decodable>(_ data: Data) throws -> Value {
+    do { return try JSONDecoder().decode(Value.self, from: data) } catch {
+      throw PixivError.unexpectedResponse
+    }
+  }
+
+  static func url(_ host: String, path: String, parameters: [(String, String)] = []) -> URL {
+    var components = URLComponents()
+    components.scheme = "https"
+    components.host = host
+    components.percentEncodedPath = path
+    if !parameters.isEmpty { components.percentEncodedQuery = query(parameters) }
+    return components.url!
+  }
+
+  private static func setForm(_ parameters: [(String, String)], on request: inout URLRequest) {
+    request.httpMethod = "POST"
+    request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+    request.httpBody = Data(query(parameters).utf8)
+  }
+
+  private static func query(_ parameters: [(String, String)]) -> String {
+    parameters.map { "\(encode($0.0))=\(encode($0.1))" }.joined(separator: "&")
+  }
+
+  private static func encode(_ value: String) -> String {
+    let unreserved = CharacterSet(
+      charactersIn:
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+    return value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+  }
+}
+
+private final class RejectRedirects: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+    completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+}

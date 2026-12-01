@@ -1,0 +1,52 @@
+# PixShaft for iOS
+
+这是 [CeuiLiSA/Pixiv-Shaft](https://github.com/CeuiLiSA/Pixiv-Shaft) 的原生 SwiftUI 移植。本仓库包含 iOS 工程，沿用上游的 Pixiv 请求路径、作品数据模型、应用图标和 Montserrat 字体。
+
+## 构建与运行
+
+需要 macOS、Xcode 16 或更新版本，以及 iOS 17 或更新版本的 iPhone / iPad 或模拟器。
+
+在 Xcode 打开 [PixShaft.xcodeproj](PixShaft.xcodeproj)，选择 **PixShaft** scheme 和一个模拟器，按 **Run**。真机运行时，在 **Signing & Capabilities** 选择自己的开发团队，并按需修改 Bundle Identifier。
+
+从仓库根目录也可以执行：
+
+```sh
+swift test --package-path ios
+xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+真实网络冒烟检查会请求 Pixiv 的访客推荐接口并下载一张缩略图：
+
+```sh
+PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
+```
+
+## 已移植功能
+
+- 发现页通过原版的访客推荐端点加载公开作品。登录后切换到个性化推荐。
+- 插画日榜、周榜、月榜，标签和关键词搜索，以及通过作品 ID 或 Pixiv 链接直达详情。访客排行与搜索走 Pixiv 网页接口，登录后使用 App API。列表支持下拉刷新和分页。
+- 作品详情、作者、标签、多页图片、全屏翻页和缩放，以及分享到 Pixiv 作品链接。作品提供原图时，可从全屏查看器导出到「文件」。
+- 本地「稍后再看」。登录后能查看公开和私密收藏，在详情中添加或移除 Pixiv 收藏。新添加的收藏为私密。
+- 当前版本只展示全年龄作品。小说、漫画连载、动图播放、FANBOX、社区、批量下载及 Android 专属能力尚未移植。
+
+## 可选的 Pixiv 登录配置
+
+未配置时应用以访客模式运行。若已有获准用于 Pixiv 移动 OAuth 流程的客户端配置，在 `ios/Local.xcconfig` 写入以下本机构建设置：
+
+```xcconfig
+PIXIV_CLIENT_ID = …
+PIXIV_CLIENT_SECRET = …
+PIXIV_CLIENT_HASH_SALT = …
+```
+
+该文件已被 Git 忽略。以上值会进入构建产物，仅适用于允许分发到移动客户端的配置。账号认证在系统浏览器会话中进行，PKCE 登录回调由应用验证，刷新令牌储存在此设备的钥匙串中。
+
+## 模拟器验收
+
+1. 首次启动选择访客模式浏览首页，打开一张作品，查看大图，尝试双指缩放和「稍后再看」。
+2. 在「我的」确认保存的作品，退出并重开应用确认记录保留。
+3. 试用搜索、切换榜单和加载下一页。Pixiv 网页接口可能因网络或服务端限制返回 HTTP 403，此时应用提供错误和重试。
+4. 如已配置 OAuth，在「我的」登录，检查私密收藏的新增、移除与退出。确认深色、大字体及横屏布局可用。
+
+iOS 构建工作流位于 [ios.yml](../.github/workflows/ios.yml)。项目遵循仓库的 [GPL v2](../LICENSE)，随应用打包的字体使用 [SIL OFL 1.1](App/Fonts/OFL-Montserrat.txt)。
