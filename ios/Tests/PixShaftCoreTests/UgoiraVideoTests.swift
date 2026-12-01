@@ -1,6 +1,7 @@
 #if canImport(AVFoundation)
   import AVFoundation
   import CoreGraphics
+  import CoreVideo
   import Foundation
   import ImageIO
   import Testing
@@ -28,14 +29,22 @@
     #expect(abs(duration.seconds - 0.4) < 0.02)
 
     let reader = try AVAssetReader(asset: asset)
-    let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+    let output = AVAssetReaderTrackOutput(
+      track: track,
+      outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
     try #require(reader.canAdd(output))
     reader.add(output)
     try #require(reader.startReading())
-    let initial = try #require(output.copyNextSampleBuffer())
-    let following = try #require(output.copyNextSampleBuffer())
-    #expect(abs(CMSampleBufferGetPresentationTimeStamp(initial).seconds) < 0.002)
-    #expect(abs(CMSampleBufferGetPresentationTimeStamp(following).seconds - 0.115) < 0.002)
+    var timestamps: [Double] = []
+    while let sample = output.copyNextSampleBuffer() {
+      timestamps.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+    }
+    #expect(reader.status == .completed)
+    #expect(timestamps.count == 2, "Decoded sample times: \(timestamps)")
+    let firstTime = try #require(timestamps.first)
+    let lastTime = try #require(timestamps.last)
+    #expect(abs(firstTime) < 0.002, "Decoded sample times: \(timestamps)")
+    #expect(abs(lastTime - 0.115) < 0.002, "Decoded sample times: \(timestamps)")
   }
 
   private func png(red: CGFloat, blue: CGFloat) throws -> Data {
