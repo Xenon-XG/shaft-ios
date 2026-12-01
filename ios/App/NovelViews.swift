@@ -18,6 +18,7 @@ struct NovelsView: View {
   @State private var rankingDate: Date?
   @State private var input = ""
   @State private var keyword = ""
+  @State private var searchPresented = false
   @State private var options = SearchOptions()
   @State private var directID: Int64?
 
@@ -73,9 +74,13 @@ struct NovelsView: View {
         }
       }
     }
-    .modifier(PixivSearchBar(text: $input, prompt: "标签、关键词或小说 ID", submit: submit))
+    .modifier(
+      PixivSearchBar(
+        text: $input, searchPresented: $searchPresented,
+        prompt: "标签、关键词或小说 ID", submit: submit)
+    )
     .onChange(of: input) { _, value in
-      if value.isEmpty { keyword = "" }
+      if value.isEmpty, searchPresented { keyword = "" }
     }
     .navigationDestination(item: $directID) { id in
       NovelDetailView(id: id, initial: nil)

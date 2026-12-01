@@ -241,9 +241,9 @@ private struct RangeFields: View {
 struct PixivSearchBar: ViewModifier {
   @Environment(SessionStore.self) private var session
   @Binding var text: String
+  @Binding var searchPresented: Bool
   let prompt: String
   let submit: (String) -> Void
-  @State private var searchPresented = false
   @State private var results: [TrendingTag] = []
   @State private var matchedRequest: Query?
 

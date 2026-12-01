@@ -28,3 +28,24 @@ import Testing
   #expect(batch.items.isEmpty)
   #expect(batch.next == .web(2))
 }
+
+@Test func previousAndroidMuteBackupMergesTagsAndWorkKindsIntoCurrentList() throws {
+  var current = ContentFilter()
+  current.aiVisibility = .only
+  current.artists.insert(23)
+  let bytes = Data(
+    #"""
+    {"settings":{"irrelevant":true},"muteEntityList":[
+      {"id":12,"type":0,"tagJson":"{\"name\":\"  Mixed Case \"}"},
+      {"id":42,"type":1},{"id":42,"type":2},{"id":39,"type":3},{"id":0,"type":2}
+    ]}
+    """#.utf8)
+  let merged = try ContentFilterBackup.importing(bytes, into: current)
+  #expect(merged.tags == ["mixed case"])
+  #expect(merged.artists == [23, 39])
+  #expect(merged.artworks == [42])
+  #expect(merged.novels == [42])
+  #expect(merged.aiVisibility == .only)
+  let backup = try ContentFilterBackup.export(merged)
+  #expect(try ContentFilterBackup.importing(backup, into: current) == merged)
+}

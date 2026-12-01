@@ -1,6 +1,7 @@
 import PixShaftCore
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
   @Environment(AppPreferences.self) private var preferences
@@ -77,6 +78,11 @@ private struct BlockedContentView: View {
   @Environment(AppPreferences.self) private var preferences
   @State private var tag = ""
   @State private var artist = ""
+  @State private var importing = false
+  @State private var exporting = false
+  @State private var exportFile: BinaryExportFile?
+  @State private var importTask: Task<Void, Never>?
+  @State private var feedback: String?
 
   var body: some View {
     List {
@@ -116,6 +122,72 @@ private struct BlockedContentView: View {
       }
     }
     .navigationTitle("屏蔽管理")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Menu {
+          Button("合并 JSON 备份") { importing = true }
+          Button("导出屏蔽列表") { export() }
+        } label: {
+          if importTask != nil {
+            ProgressView().accessibilityLabel("正在导入屏蔽列表")
+          } else {
+            Label("屏蔽备份选项", systemImage: "ellipsis.circle")
+          }
+        }
+        .disabled(importTask != nil)
+      }
+    }
+    .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+      switch result {
+      case .success(let url): mergeBackup(at: url)
+      case .failure(let error): feedback = error.localizedDescription
+      }
+    }
+    .fileExporter(
+      isPresented: $exporting, document: exportFile, contentType: .json,
+      defaultFilename: "PixShaft-ContentFilter"
+    ) { result in
+      if case .failure(let error) = result { feedback = error.localizedDescription }
+      exportFile = nil
+    }
+    .alert(
+      "屏蔽备份",
+      isPresented: Binding(get: { feedback != nil }, set: { if !$0 { feedback = nil } })
+    ) {
+      Button("好", role: .cancel) {}
+    } message: {
+      Text(feedback ?? "")
+    }
+    .onDisappear { importTask?.cancel() }
+  }
+
+  private func export() {
+    do {
+      exportFile = BinaryExportFile(data: try ContentFilterBackup.export(preferences.filter))
+      exporting = true
+    } catch {
+      feedback = error.localizedDescription
+    }
+  }
+
+  private func mergeBackup(at url: URL) {
+    guard importTask == nil else { return }
+    importTask = Task {
+      defer { importTask = nil }
+      do {
+        let imported = try await Task.detached(priority: .utility) {
+          let scoped = url.startAccessingSecurityScopedResource()
+          defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+          let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+          return try ContentFilterBackup.importing(bytes, into: ContentFilter())
+        }.value
+        try Task.checkCancellation()
+        preferences.filter.mergeBlocklist(imported)
+        feedback = "已合并屏蔽列表。"
+      } catch {
+        if !Task.isCancelled { feedback = error.localizedDescription }
+      }
+    }
   }
 
   private func entry(_ title: String, remove: @escaping () -> Void) -> some View {

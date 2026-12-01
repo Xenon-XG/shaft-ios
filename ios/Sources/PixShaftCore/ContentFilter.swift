@@ -22,6 +22,13 @@ public struct ContentFilter: Equatable, Codable, Sendable {
     tags.remove(Self.normalized(tag))
   }
 
+  public mutating func mergeBlocklist(_ other: ContentFilter) {
+    artworks.formUnion(other.artworks.filter { $0 > 0 })
+    novels.formUnion(other.novels.filter { $0 > 0 })
+    artists.formUnion(other.artists.filter { $0 > 0 })
+    for tag in other.tags { blockTag(tag) }
+  }
+
   public func allows(_ artwork: Artwork) -> Bool {
     !artworks.contains(artwork.id)
       && allows(creatorID: artwork.creatorID, tags: artwork.tags, isAI: artwork.isAI)

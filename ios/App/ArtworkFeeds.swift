@@ -155,6 +155,7 @@ struct SearchView: View {
   @Environment(SearchLibrary.self) private var history
   @State private var text = ""
   @State private var keyword = ""
+  @State private var searchPresented = false
   @State private var options = SearchOptions()
   @State private var route: ArtworkRoute?
   @State private var artistRoute: ArtistRoute?
@@ -188,9 +189,13 @@ struct SearchView: View {
         }
       }
     }
-    .modifier(PixivSearchBar(text: $text, prompt: "标签、关键词或作品 ID", submit: submit))
+    .modifier(
+      PixivSearchBar(
+        text: $text, searchPresented: $searchPresented,
+        prompt: "标签、关键词或作品 ID", submit: submit)
+    )
     .onChange(of: text) { _, value in
-      if value.isEmpty { keyword = "" }
+      if value.isEmpty, searchPresented { keyword = "" }
     }
     .navigationDestination(item: $route) { route in
       if case .id(let id) = route { ArtworkDetailView(id: id, initial: nil) }
