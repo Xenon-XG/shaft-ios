@@ -59,6 +59,57 @@ import Testing
   #expect(!exported.contains("test-refresh-token"))
 }
 
+@Test func backupEncodingSortsSetsForStableComparisonAcrossRuns() throws {
+  var filter = ContentFilter()
+  filter.artists = [24, 3, 12]
+  for tag in ["z", "a", "m"] { filter.blockTag(tag) }
+  let backup = ShaftBackup(contentFilter: filter)
+  let bytes = try backup.encode()
+  let json = String(decoding: bytes, as: UTF8.self)
+  #expect(json.contains(#""artists":[3,12,24]"#))
+  #expect(json.contains(#""tags":["a","m","z"]"#))
+  let roundTrip = try ShaftBackup.read(bytes)
+  #expect(try roundTrip.encode() == bytes)
+}
+
+@Test func automaticWebDAVSkipsAnExistingBackupAndRecreatesAMissingOne() async throws {
+  let root = try #require(WebDAVLocation(endpoint: "https://dav.example.test/", folder: "Shaft"))
+  let name = "PixShaft-Backup_20261201T010203123Z_iOS_test.json.gz"
+  let backup = ShaftBackup(searches: ["artwork": [RememberedSearch(text: "tag", pinned: true)]])
+
+  for exists in [true, false] {
+    let transport = PixivClient { request in
+      let url = try #require(request.url)
+      #expect(!request.allowsCellularAccess)
+      #if canImport(Darwin)
+        #expect(!request.allowsExpensiveNetworkAccess)
+        #expect(!request.allowsConstrainedNetworkAccess)
+      #endif
+      let status: Int
+      let data: Data
+      if request.httpMethod == "PROPFIND" {
+        #expect(url.path == "/Shaft")
+        #expect(request.value(forHTTPHeaderField: "Depth") == "1")
+        let file = exists ? "<d:response><d:href>/Shaft/\(name)</d:href></d:response>" : ""
+        data = Data("<d:multistatus xmlns:d=\"DAV:\">\(file)</d:multistatus>".utf8)
+        status = 207
+      } else {
+        #expect(!exists)
+        #expect(request.httpMethod == "MKCOL" || request.httpMethod == "PUT")
+        data = Data()
+        status = request.httpMethod == "MKCOL" ? 405 : 201
+      }
+      let response = try #require(
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+      return (data, response)
+    }
+    let client = WebDAVBackupClient(
+      location: root, username: "", password: "", transport: transport, unmeteredNetworkOnly: true)
+    let file = try await client.upload(backup, unlessPresent: name)
+    #expect((file == name) == exists)
+  }
+}
+
 @Test func webDAVLimitsOperationsToTheConfiguredDirectory() async throws {
   let location = try #require(
     WebDAVLocation(endpoint: "https://dav.example.test/root", folder: "apps/Shaft"))

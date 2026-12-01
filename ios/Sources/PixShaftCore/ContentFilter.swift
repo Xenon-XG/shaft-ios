@@ -13,6 +13,17 @@ public struct ContentFilter: Equatable, Codable, Sendable {
 
   public init() {}
 
+  public func encode(to encoder: any Encoder) throws {
+    var fields = encoder.container(keyedBy: CodingKeys.self)
+    try fields.encode(aiVisibility, forKey: .aiVisibility)
+    try fields.encode(artists.sorted(), forKey: .artists)
+    try fields.encode(artworks.sorted(), forKey: .artworks)
+    try fields.encode(novels.sorted(), forKey: .novels)
+    try fields.encode(tags.sorted(), forKey: .tags)
+  }
+
+  private enum CodingKeys: String, CodingKey { case aiVisibility, artists, artworks, novels, tags }
+
   public mutating func blockTag(_ tag: String) {
     let value = Self.normalized(tag)
     if !value.isEmpty { tags.insert(value) }

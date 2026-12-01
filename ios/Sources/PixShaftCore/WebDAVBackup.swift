@@ -71,13 +71,15 @@ public struct WebDAVBackupClient: Sendable {
   public let location: WebDAVLocation
   private let authorization: String?
   private let transport: PixivClient
+  private let unmeteredNetworkOnly: Bool
 
   public init(
     location: WebDAVLocation, username: String, password: String,
-    transport: PixivClient = PixivClient()
+    transport: PixivClient = PixivClient(), unmeteredNetworkOnly: Bool = false
   ) {
     self.location = location
     self.transport = transport
+    self.unmeteredNetworkOnly = unmeteredNetworkOnly
     authorization = username.isEmpty
       ? nil : "Basic " + Data("\(username):\(password)".utf8).base64EncodedString()
   }
@@ -106,7 +108,12 @@ public struct WebDAVBackupClient: Sendable {
     }
   }
 
-  public func upload(_ backup: ShaftBackup) async throws -> String {
+  public func upload(_ backup: ShaftBackup, unlessPresent previousName: String? = nil) async throws
+    -> String
+  {
+    if let previousName, try await backups().contains(where: { $0.name == previousName }) {
+      return previousName
+    }
     let bytes = try backup.encode(compressed: true)
     for index in location.folders.indices {
       let folder = directory(location.folders.prefix(through: index))
@@ -146,9 +153,17 @@ public struct WebDAVBackupClient: Sendable {
   private func send(
     _ method: String, to url: URL, body: Data? = nil, headers: [String: String] = [:]
   ) async throws -> (Data, Int) {
+    try Task.checkCancellation()
     var request = URLRequest(url: url, timeoutInterval: 60)
     request.httpMethod = method
     request.httpBody = body
+    if unmeteredNetworkOnly {
+      request.allowsCellularAccess = false
+      #if canImport(Darwin)
+        request.allowsExpensiveNetworkAccess = false
+        request.allowsConstrainedNetworkAccess = false
+      #endif
+    }
     request.setValue(authorization, forHTTPHeaderField: "Authorization")
     for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
     let (bytes, response) = try await transport.httpResponse(for: request)

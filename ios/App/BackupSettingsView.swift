@@ -7,11 +7,12 @@ struct BackupSettingsView: View {
   @Environment(HistoryStore.self) private var history
   @Environment(PinnedArtistStore.self) private var artists
   @Environment(SearchLibrary.self) private var searches
+  @Environment(WebDAVAutomaticBackup.self) private var backups
   @AppStorage("recordBrowsingHistory.v1") private var recordHistory = true
   @AppStorage("backup.includeHistory.v1") private var includeHistory = true
-  @State private var endpoint = UserDefaults.standard.string(forKey: Keys.endpoint) ?? ""
-  @State private var folder = UserDefaults.standard.string(forKey: Keys.folder) ?? "Shaft"
-  @State private var username = UserDefaults.standard.string(forKey: Keys.username) ?? ""
+  @State private var endpoint = SavedWebDAVConnection.stored()?.location.root.absoluteString ?? ""
+  @State private var folder = SavedWebDAVConnection.stored()?.location.folder ?? "Shaft"
+  @State private var username = SavedWebDAVConnection.stored()?.username ?? ""
   @State private var password = ""
   @State private var files: [WebDAVBackupFile]?
   @State private var activity: Task<Void, Never>?
@@ -21,28 +22,22 @@ struct BackupSettingsView: View {
   @State private var exportFile: BinaryExportFile?
   @State private var pendingRestore: ShaftBackup?
 
-  private enum Keys {
-    static let endpoint = "webDAV.endpoint.v1"
-    static let folder = "webDAV.folder.v1"
-    static let username = "webDAV.username.v1"
+  private var connection: SavedWebDAVConnection? {
+    SavedWebDAVConnection(endpoint: endpoint, folder: folder, username: username)
   }
 
-  private var location: WebDAVLocation? { WebDAVLocation(endpoint: endpoint, folder: folder) }
-  private var accountName: String { username.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var credentialAccount: String? {
-    WebDAVLocation(endpoint: endpoint, folder: "Shaft")
-      .map { $0.root.absoluteString + "\n" + accountName }
+    SavedWebDAVConnection(endpoint: endpoint, folder: "Shaft", username: username)?.credentialAccount
   }
 
   private var client: WebDAVBackupClient? {
-    guard let location, !accountName.contains(":"),
-      accountName.rangeOfCharacter(from: .controlCharacters) == nil,
-      !accountName.isEmpty || password.isEmpty
-    else { return nil }
-    return WebDAVBackupClient(location: location, username: accountName, password: password)
+    guard let connection, !connection.username.isEmpty || password.isEmpty else { return nil }
+    return WebDAVBackupClient(
+      location: connection.location, username: connection.username, password: password)
   }
 
   var body: some View {
+    @Bindable var backups = backups
     Form {
       Section {
         Toggle("包含浏览记录", isOn: $includeHistory)
@@ -65,7 +60,7 @@ struct BackupSettingsView: View {
         Button("测试连接") { checkConnection() }.disabled(client == nil)
       }
       Section {
-        Button("上传当前备份") { upload() }.disabled(client == nil)
+        Button("上传当前备份") { upload() }.disabled(client == nil || backups.uploading)
         Button("刷新备份列表") { refresh() }.disabled(client == nil)
         if let files, files.isEmpty { Text("目录中没有 Shaft 备份。").foregroundStyle(.secondary) }
         ForEach(files ?? []) { file in
@@ -82,6 +77,23 @@ struct BackupSettingsView: View {
         Text("WebDAV 备份")
       } footer: {
         Text("备份写到你指定的服务器。Pixiv 登录凭据和 WebDAV 应用密码保存在设备钥匙串。")
+      }
+      Section {
+        Toggle("自动备份", isOn: $backups.enabled)
+          .disabled(backups.connection == nil && !backups.enabled)
+        if let status = backups.schedulingError {
+          Text(status).font(.footnote).foregroundStyle(.secondary)
+        }
+        if let message = backups.lastMessage, let date = backups.lastDate {
+          LabeledContent("上次自动备份") {
+            VStack(alignment: .trailing, spacing: 4) {
+              Text(date.formatted(date: .abbreviated, time: .shortened))
+              Text(message).font(.caption)
+            }
+          }
+        }
+      } footer: {
+        Text("自动备份使用已保存的连接。iOS 决定实际运行时间，仅使用非计量网络。")
       }
     }
     .disabled(activity != nil)
@@ -104,7 +116,7 @@ struct BackupSettingsView: View {
       }
       files = nil
     }
-    .onChange(of: location) { _, _ in files = nil }
+    .onChange(of: connection?.location) { _, _ in files = nil }
     .onDisappear { activity?.cancel() }
     .fileImporter(
       isPresented: $importing, allowedContentTypes: [.json, UTType(filenameExtension: "gz") ?? .data]
@@ -143,15 +155,6 @@ struct BackupSettingsView: View {
     } message: { Text(feedback ?? "") }
   }
 
-  private func snapshot() async throws -> ShaftBackup {
-    ShaftBackup(
-      preferences: .init(
-        appearance: preferences.appearance.rawValue, accent: preferences.accent.rawValue,
-        tabletTwoPane: preferences.tabletTwoPane, recordHistory: recordHistory),
-      contentFilter: preferences.filter, pinnedArtists: artists.artists, searches: searches.snapshot(),
-      history: includeHistory ? try await history.snapshot() : nil)
-  }
-
   private func apply(_ backup: ShaftBackup) async throws {
     if let records = backup.history { try await history.merge(records) }
     if let pinned = backup.pinnedArtists { try artists.merge(pinned) }
@@ -184,7 +187,7 @@ struct BackupSettingsView: View {
 
   private func export() {
     run {
-      let backup = try await snapshot()
+      let backup = try await backups.snapshot(includeHistory: includeHistory)
       let data = try await Task.detached(priority: .utility) { try backup.encode() }.value
       try Task.checkCancellation()
       exportFile = BinaryExportFile(data: data)
@@ -205,12 +208,9 @@ struct BackupSettingsView: View {
   }
 
   private func saveConnection() {
-    guard let client, let credentialAccount else { return }
+    guard client != nil, let connection else { return }
     do {
-      try EndpointKeychain.write(password, service: .webDAV, account: credentialAccount)
-      UserDefaults.standard.set(client.location.root.absoluteString, forKey: Keys.endpoint)
-      UserDefaults.standard.set(client.location.folder, forKey: Keys.folder)
-      UserDefaults.standard.set(accountName, forKey: Keys.username)
+      try backups.saveConnection(connection, password: password)
       feedback = "WebDAV 连接设置已保存。"
     } catch {
       feedback = error.localizedDescription
@@ -229,8 +229,7 @@ struct BackupSettingsView: View {
   private func upload() {
     guard let client else { return }
     run {
-      let backup = try await snapshot()
-      _ = try await client.upload(backup)
+      try await backups.uploadManually(with: client, includeHistory: includeHistory)
       feedback = "备份已上传。"
     }
   }

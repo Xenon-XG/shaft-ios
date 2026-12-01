@@ -3,20 +3,19 @@ import SwiftUI
 
 @main
 struct PixShaftApp: App {
+  @UIApplicationDelegateAdaptor(WebDAVBackgroundDelegate.self) private var delegate
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.colorScheme) private var systemScheme
   @State private var session = SessionStore()
   @State private var library = LibraryStore()
-  @State private var history = HistoryStore()
   @State private var novelLibrary = NovelLibraryStore()
   @State private var downloads = DownloadStore()
-  @State private var searches = SearchLibrary()
-  @State private var pinnedArtists = PinnedArtistStore()
   @State private var synonyms = TagSynonymStore()
-  @State private var preferences = AppPreferences()
   @State private var link: PixivWorkLink?
 
   var body: some Scene {
+    let backups = delegate.backups
+    let preferences = backups.preferences
     WindowGroup {
       Group {
         if preferences.locked {
@@ -53,13 +52,14 @@ struct PixShaftApp: App {
       .preferredColorScheme(preferences.appearance.scheme)
       .environment(session)
       .environment(library)
-      .environment(history)
+      .environment(backups.history)
       .environment(novelLibrary)
       .environment(downloads)
-      .environment(searches)
-      .environment(pinnedArtists)
+      .environment(backups.searches)
+      .environment(backups.artists)
       .environment(synonyms)
       .environment(preferences)
+      .environment(backups)
       .task(id: synonyms.enabled) {
         if synonyms.enabled { await synonyms.load() }
       }
@@ -71,7 +71,10 @@ struct PixShaftApp: App {
       .onChange(of: preferences.imageRoute) { _, route in downloads.imageRoute = route }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { preferences.lockWhenBackgrounded() }
-        if phase == .active { session.startChangeSync() }
+        if phase == .active {
+          session.startChangeSync()
+          backups.schedule()
+        }
       }
     }
   }
