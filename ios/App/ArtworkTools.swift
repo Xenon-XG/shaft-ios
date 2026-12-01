@@ -10,6 +10,7 @@ import Vision
 struct ArtworkEditorView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
   let url: URL
   let filename: String
   @State private var source: Data?
@@ -156,7 +157,7 @@ struct ArtworkEditorView: View {
     loadError = nil
     defer { if !Task.isCancelled { loading = false } }
     do {
-      let loaded = try await session.client.image(at: url)
+      let loaded = try await session.client.image(at: url, route: preferences.imageRoute)
       try Task.checkCancellation()
       source = loaded
     } catch {

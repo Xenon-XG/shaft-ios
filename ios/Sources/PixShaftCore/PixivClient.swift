@@ -139,9 +139,8 @@ public struct PixivClient: Sendable {
     return available
   }
 
-  public func image(at url: URL) async throws -> Data {
-    guard url.pixivDisplayImage != nil else { throw PixivError.invalidURL }
-    var request = URLRequest(url: url)
+  public func image(at url: URL, route: PixivImageRoute = .official) async throws -> Data {
+    var request = URLRequest(url: try route.destination(for: url))
     request.setValue("https://www.pixiv.net/", forHTTPHeaderField: "Referer")
     request.setValue("image/*", forHTTPHeaderField: "Accept")
     return try await fetch(request)

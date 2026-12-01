@@ -11,6 +11,7 @@ final class DownloadStore {
     directory: URL.applicationSupportDirectory.appending(
       path: "PixShaft/Downloads", directoryHint: .isDirectory))
   private let client = PixivClient()
+  @ObservationIgnored var imageRoute = PixivImageRoute.official
   @ObservationIgnored private var worker: Task<Void, Never>?
   @ObservationIgnored private var currentTransfer: Task<Void, Error>?
   @ObservationIgnored private var currentID: Int64?
@@ -79,7 +80,7 @@ final class DownloadStore {
         let transfer = Task {
           while let page = await ledger.nextPage(for: download.id) {
             try Task.checkCancellation()
-            try await ledger.transfer(page, for: download.id, with: client)
+            try await ledger.transfer(page, for: download.id, with: client, route: imageRoute)
             try await updateList()
           }
         }

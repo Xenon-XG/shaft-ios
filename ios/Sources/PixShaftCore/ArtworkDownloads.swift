@@ -108,9 +108,10 @@ public actor ArtworkDownloadLedger {
     try finishPage(recordAt: index)
   }
 
-  public func transfer(_ page: ArtworkDownloadPage, for id: Int64, with client: PixivClient)
-    async throws
-  {
+  public func transfer(
+    _ page: ArtworkDownloadPage, for id: Int64, with client: PixivClient,
+    route: PixivImageRoute = .official
+  ) async throws {
     try open()
     let initialIndex = try activeRecord(for: id, page: page)
     guard transfers.insert(id).inserted else { throw CancellationError() }
@@ -120,16 +121,19 @@ public actor ArtworkDownloadLedger {
     let metadata = partial.appendingPathExtension("json")
     try FileManager.default.createDirectory(at: folder(for: id), withIntermediateDirectories: true)
 
+    let origin = try route.destination(for: page.source)
     while true {
       try Task.checkCancellation()
       let index = try activeRecord(for: id, page: page)
-      let saved = readPartial(at: partial, metadata: metadata)
+      let saved = readPartial(at: partial, metadata: metadata).flatMap { checkpoint in
+        (checkpoint.image.origin ?? page.source) == origin ? checkpoint : nil
+      }
       if let saved, saved.offset == saved.image.length {
         try finishPartial(partial, metadata: metadata, output: output, recordAt: index)
         return
       }
       let response = try await client.originalImageBytes(
-        at: page.source, offset: saved?.offset ?? 0, partial: saved?.image)
+        at: page.source, offset: saved?.offset ?? 0, partial: saved?.image, route: route)
       try Task.checkCancellation()
       _ = try activeRecord(for: id, page: page)
       switch response {
@@ -150,7 +154,8 @@ public actor ArtworkDownloadLedger {
         }
       case .restart:
         clearPartial(partial, metadata: metadata)
-        let retry = try await client.originalImageBytes(at: page.source, useRange: false)
+        let retry = try await client.originalImageBytes(
+          at: page.source, useRange: false, route: route)
         try Task.checkCancellation()
         guard case .complete(let data) = retry else { throw PixivError.unexpectedResponse }
         try save(data, page: page, for: id)

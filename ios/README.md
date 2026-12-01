@@ -8,6 +8,8 @@
 
 在 Xcode 打开 [PixShaft.xcodeproj](PixShaft.xcodeproj)，选择 **PixShaft** scheme 和一个模拟器，按 **Run**。真机运行时，在 **Signing & Capabilities** 选择自己的开发团队，并按需修改 Bundle Identifier。
 
+GitHub Actions 每次编译都会上传 `PixShaft-iOS-builds`，包括模拟器应用和未签名的真机应用。真机安装需要使用自己的开发团队签名。 [iOS 工作流](https://github.com/Xenon-XG/shaft-ios/actions/workflows/ios.yml)
+
 从仓库根目录也可以执行：
 
 ```sh
@@ -38,7 +40,7 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 - 发现页提供热门标签与 Pixivision 特辑。插画、小说与画师搜索各自保留本地历史，可固定常用搜索或删除记录。
 - FANBOX 支持无需登录的创作者推荐、主页查询、公开投稿列表和赞助方案。pixiv COMIC 登录后提供首页推荐和近期更新。阅读、登录或赞助会打开相应服务的官方页面。
 - 登录后可保存多个 Pixiv 账号，在「我的 → 账号管理」切换或移除；访客模式可保留已添加的账号。
-- 设置支持系统/浅色/深色外观、四种主题色、AI 作品筛选和屏蔽标签、画师或单件作品。应用锁使用设备的面容、指纹或密码验证。
+- 设置支持系统/浅色/深色外观、四种主题色、AI 作品筛选和屏蔽标签、画师或单件作品。应用锁使用设备的面容、指纹或密码验证。网络设置包括 DNS、Pixiv、图片下载和 FANBOX 检查，可选官方图片来源、三个镜像或自定义 HTTPS 反代。
 - 当前版本展示全年龄作品。FANBOX 登录后的原生关注流、社区和 Android 专属能力仍待移植。
 
 ## 可选的 Pixiv 登录配置

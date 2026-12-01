@@ -41,9 +41,11 @@ struct PixShaftApp: App {
       .environment(searches)
       .environment(preferences)
       .task {
+        downloads.imageRoute = preferences.imageRoute
         session.startChangeSync()
         await downloads.start()
       }
+      .onChange(of: preferences.imageRoute) { _, route in downloads.imageRoute = route }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { preferences.lockWhenBackgrounded() }
         if phase == .active { session.startChangeSync() }

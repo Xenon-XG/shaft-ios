@@ -141,7 +141,7 @@ enum UgoiraArchive {
 
 extension PixivClient {
   public func animation(
-    for artwork: Artwork, access: PixivAccess? = nil
+    for artwork: Artwork, access: PixivAccess? = nil, route: PixivImageRoute = .official
   ) async throws -> UgoiraAnimation {
     guard artwork.id > 0, artwork.kind == .animation else { throw PixivError.unavailable }
     let archiveURL: URL
@@ -164,7 +164,7 @@ extension PixivClient {
     guard archiveURL.pixivImage != nil, archiveURL.pathExtension.lowercased() == "zip" else {
       throw PixivError.invalidURL
     }
-    var download = URLRequest(url: archiveURL)
+    var download = URLRequest(url: try route.destination(for: archiveURL))
     download.setValue("https://www.pixiv.net/", forHTTPHeaderField: "Referer")
     download.setValue("application/zip", forHTTPHeaderField: "Accept")
     let data = try await fetch(download)

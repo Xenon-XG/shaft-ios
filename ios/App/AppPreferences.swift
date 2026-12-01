@@ -47,6 +47,15 @@ enum AppAccent: String, CaseIterable, Identifiable {
   }
 }
 
+enum AppImageSource: String, CaseIterable, Identifiable {
+  case official = "Pixiv 官方"
+  case cat = "pixiv.cat"
+  case re = "pixiv.re"
+  case nl = "pixiv.nl"
+  case custom = "自定义反代"
+  var id: Self { self }
+}
+
 @MainActor
 @Observable
 final class AppPreferences {
@@ -67,6 +76,23 @@ final class AppPreferences {
     }
   }
 
+  var imageSource: AppImageSource {
+    didSet { UserDefaults.standard.set(imageSource.rawValue, forKey: Keys.imageSource) }
+  }
+  var imageProxy: String {
+    didSet { UserDefaults.standard.set(imageProxy, forKey: Keys.imageProxy) }
+  }
+
+  var imageRoute: PixivImageRoute {
+    switch imageSource {
+    case .official: .official
+    case .cat: .pixivCat
+    case .re: .pixivRe
+    case .nl: .pixivNL
+    case .custom: PixivImageRoute(proxyURL: imageProxy) ?? .official
+    }
+  }
+
   private(set) var filterRevision = 0
   private(set) var lockEnabled: Bool
   private(set) var locked: Bool
@@ -77,6 +103,8 @@ final class AppPreferences {
     static let accent = "appAccent.v1"
     static let filter = "contentFilter.v1"
     static let lock = "appLock.v1"
+    static let imageSource = "networkImageSource.v1"
+    static let imageProxy = "networkImageProxy.v1"
   }
 
   init() {
@@ -88,6 +116,9 @@ final class AppPreferences {
       defaults.data(forKey: Keys.filter).flatMap {
         try? JSONDecoder().decode(ContentFilter.self, from: $0)
       } ?? ContentFilter()
+    imageSource =
+      defaults.string(forKey: Keys.imageSource).flatMap(AppImageSource.init(rawValue:)) ?? .official
+    imageProxy = defaults.string(forKey: Keys.imageProxy) ?? ""
     let enablesLock = defaults.bool(forKey: Keys.lock)
     lockEnabled = enablesLock
     locked = enablesLock

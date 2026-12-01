@@ -8,6 +8,7 @@ struct UgoiraPlayer: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
   let artwork: Artwork
   @State private var animation: UgoiraAnimation?
   @State private var cache = UgoiraImageCache()
@@ -274,7 +275,8 @@ struct UgoiraPlayer: View {
     failure = nil
     do {
       let loaded = try await session.request { access in
-        try await session.client.animation(for: artwork, access: access)
+        try await session.client.animation(
+          for: artwork, access: access, route: preferences.imageRoute)
       }
       try Task.checkCancellation()
       cache.removeAll()

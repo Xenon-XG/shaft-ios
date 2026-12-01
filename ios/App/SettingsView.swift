@@ -23,6 +23,9 @@ struct SettingsView: View {
           }
         }
       }
+      Section("网络") {
+        NavigationLink("连接与图片来源") { NetworkSettingsView() }
+      }
       Section("内容") {
         Picker("AI 作品", selection: $preferences.filter.aiVisibility) {
           Text("不限").tag(ContentFilter.AIVisibility.all)

@@ -7,6 +7,7 @@ import Foundation
 struct ImageRepresentation: Codable, Equatable, Sendable {
   let validator: String
   let length: Int
+  let origin: URL?
 }
 
 enum ImageTransfer: Sendable {
@@ -20,10 +21,12 @@ enum ImageTransfer: Sendable {
 
 extension PixivClient {
   func originalImageBytes(
-    at url: URL, offset: Int = 0, partial: ImageRepresentation? = nil, useRange: Bool = true
+    at url: URL, offset: Int = 0, partial: ImageRepresentation? = nil,
+    useRange: Bool = true, route: PixivImageRoute = .official
   ) async throws -> ImageTransfer {
     guard ArtworkDownload.supports(url) else { throw PixivError.invalidURL }
-    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+    let destination = try route.destination(for: url)
+    var request = URLRequest(url: destination, cachePolicy: .reloadIgnoringLocalCacheData)
     request.setValue("https://www.pixiv.net/", forHTTPHeaderField: "Referer")
     request.setValue("image/*", forHTTPHeaderField: "Accept")
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
@@ -61,7 +64,8 @@ extension PixivClient {
       }
       if offset == 0, data.count == length { return .complete(data) }
       guard let validator else { return .restart }
-      return .partial(data, ImageRepresentation(validator: validator, length: length))
+      return .partial(
+        data, ImageRepresentation(validator: validator, length: length, origin: destination))
     case 416 where useRange:
       return .restart
     case 403:

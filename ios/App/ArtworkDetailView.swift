@@ -333,6 +333,7 @@ struct ArtworkDetailView: View {
 private struct ArtworkViewer: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
   @Environment(LibraryStore.self) private var library
   @AppStorage("mangaReadingDirection") private var mangaDirection = ReadingDirection.rightToLeft
   let artworkID: Int64
@@ -524,7 +525,7 @@ private struct ArtworkViewer: View {
     download = Task {
       defer { download = nil }
       do {
-        let data = try await session.client.image(at: original)
+        let data = try await session.client.image(at: original, route: preferences.imageRoute)
         try Task.checkCancellation()
         export = OriginalExport(
           document: BinaryExportFile(data: data),
