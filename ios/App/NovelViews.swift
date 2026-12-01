@@ -195,6 +195,12 @@ struct NovelDetailView: View {
                 .frame(minHeight: 48)
             }
           }
+          if session.user != nil {
+            NavigationLink(value: CommentRoute(work: .novel(novel.id))) {
+              Label("小说评论", systemImage: "bubble.left")
+                .frame(minHeight: 48)
+            }
+          }
           Link(destination: novel.pixivURL) {
             Label("在 Pixiv 打开", systemImage: "arrow.up.right")
               .frame(minHeight: 48)
@@ -247,8 +253,15 @@ struct NovelDetailView: View {
         .font(ShaftTheme.title(26, relativeTo: .title))
         .accessibilityAddTraits(.isHeader)
       if !novel.creator.isEmpty {
-        Text(novel.creator)
-          .foregroundStyle(ShaftTheme.muted)
+        if let id = novel.creatorID, id > 0 {
+          NavigationLink(value: ArtistRoute(id: id, name: novel.creator)) {
+            Label(novel.creator, systemImage: "person.crop.circle")
+              .frame(minHeight: 44)
+          }
+        } else {
+          Text(novel.creator)
+            .foregroundStyle(ShaftTheme.muted)
+        }
       }
       if let count = novel.textLength, count > 0 {
         Text("\(count) 字符")

@@ -14,6 +14,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private(set) var revision = UUID()
   private(set) var bookmarkRevision = 0
   private(set) var seriesRevision = 0
+  private(set) var followRevision = 0
   private(set) var signingIn = false
   private(set) var errorMessage: String?
 
@@ -134,6 +135,14 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
       try await client.setWatching(enabled, series: series, kind: kind, access: access)
     }
     seriesRevision += 1
+  }
+
+  func setArtistFollowed(_ enabled: Bool, id: Int64, privately: Bool) async throws {
+    try await request { access in
+      guard let access else { throw PixivError.authenticationRequired }
+      try await client.setArtistFollowed(enabled, id: id, isPrivate: privately, access: access)
+    }
+    followRevision += 1
   }
 
   private func token() async throws -> String {

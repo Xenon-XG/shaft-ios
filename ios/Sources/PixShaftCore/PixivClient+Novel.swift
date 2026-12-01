@@ -92,6 +92,10 @@ extension PixivClient {
       )
     case .series(let series):
       return ("/v2/novel/series", [("series_id", String(series.id))])
+    case .creator(let id):
+      return ("/v1/user/novels", [("user_id", String(id))])
+    case .following(let visibility):
+      return ("/v1/novel/follow", [("restrict", visibility.rawValue)])
     }
   }
 

@@ -4,6 +4,7 @@ public struct Novel: Codable, Hashable, Identifiable, Sendable {
   public let id: Int64
   public let title: String
   public let creator: String
+  public let creatorID: Int64?
   public let cover: URL?
   public let caption: String
   public let tags: [String]
@@ -38,6 +39,8 @@ public enum NovelFeed: Hashable, Sendable {
   case ranking(Ranking, date: String? = nil)
   case search(String)
   case bookmarks(userID: Int64, isPrivate: Bool)
+  case creator(Int64)
+  case following(WorkVisibility)
   case series(WorkSeries)
 }
 
@@ -104,7 +107,8 @@ struct AppNovel: Decodable {
       is_muted != true, is_x_restricted != true, x_restrict == 0 || x_restrict == nil
     else { return nil }
     return Novel(
-      id: id, title: title, creator: user?.name ?? "", cover: image_urls?.display,
+      id: id, title: title, creator: user?.name ?? "", creatorID: user?.id?.value,
+      cover: image_urls?.display,
       caption: caption ?? "", tags: tags?.compactMap(\.name) ?? [], textLength: text_length,
       series: series.flatMap { $0.id > 0 && !$0.title.isEmpty ? $0 : nil },
       isBookmarked: is_bookmarked ?? false)
@@ -150,6 +154,7 @@ struct WebNovelThumbnail: Decodable {
   let novelId: WireID?
   let title: String?
   let userName: String?
+  let userId: WireID?
   let url: URL?
   let coverUrl: URL?
   let cover: Cover?
@@ -165,7 +170,8 @@ struct WebNovelThumbnail: Decodable {
     else { return nil }
     let image = cover?.urls?["480mw"] ?? coverUrl ?? url ?? cover?.urls?["original"]
     return Novel(
-      id: id, title: title, creator: userName ?? "", cover: image?.pixivImage,
+      id: id, title: title, creator: userName ?? "", creatorID: userId?.value,
+      cover: image?.pixivImage,
       caption: description ?? "", tags: tags ?? [], textLength: textLength,
       series: nil, isBookmarked: false)
   }
@@ -213,6 +219,7 @@ struct WebNovelDetail: Decodable {
   let id: WireID?
   let title: String?
   let userName: String?
+  let userId: WireID?
   let coverUrl: URL?
   let description: String?
   let tags: Tags?
@@ -226,7 +233,8 @@ struct WebNovelDetail: Decodable {
     guard self.id?.value == id, let title, !title.isEmpty, xRestrict == 0, (sl ?? 0) <= 4
     else { throw PixivError.unavailable }
     return Novel(
-      id: id, title: title, creator: userName ?? "", cover: coverUrl?.pixivImage,
+      id: id, title: title, creator: userName ?? "", creatorID: userId?.value,
+      cover: coverUrl?.pixivImage,
       caption: description ?? "", tags: tags?.tags.map(\.tag) ?? [],
       textLength: content?.count, series: nil, isBookmarked: false)
   }

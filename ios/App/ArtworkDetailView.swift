@@ -105,9 +105,17 @@ struct ArtworkDetailView: View {
         .font(ShaftTheme.title(26, relativeTo: .title))
         .accessibilityAddTraits(.isHeader)
       if !item.creator.isEmpty {
-        Text(item.creator)
-          .font(ShaftTheme.body(15, relativeTo: .subheadline))
-          .foregroundStyle(ShaftTheme.muted)
+        if let id = item.creatorID, id > 0 {
+          NavigationLink(value: ArtistRoute(id: id, name: item.creator)) {
+            Label(item.creator, systemImage: "person.crop.circle")
+              .font(ShaftTheme.body(15, relativeTo: .subheadline))
+              .frame(minHeight: 44)
+          }
+        } else {
+          Text(item.creator)
+            .font(ShaftTheme.body(15, relativeTo: .subheadline))
+            .foregroundStyle(ShaftTheme.muted)
+        }
       }
       if item.kind == .animation {
         Button {
@@ -216,6 +224,19 @@ struct ArtworkDetailView: View {
         NavigationLink(value: SeriesRoute(kind: .manga, series: series, creatorID: item.creatorID))
         {
           Label(series.title, systemImage: "rectangle.stack")
+            .frame(minHeight: 48)
+        }
+      }
+      if session.user != nil {
+        NavigationLink(value: CommentRoute(work: .illustration(item.id))) {
+          Label("作品评论", systemImage: "bubble.left")
+            .frame(minHeight: 48)
+        }
+        NavigationLink {
+          ArtworkFeedView(feed: .related(item.id), emptyMessage: "暂时没有相关作品。")
+            .navigationTitle("相关作品")
+        } label: {
+          Label("相关作品", systemImage: "square.grid.2x2")
             .frame(minHeight: 48)
         }
       }

@@ -66,6 +66,12 @@ private struct AppNavigation<Content: View>: View {
         .navigationDestination(for: SeriesRoute.self) { route in
           SeriesView(route: route)
         }
+        .navigationDestination(for: ArtistRoute.self) { route in
+          ArtistProfileView(route: route)
+        }
+        .navigationDestination(for: CommentRoute.self) { route in
+          CommentView(route: route)
+        }
     }
   }
 }

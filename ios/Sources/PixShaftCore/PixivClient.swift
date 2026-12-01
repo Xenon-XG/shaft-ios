@@ -45,7 +45,6 @@ public struct PixivAccess: Sendable {
 public struct PixivClient: Sendable {
   static let appHost = "app-api.pixiv.net"
   private static let webHost = "www.pixiv.net"
-  private static let imageHost = "i.pximg.net"
   private static let oauthHost = "oauth.secure.pixiv.net"
   private static let defaultSession: URLSession = {
     let config = URLSessionConfiguration.ephemeral
@@ -77,7 +76,7 @@ public struct PixivClient: Sendable {
         return try await webRanking(mode, category: category, date: date, cursor: cursor)
       case .search(let word, let category):
         return try await webSearch(word, category: category, cursor: cursor)
-      case .latest, .bookmarks:
+      case .latest, .bookmarks, .creator, .following, .related:
         throw PixivError.authenticationRequired
       case .recommendations:
         break
@@ -137,7 +136,7 @@ public struct PixivClient: Sendable {
   }
 
   public func image(at url: URL) async throws -> Data {
-    guard url.isSecure(on: Self.imageHost) else { throw PixivError.invalidURL }
+    guard url.pixivDisplayImage != nil else { throw PixivError.invalidURL }
     var request = URLRequest(url: url)
     request.setValue("https://www.pixiv.net/", forHTTPHeaderField: "Referer")
     request.setValue("image/*", forHTTPHeaderField: "Accept")
@@ -217,6 +216,18 @@ public struct PixivClient: Sendable {
           ("restrict", isPrivate ? "private" : "public"),
         ]
       )
+    case .creator(let id, let category):
+      return (
+        "/v1/user/illusts",
+        [
+          ("filter", "for_ios"), ("user_id", String(id)),
+          ("type", category.rawValue),
+        ]
+      )
+    case .following(let visibility):
+      return ("/v2/illust/follow", [("restrict", visibility.rawValue)])
+    case .related(let id):
+      return ("/v2/illust/related", [("filter", "for_ios"), ("illust_id", String(id))])
     }
   }
 

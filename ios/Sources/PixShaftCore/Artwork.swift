@@ -75,6 +75,9 @@ public enum ArtworkFeed: Hashable, Sendable {
   case ranking(Ranking, category: ArtworkCategory = .illustration, date: String? = nil)
   case search(String, category: ArtworkCategory? = nil)
   case bookmarks(userID: Int64, isPrivate: Bool)
+  case creator(Int64, ArtworkCategory)
+  case following(WorkVisibility)
+  case related(Int64)
 }
 
 public struct FeedBatch<Item: Sendable>: Sendable {
@@ -100,6 +103,11 @@ extension URL {
   }
 
   var pixivImage: URL? { isSecure(on: "i.pximg.net") ? self : nil }
+
+  var pixivDisplayImage: URL? {
+    if isSecure(on: "s.pximg.net"), path.hasPrefix("/common/images/") { return self }
+    return pixivImage
+  }
 }
 
 struct AppFeedResponse: Decodable {

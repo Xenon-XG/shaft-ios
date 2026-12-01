@@ -1,0 +1,346 @@
+import PixShaftCore
+import SwiftUI
+
+struct ArtistRoute: Hashable {
+  let id: Int64
+  var name: String?
+}
+
+struct ArtistProfileView: View {
+  @Environment(SessionStore.self) private var session
+  let route: ArtistRoute
+  @State private var profile: ArtistProfile?
+  @State private var error: String?
+  @State private var actionError: String?
+  @State private var followOverride: Bool?
+  @State private var updating = false
+  @State private var works: ArtistWorks = .illustrations
+  @State private var retry = 0
+
+  private enum ArtistWorks: String, CaseIterable {
+    case illustrations = "插画"
+    case manga = "漫画"
+    case novels = "小说"
+  }
+
+  private struct LoadKey: Hashable {
+    let session: UUID
+    let retry: Int
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if let profile { card(profile) }
+      if let error {
+        ShaftStatus(
+          title: "画师资料加载失败", icon: "person.crop.circle.badge.exclamationmark",
+          message: error
+        ) { retry += 1 }
+      }
+      if session.user != nil {
+        selector
+        workFeed
+      } else if profile == nil && error == nil {
+        ProgressView("加载画师…").frame(maxHeight: .infinity)
+      } else {
+        Spacer()
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(ShaftTheme.background)
+    .navigationTitle(profile?.artist.name ?? route.name ?? "画师")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        ShareLink(item: Artist.pixivURL(id: route.id)) {
+          Label("分享画师", systemImage: "square.and.arrow.up")
+        }
+      }
+    }
+    .alert(
+      "关注操作失败",
+      isPresented: Binding(
+        get: { actionError != nil }, set: { if !$0 { actionError = nil } }
+      )
+    ) {
+      Button("好", role: .cancel) { actionError = nil }
+    } message: {
+      Text(actionError ?? "")
+    }
+    .task(id: LoadKey(session: session.revision, retry: retry)) { await load() }
+  }
+
+  private func card(_ profile: ArtistProfile) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .top, spacing: 12) {
+        ArtistAvatar(url: profile.artist.avatar, name: profile.artist.name)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(profile.artist.name).font(ShaftTheme.title(20, relativeTo: .title3))
+          if let handle = profile.artist.handle, !handle.isEmpty {
+            Text("@\(handle)").font(.subheadline).foregroundStyle(ShaftTheme.muted)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      if !profile.biography.isEmpty {
+        Text(profile.biography.plainPixivCaption)
+          .font(.subheadline)
+          .lineLimit(4)
+          .foregroundStyle(ShaftTheme.muted)
+          .textSelection(.enabled)
+      }
+      let counts = [
+        profile.illustrations.map { "\($0) 插画" },
+        profile.manga.map { "\($0) 漫画" },
+        profile.novels.map { "\($0) 小说" },
+      ].compactMap { $0 }
+      if !counts.isEmpty {
+        Text(counts.joined(separator: " · "))
+          .font(.footnote)
+          .foregroundStyle(ShaftTheme.muted)
+      }
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 14) { actions(profile) }
+        VStack(alignment: .leading, spacing: 2) { actions(profile) }
+      }
+    }
+    .padding(14)
+    .frame(maxWidth: 680, alignment: .leading)
+    .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 22))
+    .padding(.horizontal, 20)
+    .padding(.top, 8)
+  }
+
+  @ViewBuilder
+  private func actions(_ profile: ArtistProfile) -> some View {
+    if let me = session.user?.id, me != route.id {
+      if followOverride ?? profile.artist.isFollowed ?? false {
+        Button {
+          Task { await setFollowed(false, privately: false) }
+        } label: {
+          Label("取消关注", systemImage: "person.badge.minus").frame(minHeight: 48)
+        }
+        .disabled(updating)
+      } else {
+        Menu {
+          Button("公开关注") { Task { await setFollowed(true, privately: false) } }
+          Button("私密关注") { Task { await setFollowed(true, privately: true) } }
+        } label: {
+          Label("关注", systemImage: "person.badge.plus").frame(minHeight: 48)
+        }
+        .disabled(updating)
+      }
+    }
+    if session.user != nil {
+      NavigationLink {
+        ArtistListScreen(title: "关注的画师", feed: .following(route.id, .publicOnly))
+      } label: {
+        Text("关注列表").frame(minHeight: 48)
+      }
+      NavigationLink {
+        ArtistListScreen(title: "粉丝", feed: .followers(route.id))
+      } label: {
+        Text("粉丝").frame(minHeight: 48)
+      }
+    }
+    Link(destination: Artist.pixivURL(id: route.id)) {
+      Label("在 Pixiv 打开", systemImage: "arrow.up.right").frame(minHeight: 48)
+    }
+  }
+
+  private var selector: some View {
+    Picker("画师作品", selection: $works) {
+      ForEach(ArtistWorks.allCases, id: \.self) { kind in
+        Text(kind.rawValue).tag(kind)
+      }
+    }
+    .pickerStyle(.segmented)
+    .frame(minHeight: 48)
+    .padding(.horizontal, 20)
+    .frame(maxWidth: 720)
+  }
+
+  @ViewBuilder
+  private var workFeed: some View {
+    switch works {
+    case .illustrations:
+      ArtworkFeedView(feed: .creator(route.id, .illustration), emptyMessage: "没有可显示的插画。")
+    case .manga:
+      ArtworkFeedView(feed: .creator(route.id, .manga), emptyMessage: "没有可显示的漫画。")
+    case .novels:
+      NovelFeedView(feed: .creator(route.id), emptyMessage: "没有可显示的小说。")
+    }
+  }
+
+  private func load() async {
+    error = nil
+    followOverride = nil
+    profile = nil
+    let revision = session.revision
+    do {
+      let info = try await session.request { access in
+        try await session.client.artist(id: route.id, access: access)
+      }
+      try Task.checkCancellation()
+      guard session.revision == revision else { return }
+      profile = info
+    } catch {
+      if !Task.isCancelled && session.revision == revision {
+        self.error = error.localizedDescription
+      }
+    }
+  }
+
+  private func setFollowed(_ enabled: Bool, privately: Bool) async {
+    guard !updating else { return }
+    updating = true
+    defer { updating = false }
+    let revision = session.revision
+    do {
+      try await session.setArtistFollowed(enabled, id: route.id, privately: privately)
+      if session.revision == revision { followOverride = enabled }
+    } catch {
+      if session.revision == revision { actionError = error.localizedDescription }
+    }
+  }
+}
+
+struct ArtistSearchView: View {
+  @Environment(SessionStore.self) private var session
+  @State private var input = ""
+  @State private var keyword = ""
+  @State private var direct: ArtistRoute?
+
+  var body: some View {
+    Group {
+      if keyword.isEmpty {
+        ShaftStatus(
+          title: "搜索画师", icon: "person.crop.circle",
+          message: "输入画师名、数字 ID 或 Pixiv 画师链接。")
+      } else if session.user == nil {
+        ShaftStatus(title: "登录后按名称搜索画师", icon: "person.crop.circle")
+      } else {
+        ArtistListScreen(title: "搜索画师", feed: .search(keyword))
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(ShaftTheme.background)
+    .navigationTitle("搜索画师")
+    .searchable(text: $input, prompt: "画师名、ID 或链接")
+    .onSubmit(of: .search) {
+      let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+      if let id = Artist.id(fromLink: value) ?? Int64(value), id > 0 {
+        direct = ArtistRoute(id: id)
+      } else {
+        keyword = value
+      }
+    }
+    .onChange(of: input) { _, value in
+      if value.isEmpty { keyword = "" }
+    }
+    .navigationDestination(item: $direct) { route in ArtistProfileView(route: route) }
+  }
+}
+
+struct ArtistListScreen: View {
+  @Environment(SessionStore.self) private var session
+  let title: String
+  let feed: ArtistFeed
+
+  var body: some View {
+    PagedFeedView(
+      feed: feed, emptyMessage: "这里暂时没有画师。",
+      contentRevision: session.followRevision, loadPage: session.client.artists
+    ) { artists in
+      LazyVStack(spacing: 12) {
+        ForEach(artists) { artist in
+          NavigationLink(value: ArtistRoute(id: artist.id, name: artist.name)) {
+            HStack(spacing: 12) {
+              ArtistAvatar(url: artist.avatar, name: artist.name)
+              VStack(alignment: .leading, spacing: 4) {
+                Text(artist.name).font(.headline)
+                if let handle = artist.handle, !handle.isEmpty {
+                  Text("@\(handle)").font(.subheadline).foregroundStyle(ShaftTheme.muted)
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              Image(systemName: "chevron.right").foregroundStyle(ShaftTheme.muted)
+            }
+            .padding(12)
+            .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 22))
+          }
+          .buttonStyle(.plain)
+        }
+      }
+    }
+    .navigationTitle(title)
+  }
+}
+
+struct ArtistAvatar: View {
+  let url: URL?
+  let name: String
+
+  var body: some View {
+    Group {
+      if let url {
+        PixivImage(url: url, maxPixels: 160, label: name, contentMode: .fill)
+      } else {
+        Circle().fill(ShaftTheme.placeholder)
+          .overlay { Image(systemName: "person.fill").foregroundStyle(ShaftTheme.muted) }
+      }
+    }
+    .frame(width: 46, height: 46)
+    .clipShape(Circle())
+    .accessibilityHidden(true)
+  }
+}
+
+struct FollowingWorksView: View {
+  @Environment(SessionStore.self) private var session
+  @State private var novels = false
+  @State private var visibility = WorkVisibility.all
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if let account = session.user {
+        Picker("动态类型", selection: $novels) {
+          Text("插画与漫画").tag(false)
+          Text("小说").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .frame(minHeight: 48)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 720)
+        Picker("关注范围", selection: $visibility) {
+          Text("全部").tag(WorkVisibility.all)
+          Text("公开").tag(WorkVisibility.publicOnly)
+          Text("私密").tag(WorkVisibility.privateOnly)
+        }
+        .pickerStyle(.segmented)
+        .frame(minHeight: 48)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 720)
+        if novels {
+          NovelFeedView(
+            feed: .following(visibility), emptyMessage: "暂时没有新小说。",
+            contentRevision: session.followRevision)
+        } else {
+          ArtworkFeedView(
+            feed: .following(visibility), emptyMessage: "暂时没有新作品。",
+            contentRevision: session.followRevision)
+        }
+        NavigationLink {
+          ArtistListScreen(title: "关注的画师", feed: .following(account.id, visibility))
+        } label: {
+          Label("查看关注的画师", systemImage: "person.2").frame(minHeight: 48)
+        }
+      } else {
+        ShaftStatus(title: "登录后查看关注动态", icon: "person.2.wave.2")
+          .frame(maxHeight: .infinity)
+      }
+    }
+    .background(ShaftTheme.background)
+    .navigationTitle("关注动态")
+  }
+}

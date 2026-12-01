@@ -40,6 +40,15 @@ struct DiscoverView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(ShaftTheme.background)
     .navigationTitle("发现")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        NavigationLink {
+          FollowingWorksView()
+        } label: {
+          Label("关注动态", systemImage: "person.2")
+        }
+      }
+    }
   }
 }
 
@@ -133,6 +142,7 @@ struct SearchView: View {
   @State private var keyword = ""
   @State private var category: ArtworkCategory?
   @State private var route: ArtworkRoute?
+  @State private var artistRoute: ArtistRoute?
 
   var body: some View {
     Group {
@@ -159,11 +169,22 @@ struct SearchView: View {
     }
     .background(ShaftTheme.background)
     .navigationTitle("搜索")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        NavigationLink {
+          ArtistSearchView()
+        } label: {
+          Label("搜索画师", systemImage: "person.crop.circle")
+        }
+      }
+    }
     .searchable(text: $text, prompt: "标签、关键词或作品 ID")
     .onSubmit(of: .search) {
       let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
       if let id = Artwork.id(from: value) {
         route = .id(id)
+      } else if let id = Artist.id(fromLink: value) {
+        artistRoute = ArtistRoute(id: id)
       } else {
         keyword = value
       }
@@ -174,6 +195,7 @@ struct SearchView: View {
     .navigationDestination(item: $route) { route in
       if case .id(let id) = route { ArtworkDetailView(id: id, initial: nil) }
     }
+    .navigationDestination(item: $artistRoute) { route in ArtistProfileView(route: route) }
   }
 }
 
