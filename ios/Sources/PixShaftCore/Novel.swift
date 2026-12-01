@@ -50,15 +50,17 @@ public struct NovelDocument: Codable, Sendable {
   public let imageURLs: [String: URL]
   public let previousID: Int64?
   public let nextID: Int64?
+  public let markerPage: Int?
 
   public init(
     text: String, imageURLs: [String: URL] = [:], previousID: Int64? = nil,
-    nextID: Int64? = nil
+    nextID: Int64? = nil, markerPage: Int? = nil
   ) {
     self.text = text
     self.imageURLs = imageURLs
     self.previousID = previousID
     self.nextID = nextID
+    self.markerPage = markerPage
   }
 
   public func blocks(pixivMarkup: Bool) -> [NovelBlock] {

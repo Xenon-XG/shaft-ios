@@ -118,6 +118,7 @@ enum NovelWebView {
       let text: String?
       let images: [String: NovelWireImage]?
       let seriesNavigation: NovelWireNavigation?
+      let marker: WireNovelMarker?
     }
 
     let novel: Body
@@ -137,7 +138,8 @@ enum NovelWebView {
     return NovelDocument(
       text: text, imageURLs: novelImageURLs(from: novel.images),
       previousID: novel.seriesNavigation?.prevNovel?.validID,
-      nextID: novel.seriesNavigation?.nextNovel?.validID)
+      nextID: novel.seriesNavigation?.nextNovel?.validID,
+      markerPage: novel.marker?.validPage)
   }
 
   // The page contains a JSON object with optional trailing commas in the JavaScript wrapper.

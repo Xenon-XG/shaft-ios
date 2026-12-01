@@ -87,6 +87,12 @@ struct LibraryView: View {
             .frame(minHeight: 48)
         }
         NavigationLink {
+          NovelMarkersView()
+        } label: {
+          Label("Pixiv 小说书签", systemImage: "bookmark.circle")
+            .frame(minHeight: 48)
+        }
+        NavigationLink {
           WatchlistView()
         } label: {
           Label("追更", systemImage: "bell")

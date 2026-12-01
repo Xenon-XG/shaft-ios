@@ -164,6 +164,8 @@ private struct PixShaftDestinations: ViewModifier {
         case .detail(let novel): NovelDetailView(id: novel.id, initial: novel)
         case .id(let id): NovelDetailView(id: id, initial: nil)
         case .reader(let novel): NovelReaderView(source: .online(novel))
+        case .marker(let novel, let page):
+          NovelReaderView(source: .online(novel), startingServerPage: page)
         case .stored(let entry): NovelReaderView(source: .stored(entry))
         }
       }

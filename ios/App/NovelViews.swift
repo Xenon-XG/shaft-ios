@@ -6,6 +6,7 @@ enum NovelRoute: Hashable {
   case detail(Novel)
   case id(Int64)
   case reader(Novel)
+  case marker(Novel, page: Int)
   case stored(NovelShelfEntry)
 }
 
@@ -385,6 +386,69 @@ struct NovelDetailView: View {
       if session.revision == revision { bookmark = enabled }
     } catch {
       if session.revision == revision { actionError = error.localizedDescription }
+    }
+  }
+}
+
+struct NovelMarkersView: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
+  @State private var error: String?
+  @State private var removing: Set<Int64> = []
+
+  var body: some View {
+    Group {
+      if session.user != nil {
+        PagedFeedView(
+          feed: true, emptyMessage: "没有 Pixiv 小说书签。",
+          contentRevision: session.novelMarkerRevision &+ preferences.filterRevision,
+          loadPage: { _, cursor, access in
+            let page = try await session.client.novelMarkers(cursor: cursor, access: access)
+            return page.filtering { preferences.filter.allows($0.novel) }
+          }
+        ) { items in
+          LazyVStack(spacing: 12) {
+            ForEach(items) { item in
+              VStack(alignment: .leading, spacing: 8) {
+                NavigationLink(value: NovelRoute.marker(item.novel, page: item.page)) {
+                  NovelCard(novel: item.novel)
+                }
+                .buttonStyle(.plain)
+                HStack {
+                  Text("第 \(item.page) 页").font(.footnote).foregroundStyle(.secondary)
+                  Spacer()
+                  Button("移除书签") { remove(item) }
+                    .font(.footnote)
+                    .disabled(removing.contains(item.id))
+                }
+              }
+            }
+          }
+        }
+      } else {
+        ShaftStatus(title: "登录后查看 Pixiv 书签", icon: "bookmark")
+          .frame(maxHeight: .infinity)
+      }
+    }
+    .navigationTitle("Pixiv 小说书签")
+    .alert(
+      "书签操作失败",
+      isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })
+    ) {
+      Button("好", role: .cancel) {}
+    } message: {
+      Text(error ?? "")
+    }
+  }
+
+  private func remove(_ item: MarkedNovel) {
+    guard removing.insert(item.id).inserted else { return }
+    let scope = session.revision
+    Task {
+      defer { removing.remove(item.id) }
+      do { try await session.setNovelMarker(page: nil, novelID: item.id) } catch {
+        if session.revision == scope { self.error = error.localizedDescription }
+      }
     }
   }
 }

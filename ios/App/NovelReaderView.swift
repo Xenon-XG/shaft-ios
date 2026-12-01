@@ -21,6 +21,13 @@ struct NovelReaderView: View {
       }
     }
 
+    var pixivID: Int64? {
+      switch self {
+      case .online(let novel): novel.id
+      case .stored(let book): book.pixivID
+      }
+    }
+
     var usesPixivMarkup: Bool {
       switch self {
       case .online: true
@@ -38,6 +45,10 @@ struct NovelReaderView: View {
   @AppStorage("novelReaderLineSpacing") private var lineSpacing = 7.0
 
   let source: Source
+  var startingServerPage: Int? = nil
+
+  @State private var serverPage: Int?
+  @State private var updatingMarker = false
   @State private var document: NovelDocument?
   @State private var blocks: [NovelBlock] = []
   @State private var position: Int?
@@ -223,6 +234,24 @@ struct NovelReaderView: View {
       } label: {
         Label(marked ? "移除当前位置书签" : "添加书签", systemImage: marked ? "bookmark.slash" : "bookmark")
       }
+      if session.user != nil, let id = source.pixivID {
+        let page = pixivPage(at: current)
+        Button {
+          Task { await updateMarker(page, novelID: id) }
+        } label: {
+          Label("将第 \(page) 页设为 Pixiv 书签", systemImage: "bookmark.circle")
+        }
+        .disabled(updatingMarker)
+        if let serverPage {
+          if let destination = pagePosition(serverPage) {
+            Button("跳到 Pixiv 书签 · 第 \(serverPage) 页") { jump(to: destination) }
+          }
+          Button("移除 Pixiv 书签") {
+            Task { await updateMarker(nil, novelID: id) }
+          }
+          .disabled(updatingMarker)
+        }
+      }
       Button {
         panel = .settings
       } label: {
@@ -254,6 +283,11 @@ struct NovelReaderView: View {
           Button("开篇") { select(blocks.first?.id) }
           ForEach(blocks.filter { isHeading($0.content) }) { block in
             Button(heading(block.content)) { select(block.id) }
+          }
+        }
+        if let serverPage, let marker = pagePosition(serverPage) {
+          Section("Pixiv 书签") {
+            Button("第 \(serverPage) 页") { select(marker) }
           }
         }
         Section("本地书签") {
@@ -316,6 +350,27 @@ struct NovelReaderView: View {
     return blocks.first { $0.content == .pageBreak(page) }?.id
   }
 
+  private func pixivPage(at id: Int) -> Int {
+    guard !blocks.isEmpty else { return 1 }
+    for block in blocks.prefix(through: min(max(0, id), blocks.count - 1)).reversed() {
+      if case .pageBreak(let page) = block.content { return page }
+    }
+    return 1
+  }
+
+  private func updateMarker(_ page: Int?, novelID: Int64) async {
+    guard !updatingMarker else { return }
+    updatingMarker = true
+    let scope = session.revision
+    defer { updatingMarker = false }
+    do {
+      try await session.setNovelMarker(page: page, novelID: novelID)
+      if session.revision == scope { serverPage = page }
+    } catch {
+      if session.revision == scope { actionError = error.localizedDescription }
+    }
+  }
+
   private func isHeading(_ content: NovelBlock.Content) -> Bool {
     switch content {
     case .chapter, .pageBreak: true
@@ -366,6 +421,7 @@ struct NovelReaderView: View {
     error = nil
     blocks = []
     document = nil
+    serverPage = nil
     let revision = session.revision
     do {
       let loaded: NovelDocument
@@ -390,12 +446,15 @@ struct NovelReaderView: View {
       guard !parsed.isEmpty else { throw PixivError.unexpectedResponse }
       document = loaded
       blocks = parsed
-      if let previous = library.readingState(for: source.key).position,
+      if session.user != nil { serverPage = loaded.markerPage ?? startingServerPage }
+      if let requested = startingServerPage, let jump = pagePosition(requested) {
+        position = jump
+      } else if let previous = library.readingState(for: source.key).position,
         parsed.indices.contains(previous)
       {
         position = previous
       } else {
-        position = parsed.first?.id
+        position = serverPage.flatMap(pagePosition) ?? parsed.first?.id
       }
     } catch {
       if !Task.isCancelled, session.revision == revision { self.error = error.localizedDescription }

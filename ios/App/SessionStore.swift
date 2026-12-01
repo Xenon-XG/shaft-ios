@@ -18,6 +18,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private(set) var accounts: [PixivTokens.User] = []
   private(set) var revision = UUID()
   private(set) var bookmarkRevision = 0
+  private(set) var novelMarkerRevision = 0
   private(set) var seriesRevision = 0
   private(set) var followRevision = 0
   private(set) var signingIn = false
@@ -210,6 +211,14 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
       PendingChange(
         kind: .novelBookmark, targetID: novelID, enabled: enabled,
         bookmarkVisibility: visibility, bookmarkTags: tags))
+  }
+
+  func setNovelMarker(page: Int?, novelID: Int64) async throws {
+    try await request { access in
+      guard let access else { throw PixivError.authenticationRequired }
+      try await client.setNovelMarker(page: page, novelID: novelID, access: access)
+    }
+    novelMarkerRevision &+= 1
   }
 
   func setWatching(_ enabled: Bool, series: WorkSeries, kind: SeriesKind) async throws {

@@ -97,7 +97,10 @@ final class NovelLibraryStore {
     let entry = NovelShelfEntry(
       id: NovelShelfEntry.key(pixivID: novel.id), pixivID: novel.id,
       title: novel.title, creator: novel.creator, date: Date())
-    try write(document, entry: entry)
+    let offline = NovelDocument(
+      text: document.text, imageURLs: document.imageURLs, previousID: document.previousID,
+      nextID: document.nextID)
+    try write(offline, entry: entry)
   }
 
   func importText(from selection: [URL], encoding: LocalNovelEncoding) async
