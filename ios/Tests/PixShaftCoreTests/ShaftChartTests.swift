@@ -113,3 +113,99 @@ import Testing
   #expect(tags.items.first?.tag == "ブルー")
   #expect(tags.items.first?.translated == "蓝")
 }
+
+@Test func shaftRecentAndTrendingArtistsUseTheirOwnPeriodsAndIgnoreAccountState() async throws {
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    let body: String
+    switch url.path {
+    case "/api/v1/recent/works":
+      #expect(query.contains(URLQueryItem(name: "type", value: "novel")))
+      if !query.contains(URLQueryItem(name: "window", value: "day")) {
+        #expect(!query.contains { $0.name == "window" })
+      }
+      body = #"{"items":[],"next_url":"https://example.test/api/v1/recent/works?type=novel&window=day&offset=30"}"#
+    case "/api/v1/trending/users":
+      #expect(query.contains(URLQueryItem(name: "window", value: "month")))
+      #expect(!query.contains { $0.name == "type" })
+      body = #"""
+        {"items":[
+          {"target_id":3,"follow_count":49,"meta":{"name":"Artist","account":"artist","avatar_url":"https://i.pximg.net/artist.jpg"}},
+          {"target_id":5,"follow_count":20,"meta":null}
+        ]}
+        """#
+    default: throw URLError(.unsupportedURL)
+    }
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (Data(body.utf8), response)
+  }
+  let charts = try #require(ShaftCharts(endpoint: "https://example.test", client: client))
+  var query = ShaftChartQuery()
+  query.chart = .recent
+  query.content = .novel
+  let live = try await charts.feed(query)
+  #expect(live.next == nil)
+  query.recentWindow = .daily
+  let byDay = try await charts.feed(query)
+  let cursor = try #require(byDay.next)
+  query.recentWindow = nil
+  await #expect(throws: PixivError.invalidURL) {
+    try await charts.feed(query, cursor: cursor)
+  }
+
+  query.chart = .trendingArtists
+  query.window = .monthly
+  let artists = try await charts.feed(query)
+  #expect(artists.items.map(\.count) == [49])
+  let row = try #require(artists.items.first?.work)
+  if case .artist(let artist) = row {
+    #expect(artist.id == 3)
+    #expect(artist.handle == "artist")
+    #expect(artist.avatar?.host == "i.pximg.net")
+    #expect(artist.isFollowed == nil)
+  } else {
+    Issue.record("Expected a trending artist")
+  }
+}
+
+@Test func shaftCalendarDirectoriesValidateBucketsAndLengthFiltersAreNovelOnly() async throws {
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    let body: String
+    switch url.path {
+    case "/api/v1/discover/years":
+      #expect(query == [URLQueryItem(name: "type", value: "novel")])
+      body = #"{"years":[{"year":"2022","count":31},{"year":"2026","count":84},{"year":"2026"},{"year":"xx"}]}"#
+    case "/api/v1/discover/months":
+      #expect(query == [URLQueryItem(name: "type", value: "manga")])
+      body = #"{"months":[{"month":"2024-06","count":20},{"month":"2025-12","count":60},{"month":"2026-13"}]}"#
+    case "/api/v1/discover/most-bookmarked":
+      if query.contains(URLQueryItem(name: "type", value: "novel")) {
+        #expect(query.contains(URLQueryItem(name: "length", value: "long")))
+      } else {
+        #expect(!query.contains { $0.name == "length" })
+      }
+      body = #"{"items":[]}"#
+    default: throw URLError(.unsupportedURL)
+    }
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (Data(body.utf8), response)
+  }
+  let charts = try #require(ShaftCharts(endpoint: "https://example.test/", client: client))
+  let years = try await charts.periods(.years, content: .novel)
+  #expect(years.map(\.id) == ["2026", "2022"])
+  #expect(years.map(\.count) == [84, 31])
+  let months = try await charts.periods(.months, content: .manga)
+  #expect(months.map(\.id) == ["2025-12", "2024-06"])
+
+  var query = ShaftChartQuery()
+  query.novelLength = .long
+  _ = try await charts.feed(query)
+  query.content = .novel
+  _ = try await charts.feed(query)
+}

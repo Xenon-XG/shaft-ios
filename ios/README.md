@@ -48,7 +48,7 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 - 「设置 → 同义词词典」提供原版的 Google Play 词典，可编辑目标标签、同义词和备注，也可导入或导出兼容 Android Shaft 的 `Shaft-SynonymDict.json`。启用后，作品详情和收藏编辑会匹配作品的原文与译文标签。
 - 「设置 → 备份与恢复」可导出本地 JSON 或将 gzip 备份传到自己配置的 HTTPS WebDAV，随后从文件或 WebDAV 列表恢复。备份包括外观、屏蔽、搜索、置顶画师和可选的浏览记录。可读取 Android Shaft 的 JSON 和 `.json.gz` 中保存的屏蔽、历史、搜索和置顶画师。iOS 导出使用自己的格式，WebDAV 密码保存在设备钥匙串中。
 - 可在保存 WebDAV 连接后启用自动备份。应用以约一天为间隔向 iOS 请求后台执行，实际时间取决于系统调度。自动备份仅使用非计量网络。内容相同且远端上一份文件仍在时跳过上传，设置页显示最近一次运行结果。
-- 「排行 → Shaft 扩展榜单」支持收藏、浏览量、趋势、壁纸、画师和系列排名，需配置兼容 Shaft API V2 的 HTTPS 服务。可按年份、月份、标签和 AI 作品筛选收藏榜。
+- 「排行 → Shaft 扩展榜单」支持收藏、浏览量、趋势、实时热榜、壁纸、画师、人气画师和系列排名，需配置兼容 Shaft API V2 的 HTTPS 服务。收藏榜可从服务目录选择年份、月份和标签，并按 AI 类型或小说篇幅筛选。
 - 当前版本展示全年龄作品。Shaft 社区和私信、历史云同步以及部分 Android 专属功能仍待移植。
 
 ## 可选的 Pixiv 登录配置

@@ -5,10 +5,14 @@ struct ShaftChartsView: View {
   @Environment(AppPreferences.self) private var preferences
   @AppStorage("shaftChartsEndpoint.v1") private var endpoint = ""
   @State private var endpointDraft = ""
-  @State private var query = ShaftChartQuery()
+  @State private var query: ShaftChartQuery
   @State private var filterDraft = ShaftChartQuery()
   @State private var showingEndpoint = false
   @State private var showingFilters = false
+
+  init(query: ShaftChartQuery = ShaftChartQuery()) {
+    _query = State(initialValue: query)
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -75,14 +79,16 @@ struct ShaftChartsView: View {
           Text("收藏").tag(ShaftChartQuery.Chart.bookmarks)
           Text("浏览量").tag(ShaftChartQuery.Chart.views)
           Text("趋势").tag(ShaftChartQuery.Chart.trending)
+          Text("实时热榜").tag(ShaftChartQuery.Chart.recent)
           Text("壁纸").tag(ShaftChartQuery.Chart.wallpaper)
           Text("画师").tag(ShaftChartQuery.Chart.artists)
+          Text("人气画师").tag(ShaftChartQuery.Chart.trendingArtists)
           Text("系列").tag(ShaftChartQuery.Chart.series)
         }
         .pickerStyle(.menu)
         Spacer()
       }
-      if query.chart != .wallpaper && query.chart != .artists {
+      if query.chart != .wallpaper && query.chart != .artists && query.chart != .trendingArtists {
         Picker("作品类型", selection: $query.content) {
           if query.chart != .series {
             Text("插画").tag(ShaftChartQuery.Content.illustration)
@@ -101,11 +107,19 @@ struct ShaftChartsView: View {
           Label("筛选收藏榜", systemImage: "line.3.horizontal.decrease")
             .frame(minHeight: 44)
         }
-      case .trending:
+      case .trending, .trendingArtists:
         Picker("趋势周期", selection: $query.window) {
           Text("日").tag(Ranking.daily)
           Text("周").tag(Ranking.weekly)
           Text("月").tag(Ranking.monthly)
+        }
+        .pickerStyle(.segmented)
+      case .recent:
+        Picker("实时热榜周期", selection: $query.recentWindow) {
+          Text("实时").tag(nil as Ranking?)
+          Text("日").tag(Ranking.daily as Ranking?)
+          Text("周").tag(Ranking.weekly as Ranking?)
+          Text("月").tag(Ranking.monthly as Ranking?)
         }
         .pickerStyle(.segmented)
       case .wallpaper:
@@ -161,13 +175,28 @@ struct ShaftChartsView: View {
         TextField("创作月份，例如 2025-02", text: $filterDraft.month)
         TextField("完整标签", text: $filterDraft.tag)
         if let charts = ShaftCharts(endpoint: endpoint) {
+          NavigationLink("按年份选择") {
+            ShaftChartPeriodsView(
+              charts: charts, period: .years, content: filterDraft.content, selection: $filterDraft.year)
+          }
+          NavigationLink("按月份选择") {
+            ShaftChartPeriodsView(
+              charts: charts, period: .months, content: filterDraft.content, selection: $filterDraft.month)
+          }
           NavigationLink("选择热门标签") {
             ShaftChartTagsView(
               charts: charts, content: filterDraft.content, selection: $filterDraft.tag)
           }
         }
         TextField("作品标题或画师名", text: $filterDraft.keyword)
-        if filterDraft.content != .novel {
+        if filterDraft.content == .novel {
+          Picker("小说篇幅", selection: $filterDraft.novelLength) {
+            Text("不限").tag(ShaftChartQuery.NovelLength.all)
+            Text("短篇").tag(ShaftChartQuery.NovelLength.short)
+            Text("中篇").tag(ShaftChartQuery.NovelLength.medium)
+            Text("长篇").tag(ShaftChartQuery.NovelLength.long)
+          }
+        } else {
           Picker("AI 作品", selection: $filterDraft.aiVisibility) {
             Text("不限").tag(ContentFilter.AIVisibility.all)
             Text("排除 AI").tag(ContentFilter.AIVisibility.exclude)
@@ -267,13 +296,89 @@ private struct ShaftChartRow: View {
         }
       }
       Spacer()
-      Label(entry.count.formatted(), systemImage: chart == .views ? "eye" : "bookmark")
+      Label(entry.count.formatted(), systemImage: metricIcon)
         .font(.footnote.monospacedDigit())
         .foregroundStyle(.secondary)
+        .accessibilityLabel("\(metric) \(entry.count.formatted())")
     }
     .padding(10)
     .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 18))
     .contentShape(Rectangle())
+  }
+
+  private var metricIcon: String {
+    switch chart {
+    case .views: "eye"
+    case .trendingArtists: "person.badge.plus"
+    default: "bookmark"
+    }
+  }
+
+  private var metric: String {
+    switch chart {
+    case .views: "浏览次数"
+    case .trendingArtists: "新增关注次数"
+    default: "收藏数"
+    }
+  }
+}
+
+private struct ShaftChartPeriodsView: View {
+  @Environment(\.dismiss) private var dismiss
+  let charts: ShaftCharts
+  let period: ShaftChartPeriod
+  let content: ShaftChartQuery.Content
+  @Binding var selection: String
+  @State private var options: [ShaftChartPeriodBucket]?
+  @State private var failure: String?
+  @State private var retry = 0
+
+  var body: some View {
+    List {
+      Button("不限") { choose("") }
+      if let options {
+        if options.isEmpty {
+          ContentUnavailableView("服务暂未提供此目录", systemImage: "calendar")
+        }
+        ForEach(options) { entry in
+          Button {
+            choose(entry.id)
+          } label: {
+            HStack {
+              Text(entry.id)
+              Spacer()
+              Text(entry.count.formatted()).foregroundStyle(.secondary)
+              if entry.id == selection { Image(systemName: "checkmark") }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityAddTraits(entry.id == selection ? .isSelected : [])
+        }
+      } else if let failure {
+        ShaftStatus(title: "目录加载失败", icon: "calendar", message: failure) { retry += 1 }
+      } else {
+        ProgressView("加载目录…")
+      }
+    }
+    .navigationTitle(period == .years ? "创作年份" : "创作月份")
+    .navigationBarTitleDisplayMode(.inline)
+    .task(id: retry) {
+      failure = nil
+      do {
+        let loaded = try await charts.periods(period, content: content)
+        try Task.checkCancellation()
+        options = loaded
+      } catch {
+        if !Task.isCancelled { failure = error.localizedDescription }
+      }
+    }
+  }
+
+  private func choose(_ value: String) {
+    selection = value
+    dismiss()
   }
 }
 

@@ -15,8 +15,10 @@ public struct ShaftChartQuery: Hashable, Sendable {
     case bookmarks
     case views
     case trending
+    case recent
     case wallpaper
     case artists
+    case trendingArtists
     case series
 
     fileprivate var path: String {
@@ -24,8 +26,10 @@ public struct ShaftChartQuery: Hashable, Sendable {
       case .bookmarks: "/api/v1/discover/most-bookmarked"
       case .views: "/api/v1/discover/most-viewed"
       case .trending: "/api/v1/trending/works"
+      case .recent: "/api/v1/recent/works"
       case .wallpaper: "/api/v1/discover/wallpapers"
       case .artists: "/api/v1/discover/artists"
+      case .trendingArtists: "/api/v1/trending/users"
       case .series: "/api/v1/discover/series"
       }
     }
@@ -37,9 +41,14 @@ public struct ShaftChartQuery: Hashable, Sendable {
     case average = "avg"
   }
 
+  public enum NovelLength: String, CaseIterable, Sendable {
+    case all, short, medium, long
+  }
+
   public var chart = Chart.bookmarks
   public var content = Content.illustration
   public var window = Ranking.weekly
+  public var recentWindow: Ranking?
   public var wallpaper = Wallpaper.phone
   public var artistSort = ArtistSort.total
   public var year = ""
@@ -47,12 +56,13 @@ public struct ShaftChartQuery: Hashable, Sendable {
   public var tag = ""
   public var keyword = ""
   public var aiVisibility = ContentFilter.AIVisibility.all
+  public var novelLength = NovelLength.all
 
   public init() {}
 
   fileprivate var parameters: [(String, String)] {
     var parameters = [("limit", "30")]
-    if chart != .wallpaper && chart != .artists {
+    if chart != .wallpaper && chart != .artists && chart != .trendingArtists {
       let type = chart == .series && content == .illustration ? Content.manga : content
       parameters.append(("type", type.rawValue))
     }
@@ -63,13 +73,19 @@ public struct ShaftChartQuery: Hashable, Sendable {
       if !month.isEmpty { parameters.append(("month", month)) }
       if !tag.isEmpty { parameters.append(("tag", tag)) }
       if !keyword.isEmpty { parameters.append(("q", keyword)) }
-      if content != .novel, aiVisibility != .all {
+      if content == .novel, novelLength != .all {
+        parameters.append(("length", novelLength.rawValue))
+      } else if content != .novel, aiVisibility != .all {
         parameters.append(("ai", aiVisibility.rawValue))
       }
     case .views, .series:
       break
     case .trending:
       parameters += [("window", window.appMode), ("include_meta", "1"), ("sort", "bookmark")]
+    case .recent:
+      if let recentWindow { parameters.append(("window", recentWindow.appMode)) }
+    case .trendingArtists:
+      parameters.append(("window", window.appMode))
     case .wallpaper:
       parameters.append(("screen", wallpaper.rawValue))
     case .artists:
@@ -77,6 +93,20 @@ public struct ShaftChartQuery: Hashable, Sendable {
     }
     return parameters
   }
+}
+
+public enum ShaftChartPeriod: String, Sendable {
+  case years, months
+
+  fileprivate func accepts(_ value: String) -> Bool {
+    let pattern = self == .years ? #"^[0-9]{4}$"# : #"^[0-9]{4}-(0[1-9]|1[0-2])$"#
+    return value.range(of: pattern, options: .regularExpression) == value.startIndex..<value.endIndex
+  }
+}
+
+public struct ShaftChartPeriodBucket: Identifiable, Sendable {
+  public let id: String
+  public let count: Int
 }
 
 public struct ShaftChartEntry: Identifiable, Sendable {
@@ -125,6 +155,10 @@ public struct ShaftCharts: Sendable {
       let result: ArtistChartResponse = try client.decode(data)
       items = (result.user_previews ?? []).compactMap { $0.entry(sort: query.artistSort) }
       next = result.next_url
+    case .trendingArtists:
+      let result: TrendingArtistChartResponse = try client.decode(data)
+      items = result.items.compactMap(\.entry)
+      next = result.next_url
     case .series:
       let result: SeriesChartResponse = try client.decode(data)
       let kind: SeriesKind = query.content == .novel ? .novel : .manga
@@ -136,6 +170,22 @@ public struct ShaftCharts: Sendable {
       next = result.next_url
     }
     return FeedBatch(items: items, next: nextPage(next, current: url, first: first))
+  }
+
+  public func periods(
+    _ period: ShaftChartPeriod, content: ShaftChartQuery.Content
+  ) async throws -> [ShaftChartPeriodBucket] {
+    let (data, _, _) = try await fetchPage(
+      path: "/api/v1/discover/\(period.rawValue)",
+      parameters: [("type", content.rawValue)], cursor: nil)
+    let response: ChartPeriodResponse = try client.decode(data)
+    let raw = period == .years ? response.years : response.months
+    var seen = Set<String>()
+    return (raw ?? []).compactMap { bucket in
+      let value = period == .years ? bucket.year : bucket.month
+      guard let value, period.accepts(value), seen.insert(value).inserted else { return nil }
+      return ShaftChartPeriodBucket(id: value, count: max(0, bucket.count ?? 0))
+    }.sorted { $0.id > $1.id }
   }
 
   public func tags(
@@ -190,6 +240,9 @@ public struct ShaftCharts: Sendable {
     else { return false }
     let required = URLComponents(url: first, resolvingAgainstBaseURL: false)?.queryItems ?? []
     let items = URLComponents(url: destination, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    if first.path.hasSuffix("/recent/works"),
+      !required.contains(where: { $0.name == "window" }),
+      items.contains(where: { $0.name == "window" }) { return false }
     return required.filter { $0.name != "limit" }.allSatisfy { item in
       items.filter { $0.name == item.name } == [item]
     }
@@ -243,6 +296,44 @@ public struct ShaftChartTag: Decodable, Identifiable, Sendable {
 
 private struct ChartTagResponse: Decodable {
   let tags: [ShaftChartTag]?
+  let next_url: URL?
+}
+
+private struct ChartPeriodResponse: Decodable {
+  struct Bucket: Decodable {
+    let year: String?
+    let month: String?
+    let count: Int?
+  }
+
+  let years: [Bucket]?
+  let months: [Bucket]?
+}
+
+private struct TrendingArtistChartResponse: Decodable {
+  struct Item: Decodable {
+    struct Profile: Decodable {
+      let name: String?
+      let account: String?
+      let avatar_url: URL?
+    }
+
+    let target_id: Int64
+    let follow_count: Int?
+    let meta: Profile?
+
+    var entry: ShaftChartEntry? {
+      guard target_id > 0, let meta,
+        let name = meta.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty
+      else { return nil }
+      let artist = Artist(
+        id: target_id, name: name, handle: meta.account,
+        avatar: meta.avatar_url?.pixivDisplayImage, isFollowed: nil)
+      return ShaftChartEntry(id: target_id, work: .artist(artist), count: max(0, follow_count ?? 0))
+    }
+  }
+
+  let items: [Item]
   let next_url: URL?
 }
 
