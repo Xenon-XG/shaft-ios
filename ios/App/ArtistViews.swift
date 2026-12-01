@@ -22,7 +22,7 @@ struct ArtistProfileView: View {
   @State private var openExtra: Extra?
 
   private enum Extra: String, Identifiable {
-    case mangaSeries, novelSeries, artworkBookmarks, novelBookmarks
+    case mangaSeries, novelSeries, artworkBookmarks, novelBookmarks, relatedArtists
     var id: Self { self }
   }
 
@@ -108,6 +108,8 @@ struct ArtistProfileView: View {
           emptyMessage: "这位画师没有公开收藏的小说。"
         )
         .navigationTitle("公开小说收藏")
+      case .relatedArtists:
+        ArtistListScreen(title: "相关画师", feed: .related(route.id))
       }
     }
   }
@@ -191,6 +193,7 @@ struct ArtistProfileView: View {
         Button("小说系列") { openExtra = .novelSeries }
         Button("公开作品收藏") { openExtra = .artworkBookmarks }
         Button("公开小说收藏") { openExtra = .novelBookmarks }
+        Button("相关画师") { openExtra = .relatedArtists }
       } label: {
         Label("更多画师内容", systemImage: "ellipsis.circle").frame(minHeight: 48)
       }
@@ -367,33 +370,150 @@ struct ArtistListScreen: View {
   let title: String
   let feed: ArtistFeed
 
+  private var contentRevision: Int {
+    switch feed {
+    case .recommended, .related: 0
+    default: session.followRevision
+    }
+  }
+
   var body: some View {
     PagedFeedView(
       feed: feed, emptyMessage: "这里暂时没有画师。",
-      contentRevision: session.followRevision, loadPage: session.client.artists
+      contentRevision: contentRevision, loadPage: session.client.artists
     ) { artists in
       LazyVStack(spacing: 12) {
         ForEach(artists) { artist in
-          NavigationLink(value: ArtistRoute(id: artist.id, name: artist.name)) {
-            HStack(spacing: 12) {
-              ArtistAvatar(url: artist.avatar, name: artist.name)
-              VStack(alignment: .leading, spacing: 4) {
-                Text(artist.name).font(.headline)
-                if let handle = artist.handle, !handle.isEmpty {
-                  Text("@\(handle)").font(.subheadline).foregroundStyle(ShaftTheme.muted)
-                }
-              }
-              .frame(maxWidth: .infinity, alignment: .leading)
-              Image(systemName: "chevron.right").foregroundStyle(ShaftTheme.muted)
-            }
-            .padding(12)
-            .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 22))
-          }
-          .buttonStyle(.plain)
+          ArtistFeedCard(artist: artist)
         }
       }
     }
     .navigationTitle(title)
+  }
+}
+
+private struct ArtistFeedCard: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
+  let artist: Artist
+  @State private var followOverride: Bool?
+  @State private var updating = false
+  @State private var failure: String?
+
+  private var pending: PendingChange? { session.pendingChange(.artistFollow, targetID: artist.id) }
+
+  private var previews: [ArtistWorkPreview] {
+    let filter = preferences.filter
+    return Array(artist.workPreviews.lazy.filter { item in
+      switch item {
+      case .artwork(let work): filter.allows(work)
+      case .novel(let work): filter.allows(work)
+      }
+    }.prefix(3))
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 12) {
+        NavigationLink(value: ArtistRoute(id: artist.id, name: artist.name)) {
+          HStack(spacing: 12) {
+            ArtistAvatar(url: artist.avatar, name: artist.name)
+            VStack(alignment: .leading, spacing: 4) {
+              Text(artist.name).font(.headline)
+              if let handle = artist.handle, !handle.isEmpty {
+                Text("@" + handle).font(.subheadline).foregroundStyle(ShaftTheme.muted)
+              }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        if let account = session.user, account.id != artist.id {
+          followAction
+        }
+      }
+      let works = previews
+      if !works.isEmpty {
+        HStack(spacing: 8) {
+          ForEach(works.indices, id: \.self) { index in
+            preview(works[index])
+          }
+          ForEach(works.count..<3, id: \.self) { _ in
+            Color.clear.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
+          }
+        }
+        .buttonStyle(.plain)
+      }
+    }
+    .padding(12)
+    .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 22))
+    .onChange(of: artist.isFollowed) { _, _ in followOverride = nil }
+    .onChange(of: session.revision) { _, _ in followOverride = nil }
+    .alert("关注操作失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+      Button("好", role: .cancel) { failure = nil }
+    } message: { Text(failure ?? "") }
+  }
+
+  private var followAction: some View {
+    let followed = pending?.enabled ?? followOverride ?? artist.isFollowed ?? false
+    return HStack(spacing: 4) {
+      if let pending { ChangeIndicator(change: pending) }
+      Menu {
+        if followed {
+          Button("取消关注", role: .destructive) { updateFollow(false, privately: false) }
+        } else {
+          Button("公开关注") { updateFollow(true, privately: false) }
+          Button("私密关注") { updateFollow(true, privately: true) }
+        }
+      } label: {
+        Label(followed ? "已关注" : "关注", systemImage: followed ? "person.fill.checkmark" : "person.badge.plus")
+          .labelStyle(.iconOnly)
+          .frame(minWidth: 44, minHeight: 44)
+      }
+      .disabled(updating)
+    }
+  }
+
+  @ViewBuilder private func preview(_ item: ArtistWorkPreview) -> some View {
+    switch item {
+    case .artwork(let work):
+      NavigationLink(value: ArtworkRoute.artwork(work)) {
+        cover(work.thumbnail, title: work.title)
+      }
+    case .novel(let work):
+      NavigationLink(value: NovelRoute.detail(work)) {
+        cover(work.cover, title: work.title)
+      }
+    }
+  }
+
+  private func cover(_ url: URL?, title: String) -> some View {
+    ShaftTheme.placeholder.aspectRatio(1, contentMode: .fit)
+      .overlay {
+        if let url {
+          PixivImage(url: url, maxPixels: 256, label: "", contentMode: .fill)
+            .accessibilityHidden(true)
+        }
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 9))
+      .accessibilityLabel(title)
+  }
+
+  private func updateFollow(_ enabled: Bool, privately: Bool) {
+    guard !updating, let account = session.user, account.id != artist.id else { return }
+    let scope = session.revision
+    updating = true
+    Task {
+      defer { updating = false }
+      guard session.revision == scope else { return }
+      do {
+        try await session.setArtistFollowed(enabled, id: artist.id, privately: privately)
+        if session.revision == scope { followOverride = enabled }
+      } catch {
+        if session.revision == scope { failure = error.localizedDescription }
+      }
+    }
   }
 }
 
@@ -462,6 +582,17 @@ struct FollowingWorksView: View {
     }
     .background(ShaftTheme.background)
     .navigationTitle("关注动态")
+    .toolbar {
+      if session.user != nil {
+        ToolbarItem(placement: .topBarTrailing) {
+          NavigationLink {
+            ArtistListScreen(title: "推荐画师", feed: .recommended)
+          } label: {
+            Label("推荐画师", systemImage: "person.2")
+          }
+        }
+      }
+    }
   }
 }
 

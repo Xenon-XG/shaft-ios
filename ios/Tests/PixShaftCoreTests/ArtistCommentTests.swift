@@ -21,6 +21,35 @@ import Testing
   try await client.setArtistFollowed(false, id: 13, isPrivate: false, access: socialAccess)
 }
 
+@Test func artistRecommendationsCarryWorkPreviewsAndPaginateWithinTheirEndpoint() async throws {
+  let client = socialClient()
+  let related = try await client.artists(.related(13), access: socialAccess)
+  #expect(related.items.map(\.id) == [14])
+  #expect(related.next == nil)
+  let recommended = try await client.artists(.recommended, access: socialAccess)
+  let previews = try #require(recommended.items.first?.workPreviews)
+  #expect(previews.count == 2)
+  if case .artwork(let work) = previews.first {
+    #expect(work.id == 42)
+  } else {
+    Issue.record("Missing illustration preview")
+  }
+  if case .novel(let work) = previews.last {
+    #expect(work.id == 41)
+  } else {
+    Issue.record("Missing novel preview")
+  }
+  let cursor = try #require(recommended.next)
+  let more = try await client.artists(.recommended, cursor: cursor, access: socialAccess)
+  #expect(more.items.map(\.id) == [15])
+  await #expect(throws: PixivError.invalidURL) {
+    try await client.artists(.related(0), access: socialAccess)
+  }
+  await #expect(throws: PixivError.authenticationRequired) {
+    try await client.artists(.recommended)
+  }
+}
+
 @Test func commentThreadsUseWorkTypeAndParentWithEncodableText() async throws {
   let client = socialClient()
   let root = try await client.comments(CommentQuery(.illustration(42)), access: socialAccess)
@@ -58,6 +87,18 @@ private func socialClient() -> PixivClient {
     case "/v1/user/follower" where value("user_id") == "13":
       text =
         #"{"user_previews":[{"user":{"id":"13","name":"Artist"}},{"is_muted":true,"user":{"id":9,"name":"Muted"}}]}"#
+    case "/v1/user/related" where value("seed_user_id") == "13" && value("filter") == "for_android":
+      text = #"{"user_previews":[{"user":{"id":14,"name":"Related"}}],"next_url":"https://app-api.pixiv.net/v1/user/recommended?offset=20"}"#
+    case "/v1/user/recommended" where value("filter") == "for_ios" && value("offset") == nil:
+      text = #"""
+        {"user_previews":[{"user":{"id":13,"name":"Artist"},"illusts":[
+          {"id":42,"title":"Preview","x_restrict":0,"image_urls":{"medium":"https://i.pximg.net/sample.jpg"}},
+          {"id":8,"title":"Unavailable","visible":false,"image_urls":{"medium":"https://i.pximg.net/sample.jpg"}}
+        ],"novels":[{"id":41,"title":"Fiction","image_urls":{"medium":"https://i.pximg.net/cover.jpg"}}]}],
+        "next_url":"https://app-api.pixiv.net/v1/user/recommended?filter=for_ios&offset=20"}
+        """#
+    case "/v1/user/recommended" where value("filter") == "for_ios" && value("offset") == "20":
+      text = #"{"user_previews":[{"user":{"id":15,"name":"More"}}]}"#
     case "/v2/illust/follow" where value("restrict") == "private":
       text = #"{"illusts":[]}"#
     case "/v1/user/follow/add"

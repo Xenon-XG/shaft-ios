@@ -12,6 +12,7 @@ public struct Artist: Hashable, Identifiable, Sendable {
   public let handle: String?
   public let avatar: URL?
   public let isFollowed: Bool?
+  public internal(set) var workPreviews: [ArtistWorkPreview] = []
 
   public static func id(fromLink text: String) -> Int64? {
     guard let url = URL(string: text),
@@ -39,6 +40,13 @@ public enum ArtistFeed: Hashable, Sendable {
   case search(String)
   case following(Int64, WorkVisibility)
   case followers(Int64)
+  case recommended
+  case related(Int64)
+}
+
+public enum ArtistWorkPreview: Hashable, Sendable {
+  case artwork(Artwork)
+  case novel(Novel)
 }
 
 struct AppArtist: Decodable {
@@ -72,6 +80,16 @@ struct AppArtistPage: Decodable {
   struct Preview: Decodable {
     let user: AppArtist?
     let is_muted: Bool?
+    let illusts: [AppArtwork]?
+    let novels: [AppNovel]?
+
+    var artist: Artist? {
+      guard is_muted != true, var artist = user?.artist else { return nil }
+      let illustrations = (illusts ?? []).compactMap(\.artwork)
+      let novels = (novels ?? []).compactMap(\.novel).filter { $0.cover != nil }
+      artist.workPreviews = illustrations.map(ArtistWorkPreview.artwork) + novels.map(ArtistWorkPreview.novel)
+      return artist
+    }
   }
 
   let user_previews: [Preview]
@@ -130,10 +148,17 @@ extension PixivClient {
     case .followers(let id):
       path = "/v1/user/follower"
       parameters = [("filter", "for_ios"), ("user_id", String(id))]
+    case .recommended:
+      path = "/v1/user/recommended"
+      parameters = [("filter", "for_ios")]
+    case .related(let id):
+      guard id > 0 else { throw PixivError.invalidURL }
+      path = "/v1/user/related"
+      parameters = [("filter", "for_android"), ("seed_user_id", String(id))]
     }
     let url = try appPageURL(path: path, parameters: parameters, cursor: cursor)
     let result: AppArtistPage = try await decode(fetch(request(url, access: access)))
-    let artists = result.user_previews.compactMap { $0.is_muted == true ? nil : $0.user?.artist }
+    let artists = result.user_previews.compactMap(\.artist)
     return FeedBatch(items: artists, next: nextAppPage(result.next_url, after: url))
   }
 
