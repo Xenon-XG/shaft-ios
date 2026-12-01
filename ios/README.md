@@ -50,7 +50,7 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 - 可在保存 WebDAV 连接后启用自动备份。应用以约一天为间隔向 iOS 请求后台执行，实际时间取决于系统调度。自动备份仅使用非计量网络。内容相同且远端上一份文件仍在时跳过上传，设置页显示最近一次运行结果。
 - 「排行 → Shaft 扩展榜单」支持收藏、浏览量、趋势、实时热榜、壁纸、画师、人气画师和系列排名，需配置兼容 Shaft API V2 的 HTTPS 服务。收藏榜可从服务目录选择年份、月份和标签，并按 AI 类型或小说篇幅筛选。
 - 「发现 → Shaft」使用同一服务加载站长推荐与实时热榜预览，可打开全部榜单并继续翻页。
-- 「我的 → 浏览记录 → 云端浏览记录」可用获准的、与当前 Pixiv 账号匹配的 Shaft 服务访问令牌连接 HTTPS 服务。支持按类别查询、搜索、翻页、删除单条和清空云端记录。令牌按账号和服务保存在设备钥匙串。显式启用上传后，只同步新浏览记录，失败的上传可重试。本机记录可独立查看和备份。
+- 「我的 → 浏览记录 → 云端浏览记录」可使用与当前 Pixiv 账号匹配的 Shaft 访问令牌或已签发的会话 JSON 连接 HTTPS 服务。支持按类别查询、搜索、翻页、删除单条和清空云端记录。凭据按账号和服务保存在设备钥匙串。导入完整会话后支持自动续期。显式启用上传后，只同步新浏览记录，失败的上传可重试。本机记录可独立查看和备份。
 - 当前版本展示全年龄作品。Shaft 社区、私信以及部分 Android 专属功能仍待移植。
 
 ## 可选的 Pixiv 登录配置
@@ -86,9 +86,15 @@ iOS 构建工作流位于 [ios.yml](../.github/workflows/ios.yml)。项目遵循
 Core ML 模型源自移植基线中的 `app/src/main/assets/models/Real-ESRGANv3-anime/x2.param` 和 `x2.bin`。可用 Python 3、NumPy 和 coremltools 9.0 运行 [模型转换脚本](Tools/convert_realesrgan.py) 重新生成。权重许可见 [Real-ESRGAN](App/Licenses/Real-ESRGAN.txt) 及其 [ncnn 发布项目](App/Licenses/Real-ESRGAN-ncnn.txt)。
 
 
+## Shaft 云端历史会话
+
+在「云端历史连接」填写接口的 HTTPS 基础地址。可以粘贴访问令牌，也可以选择由服务方提供的会话 JSON。导入时应用会用当前访问令牌验证账号，因此导入文件需要仍能使用的访问令牌。
+
+会话 JSON 使用 Shaft 授权响应字段 `token_type`、`uid`、`session_id`、`generation`、`access_token`、`access_expires_at`、`refresh_token` 和 `refresh_expires_at`，以及该会话绑定的 `device_id`。两个到期时间使用 Unix 毫秒。续期通过相同 HTTPS 服务的 `/v1/auth/token` 完成，轮换结果写入设备钥匙串后才用于请求。
+
 ## 联调范围
 
 - CI 运行协议和数据处理测试，编译模拟器与真机目标，并在 iPhone 模拟器检查应用能否启动。
 - 访客推荐、图片 CDN、FANBOX 公开列表和正文有真实网络检查。登录后的收藏、关注、评论、通知、追更和小说书签使用测试响应验证。
-- Pixiv 登录端到端验收需要获准的 OAuth 测试配置。FANBOX 关注动态已使用测试响应验证，真实账号登录仍待联调。Shaft 扩展榜单需要兼容的 HTTPS 服务地址。云端历史使用已签发的账号访问令牌，接口与队列已使用模拟响应验证，首次授权和真实服务联调待完成。社区和私信需要支持对应账号授权的 Shaft 后端。
+- Pixiv 登录端到端验收需要获准的 OAuth 测试配置。FANBOX 关注动态已使用测试响应验证，真实账号登录仍待联调。Shaft 扩展榜单需要兼容的 HTTPS 服务地址。云端历史使用已签发的账号凭据，已用模拟响应验证接口、续期和队列，首次授权和真实服务联调待完成。社区和私信需要支持对应账号授权的 Shaft 后端。
 - FANBOX 赞助内容和 pixiv COMIC 的阅读入口使用官方网页。漫画自动翻译需要 iOS 18 及可用的 Apple 语言模型。应用使用 Vision 光流补帧和 Core ML 版 Real-ESRGAN。

@@ -1,9 +1,5 @@
 import Foundation
 
-#if canImport(FoundationNetworking)
-  import FoundationNetworking
-#endif
-
 public struct ShaftHistoryQuery: Hashable, Sendable {
   public var kind: HistoryEntry.Kind
   public var search = ""
@@ -23,47 +19,24 @@ public struct ShaftHistoryQuery: Hashable, Sendable {
 }
 
 public struct ShaftCloudHistory: Sendable {
-  public enum Failure: LocalizedError, Equatable {
-    case invalidRequest
-    case incompatibleResponse
-    case unauthorized
-    case http(Int)
+  public typealias Failure = ShaftServiceSession.Failure
 
-    public var errorDescription: String? {
-      switch self {
-      case .invalidRequest: "云端历史请求无效。"
-      case .incompatibleResponse: "Shaft 服务返回的记录与当前账号或协议不符。"
-      case .unauthorized: "Shaft 服务令牌无效或已过期，请更新连接。"
-      case .http(let code): "Shaft 云端历史请求失败（HTTP \(code)）。"
-      }
-    }
-  }
-
-  public let endpoint: URL
-  public let accountID: Int64
-  private let token: String
-  private let transport: PixivClient
+  private let session: ShaftServiceSession
+  public var endpoint: URL { session.endpoint }
+  public var accountID: Int64 { session.accountID }
+  public var canRenew: Bool { session.canRenew }
 
   public init?(endpoint: String, accountID: Int64, token: String, transport: PixivClient = PixivClient()) {
-    let secret = token.trimmingCharacters(in: .whitespacesAndNewlines)
-    let tokenCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~+/=")
-    guard accountID > 0, !secret.isEmpty, secret.utf8.count <= 4096,
-      secret.rangeOfCharacter(from: tokenCharacters.inverted) == nil,
-      var parts = URLComponents(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
-      parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
-      parts.user == nil, parts.password == nil, parts.fragment == nil, parts.query == nil,
-      (1...65_535).contains(parts.port ?? 443)
+    guard let credential = ShaftServiceCredential(accessToken: token),
+      let session = ShaftServiceSession(
+        endpoint: endpoint, accountID: accountID, credential: credential, transport: transport)
     else { return nil }
-    parts.scheme = "https"
-    parts.host = host.lowercased()
-    if parts.port == 443 { parts.port = nil }
-    while parts.percentEncodedPath.hasSuffix("/") { parts.percentEncodedPath.removeLast() }
-    guard let url = parts.url else { return nil }
-    self.endpoint = url
-    self.accountID = accountID
-    self.token = secret
-    self.transport = transport
+    self.init(session: session)
   }
+
+  public init(session: ShaftServiceSession) { self.session = session }
+
+  public func close() async { await session.close() }
 
   public func page(_ query: ShaftHistoryQuery, cursor: PageCursor? = nil) async throws -> FeedBatch<HistoryEntry> {
     var parameters = [("type", query.type), ("limit", "30")]
@@ -77,8 +50,8 @@ public struct ShaftCloudHistory: Sendable {
     } else {
       before = nil
     }
-    let data = try await request("GET", parameters: parameters)
-    let result: WirePage = try decode(data)
+    let data = try await session.request("GET", path: basePath, parameters: parameters)
+    let result = try ShaftServiceSession.decode(WirePage.self, from: data)
     guard result.uid == accountID else { throw Failure.incompatibleResponse }
     let next = result.nextCursor.flatMap {
       Self.validCursor($0) && $0 != before ? PageCursor.history(accountID, query, $0) : nil
@@ -92,8 +65,8 @@ public struct ShaftCloudHistory: Sendable {
     }
     let items = entries.map(WireReport.Entry.init)
     guard items.allSatisfy({ $0.viewed_at > 0 }) else { throw Failure.invalidRequest }
-    let data = try await request("POST", body: JSONEncoder().encode(WireReport(items: items)))
-    let acknowledgement: WireReport.Ack = try decode(data)
+    let data = try await session.request("POST", path: basePath, body: JSONEncoder().encode(WireReport(items: items)))
+    let acknowledgement = try ShaftServiceSession.decode(WireReport.Ack.self, from: data)
     guard acknowledgement.upserted >= 0, acknowledgement.total >= 0 else {
       throw Failure.incompatibleResponse
     }
@@ -109,41 +82,12 @@ public struct ShaftCloudHistory: Sendable {
   }
 
   private func delete(path: String) async throws {
-    let data = try await request("DELETE", path: path)
-    let acknowledgement: DeleteAck = try decode(data)
+    let data = try await session.request("DELETE", path: basePath + path)
+    let acknowledgement = try ShaftServiceSession.decode(DeleteAck.self, from: data)
     guard acknowledgement.ok else { throw Failure.incompatibleResponse }
   }
 
-  private func decode<Value: Decodable>(_ data: Data) throws -> Value {
-    do { return try JSONDecoder().decode(Value.self, from: data) }
-    catch { throw Failure.incompatibleResponse }
-  }
-
-  private func request(
-    _ method: String, path: String = "", parameters: [(String, String)] = [], body: Data? = nil
-  ) async throws -> Data {
-    guard var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
-    else { throw Failure.invalidRequest }
-    parts.percentEncodedPath += "/v1/history/\(accountID)" + path
-    if !parameters.isEmpty {
-      parts.queryItems = parameters.map { URLQueryItem(name: $0.0, value: $0.1) }
-      parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-    }
-    guard let url = parts.url else { throw Failure.invalidRequest }
-    var request = URLRequest(url: url)
-    request.httpMethod = method
-    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-    request.setValue("application/json", forHTTPHeaderField: "Accept")
-    if let body {
-      request.httpBody = body
-      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    }
-    let (data, response) = try await transport.httpResponse(for: request)
-    guard response.url == url else { throw Failure.incompatibleResponse }
-    if response.statusCode == 401 || response.statusCode == 403 { throw Failure.unauthorized }
-    guard (200..<300).contains(response.statusCode) else { throw Failure.http(response.statusCode) }
-    return data
-  }
+  private var basePath: String { "/v1/history/\(accountID)" }
 
   private static func validCursor(_ value: String) -> Bool {
     !value.isEmpty && value.utf8.count <= 2048 && value.rangeOfCharacter(from: .controlCharacters) == nil

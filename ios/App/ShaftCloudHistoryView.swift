@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import PixShaftCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 @Observable
@@ -21,9 +22,11 @@ final class CloudHistoryStore {
   private(set) var failure: String?
   @ObservationIgnored private var queues: [String: BrowsingHistory] = [:]
   @ObservationIgnored private var upload: Task<Void, Never>?
+  @ObservationIgnored private var credentialStorage: CloudHistoryCredentialStorage?
   private var connection: ShaftCloudHistory?
 
   var connected: Bool { connection != nil }
+  var canRenew: Bool { connection?.canRenew == true }
 
   func selectAccount(_ id: Int64?) {
     guard id != accountID else { return }
@@ -34,21 +37,19 @@ final class CloudHistoryStore {
     do {
       if let saved = UserDefaults.standard.data(forKey: Self.preferenceKey(id)) {
         settings = try JSONDecoder().decode(Settings.self, from: saved)
-        let token = try EndpointKeychain.read(.cloudHistory, account: Self.key(id, settings.endpoint))
-        connection = ShaftCloudHistory(endpoint: settings.endpoint, accountID: id, token: token)
-        schedule()
+        try restoreConnection(owner: id)
       }
     } catch {
       failure = error.localizedDescription
     }
   }
 
-  func connect(endpoint: String, token: String, owner: Int64) async throws {
+  func connect(endpoint: String, credential: ShaftServiceCredential, owner: Int64) async throws {
     guard accountID == owner,
-      let candidate = ShaftCloudHistory(endpoint: endpoint, accountID: owner, token: token)
+      let candidate = ShaftServiceSession(endpoint: endpoint, accountID: owner, credential: credential)
     else { throw ShaftCloudHistory.Failure.invalidRequest }
     let startingRevision = revision
-    _ = try await candidate.page(.init(kind: .artwork))
+    _ = try await ShaftCloudHistory(session: candidate).page(.init(kind: .artwork))
     try Task.checkCancellation()
     guard revision == startingRevision, accountID == owner else { throw CancellationError() }
 
@@ -56,14 +57,36 @@ final class CloudHistoryStore {
     let next = Settings(
       endpoint: address, uploadsEnabled: address == settings.endpoint && settings.uploadsEnabled)
     let encoded = try JSONEncoder().encode(next)
-    try EndpointKeychain.write(
-      token.trimmingCharacters(in: .whitespacesAndNewlines),
-      service: .cloudHistory, account: Self.key(owner, address))
-    UserDefaults.standard.set(encoded, forKey: Self.preferenceKey(owner))
+    let storage = CloudHistoryCredentialStorage(key: Self.key(owner, address))
+    let active = try makeConnection(endpoint: address, owner: owner, credential: credential, storage: storage)
     resetConnection()
+    do { try storage.save(credential) } catch {
+      try? restoreConnection(owner: owner)
+      throw error
+    }
+    UserDefaults.standard.set(encoded, forKey: Self.preferenceKey(owner))
     settings = next
-    connection = candidate
+    credentialStorage = storage
+    connection = active
     schedule()
+  }
+
+  private func restoreConnection(owner: Int64) throws {
+    let storage = CloudHistoryCredentialStorage(key: Self.key(owner, settings.endpoint))
+    guard let credential = try storage.load() else { return }
+    connection = try makeConnection(endpoint: settings.endpoint, owner: owner, credential: credential, storage: storage)
+    credentialStorage = storage
+    schedule()
+  }
+
+  private func makeConnection(
+    endpoint: String, owner: Int64, credential: ShaftServiceCredential, storage: CloudHistoryCredentialStorage
+  ) throws -> ShaftCloudHistory {
+    guard let session = ShaftServiceSession(
+      endpoint: endpoint, accountID: owner, credential: credential,
+      persist: { try storage.save($0) })
+    else { throw ShaftCloudHistory.Failure.invalidRequest }
+    return ShaftCloudHistory(session: session)
   }
 
   func setUploads(_ enabled: Bool, owner: Int64, scope: UUID) async throws {
@@ -87,10 +110,10 @@ final class CloudHistoryStore {
   }
 
   func disconnect(owner: Int64, scope: UUID) async throws {
-    guard let connection, owner == accountID, scope == revision else { throw CancellationError() }
+    guard let connection, let credentialStorage, owner == accountID, scope == revision
+    else { throw CancellationError() }
     let pending = queue(for: connection)
-    try EndpointKeychain.write(
-      "", service: .cloudHistory, account: Self.key(owner, connection.endpoint.absoluteString))
+    try credentialStorage.remove()
     UserDefaults.standard.removeObject(forKey: Self.preferenceKey(owner))
     resetConnection()
     settings = Settings()
@@ -192,6 +215,9 @@ final class CloudHistoryStore {
   }
 
   private func resetConnection() {
+    credentialStorage?.deactivate()
+    credentialStorage = nil
+    if let connection { Task { await connection.close() } }
     upload?.cancel()
     upload = nil
     syncing = false
@@ -217,6 +243,48 @@ final class CloudHistoryStore {
   }
 
   private static func preferenceKey(_ id: Int64) -> String { "cloudHistory.v1.\(id)" }
+}
+
+private final class CloudHistoryCredentialStorage: @unchecked Sendable {
+  private let key: String
+  private let lock = NSLock()
+  private var active = true
+
+  init(key: String) { self.key = key }
+
+  func load() throws -> ShaftServiceCredential? {
+    try lock.withLock {
+      let stored = try EndpointKeychain.read(.cloudHistory, account: key)
+      if stored.hasPrefix("{") {
+        return try JSONDecoder().decode(ShaftServiceCredential.self, from: Data(stored.utf8))
+      }
+      return ShaftServiceCredential(accessToken: stored)
+    }
+  }
+
+  func save(_ credential: ShaftServiceCredential?) throws {
+    try lock.withLock {
+      guard active else { throw CancellationError() }
+      try write(credential)
+    }
+  }
+
+  func remove() throws {
+    try lock.withLock {
+      guard active else { throw CancellationError() }
+      try write(nil)
+      active = false
+    }
+  }
+
+  func deactivate() {
+    lock.withLock { active = false }
+  }
+
+  private func write(_ credential: ShaftServiceCredential?) throws {
+    let encoded = try credential.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? ""
+    try EndpointKeychain.write(encoded, service: .cloudHistory, account: key)
+  }
 }
 
 struct ShaftCloudHistoryView: View {
@@ -247,7 +315,7 @@ struct ShaftCloudHistoryView: View {
         } else {
           ShaftStatus(
             title: "连接 Shaft 云端历史", icon: "clock.arrow.circlepath",
-            message: "连接需要与当前 Pixiv 账号匹配的 Shaft 服务访问令牌。"
+            message: "使用服务方为当前 Pixiv 账号签发的令牌或会话文件。"
           ) { settingsShown = true }
         }
       } else {
@@ -357,6 +425,7 @@ private struct CloudHistoryConnectionView: View {
   let owner: Int64
   @State private var address = ""
   @State private var token = ""
+  @State private var importingSession = false
   @State private var operation: Task<Void, Never>?
   @State private var failure: String?
 
@@ -373,7 +442,13 @@ private struct CloudHistoryConnectionView: View {
             .autocorrectionDisabled()
           Button(cloud.connected ? "更新连接" : "连接") { connect() }
             .disabled(token.isEmpty || address.isEmpty)
+          Button("导入已签发的会话 JSON") { importingSession = true }
+            .disabled(address.isEmpty)
           if operation != nil { ProgressView("正在处理…") }
+          if cloud.canRenew {
+            Label("会话支持自动续期", systemImage: "arrow.clockwise.circle")
+              .foregroundStyle(.secondary)
+          }
         }
         if cloud.connected {
           Section {
@@ -405,13 +480,41 @@ private struct CloudHistoryConnectionView: View {
     }
     .onAppear { address = cloud.settings.endpoint }
     .onDisappear { operation?.cancel() }
+    .fileImporter(isPresented: $importingSession, allowedContentTypes: [.json]) { result in
+      switch result {
+      case .success(let url): importSession(at: url)
+      case .failure(let error): failure = error.localizedDescription
+      }
+    }
   }
 
   private func connect() {
     let supplied = token
     let endpoint = address
     run {
-      try await cloud.connect(endpoint: endpoint, token: supplied, owner: owner)
+      guard let credential = ShaftServiceCredential(accessToken: supplied)
+      else { throw ShaftCloudHistory.Failure.invalidRequest }
+      try await cloud.connect(endpoint: endpoint, credential: credential, owner: owner)
+      token = ""
+      address = cloud.settings.endpoint
+    }
+  }
+
+  private func importSession(at file: URL) {
+    let endpoint = address
+    run {
+      let data = try await Task.detached(priority: .utility) {
+        let access = file.startAccessingSecurityScopedResource()
+        defer { if access { file.stopAccessingSecurityScopedResource() } }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: 32_769) ?? Data()
+        guard data.count <= 32_768 else { throw ShaftCloudHistory.Failure.invalidRequest }
+        return data
+      }.value
+      try Task.checkCancellation()
+      let credential = try ShaftServiceCredential.importSession(data, accountID: owner)
+      try await cloud.connect(endpoint: endpoint, credential: credential, owner: owner)
       token = ""
       address = cloud.settings.endpoint
     }
