@@ -354,12 +354,14 @@ private struct ArtworkViewer: View {
   private enum ImageTool: Identifiable {
     case editor(URL, filename: String)
     case reverseSearch(URL)
+    case upscale(URL, filename: String)
     case translate(Int)
 
     var id: String {
       switch self {
       case .editor(let url, _): "edit-\(url.absoluteString)"
       case .reverseSearch(let url): "search-\(url.absoluteString)"
+      case .upscale(let url, _): "upscale-\(url.absoluteString)"
       case .translate(let index): "translate-\(index)"
       }
     }
@@ -418,6 +420,7 @@ private struct ArtworkViewer: View {
       switch tool {
       case .editor(let url, let filename): ArtworkEditorView(url: url, filename: filename)
       case .reverseSearch(let url): ReverseArtworkSearchView(url: url)
+      case .upscale(let url, let filename): ArtworkUpscaleView(url: url, filename: filename)
       case .translate(let index):
         MangaTranslationView(artworkID: artworkID, pages: pages, firstPage: index)
       }
@@ -456,6 +459,9 @@ private struct ArtworkViewer: View {
       }
       Button("滤镜与抠图") {
         tool = .editor(page.original ?? page.image, filename: "pixiv-\(artworkID)-p\(index + 1)")
+      }
+      Button("AI 超分辨率") {
+        tool = .upscale(page.original ?? page.image, filename: "pixiv-\(artworkID)-p\(index + 1)")
       }
       Button("以图搜图") {
         tool = .reverseSearch(page.image)

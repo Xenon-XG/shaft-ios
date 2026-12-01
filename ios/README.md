@@ -28,7 +28,7 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 
 - 发现页通过原版的访客推荐端点加载公开作品。登录后切换到个性化推荐。
 - 插画与漫画支持日榜、周榜、月榜和历史日期，支持标签、关键词和类别搜索，以及通过作品 ID 或 Pixiv 链接直达详情。访客排行与搜索走 Pixiv 网页接口，登录后使用 App API，并可浏览最新投稿。列表支持下拉刷新和分页。首页、最新投稿和当前榜单会先显示设备缓存，再后台刷新；缓存按访客和登录账号分别保存。
-- 作品详情、作者、标签、多页图片、全屏翻页和缩放，以及分享到 Pixiv 作品链接。全屏查看器可加载原图、导出图片、应用滤镜、调整曝光和色彩，使用设备上的 Vision 抠图并导出透明 PNG。支持打开 SauceNAO、TinEye、IQDB 或 Ascii2D 进行以图搜图。
+- 作品详情、作者、标签、多页图片、全屏翻页和缩放，以及分享到 Pixiv 作品链接。全屏查看器可加载原图、导出图片、应用滤镜、调整曝光和色彩，使用设备上的 Vision 抠图并导出透明 PNG。Core ML 版 Real-ESRGAN 支持本地 2× 和两遍 4× 超分辨率，输出最长边为 3072 像素。支持打开 SauceNAO、TinEye、IQDB 或 Ascii2D 进行以图搜图。
 - 本地「稍后再看」可从作品详情或长按作品卡片添加。登录后能查看公开和私密收藏，在详情中添加或移除 Pixiv 收藏。快捷收藏默认为私密，也可在「收藏选项」切换公开或私密、管理标签，并在收藏列表里按标签筛选。离线收藏和关注会保存到该账号的操作队列，网络恢复后自动同步，失败记录可在「我的 → 收藏与关注同步」查看和重试。
 - 搜索可按匹配方式、排序、投稿日期和收藏数筛选。插画搜索另有画面比例、分辨率和绘画工具，小说搜索支持字数、单词数、预计阅读时间和仅原创。登录后提供联想标签和 Pixiv 返回的语言、绘画工具及小说类型选项，人气排序由 Pixiv 会员权限决定。
 - 小说支持公开搜索和链接直达。登录后可浏览推荐、最新投稿、日周月榜、系列章节与收藏。
@@ -69,3 +69,6 @@ PIXIV_CLIENT_HASH_SALT = …
 10. 从「发现 → 热门与特辑」打开 FANBOX 与 COMIC。试用 FANBOX 推荐和创作者查询，并用已登录的账号验证 COMIC 首页列表。
 
 iOS 构建工作流位于 [ios.yml](../.github/workflows/ios.yml)。项目遵循仓库的 [GPL v2](../LICENSE)，随应用打包的字体使用 [SIL OFL 1.1](App/Fonts/OFL-Montserrat.txt)，动图 ZIP 解包使用 MIT 许可的 [ZIPFoundation](App/Licenses/ZIPFoundation.txt)。
+
+
+Core ML 模型源自移植基线中的 `app/src/main/assets/models/Real-ESRGANv3-anime/x2.param` 和 `x2.bin`。可用 Python 3、NumPy 和 coremltools 9.0 运行 [模型转换脚本](Tools/convert_realesrgan.py) 重新生成。权重许可见 [Real-ESRGAN](App/Licenses/Real-ESRGAN.txt) 及其 [ncnn 发布项目](App/Licenses/Real-ESRGAN-ncnn.txt)。
