@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 @MainActor
-private final class ArtworkImageCache {
+final class ArtworkImageCache {
   static let shared = ArtworkImageCache()
   private let cache = NSCache<NSString, UIImage>()
   private let thumbnails = URLCache(
@@ -28,6 +28,30 @@ private final class ArtworkImageCache {
     } else {
       data = try await client.image(at: url, route: route)
     }
+    let image: UIImage
+    do {
+      image = try await thumbnail(size: size) { CGImageSourceCreateWithData(data as CFData, nil) }
+    } catch {
+      if let request, !Task.isCancelled { thumbnails.removeCachedResponse(for: request) }
+      throw error
+    }
+    cache.setObject(image, forKey: key, cost: image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0)
+    if let request, cached == nil, data.count <= 512 * 1024 {
+      let response = URLResponse(
+        url: destination, mimeType: nil, expectedContentLength: data.count, textEncodingName: nil)
+      thumbnails.storeCachedResponse(
+        CachedURLResponse(response: response, data: data), for: request)
+    }
+    return image
+  }
+
+  func localImage(at file: URL, size: Int) async throws -> UIImage {
+    try await thumbnail(size: size) { CGImageSourceCreateWithURL(file as CFURL, nil) }
+  }
+
+  private func thumbnail(size: Int, source: @escaping @Sendable () -> CGImageSource?) async throws
+    -> UIImage
+  {
     let decoder = Task.detached(priority: .utility) {
       try Task.checkCancellation()
       let options: [CFString: Any] = [
@@ -36,32 +60,18 @@ private final class ArtworkImageCache {
         kCGImageSourceThumbnailMaxPixelSize: size,
         kCGImageSourceShouldCacheImmediately: true,
       ]
-      guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+      guard let source = source(),
         let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
       else { throw PixivError.unexpectedResponse }
       return DecodedImage(image: image)
     }
-    let decoded: CGImage
-    do {
-      decoded = try await withTaskCancellationHandler {
-        try await decoder.value.image
-      } onCancel: {
-        decoder.cancel()
-      }
-    } catch {
-      if let request, !Task.isCancelled { thumbnails.removeCachedResponse(for: request) }
-      throw error
+    let decoded = try await withTaskCancellationHandler {
+      try await decoder.value.image
+    } onCancel: {
+      decoder.cancel()
     }
     try Task.checkCancellation()
-    let image = UIImage(cgImage: decoded)
-    cache.setObject(image, forKey: key, cost: decoded.bytesPerRow * decoded.height)
-    if let request, cached == nil, data.count <= 512 * 1024 {
-      let response = URLResponse(
-        url: destination, mimeType: nil, expectedContentLength: data.count, textEncodingName: nil)
-      thumbnails.storeCachedResponse(
-        CachedURLResponse(response: response, data: data), for: request)
-    }
-    return image
+    return UIImage(cgImage: decoded)
   }
 
   // CGImage is immutable and the decoder transfers ownership to the UI.

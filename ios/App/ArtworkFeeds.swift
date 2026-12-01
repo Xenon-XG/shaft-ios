@@ -350,6 +350,7 @@ struct ArtworkGrid: View {
   @Environment(\.openWorkInSplitPane) private var openWork
   @Environment(LibraryStore.self) private var library
   let artworks: [Artwork]
+  @State private var slideshow: ArtworkSlideshow.Playlist?
 
   var body: some View {
     let columns = [
@@ -368,10 +369,23 @@ struct ArtworkGrid: View {
             } label: {
               Label(saved ? "移出稍后再看" : "稍后再看", systemImage: "clock")
             }
+            Menu {
+              Button("从此作品开始") {
+                slideshow = .init(artworks, startingAt: artwork.id, shuffled: false)
+              }
+              Button("随机放映") {
+                slideshow = .init(artworks, startingAt: artwork.id, shuffled: true)
+              }
+            } label: {
+              Label("幻灯片", systemImage: "play.rectangle")
+            }
             ShareLink(item: artwork.pixivURL)
           }
           .accessibilityIdentifier("artwork-\(artwork.id)")
       }
+    }
+    .fullScreenCover(item: $slideshow) { playlist in
+      ArtworkSlideshow(playlist: playlist)
     }
   }
 
