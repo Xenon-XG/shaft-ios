@@ -27,3 +27,24 @@ import Testing
   #expect(try await reopened.list(accountID: 2).isEmpty)
   #expect(try await reopened.list(accountID: 3) == [followed])
 }
+
+@Test func bulkQueueUpdatesAreAtomicAndKeepTheNewestIntentPerAccount() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let queue = PendingChanges(directory: directory)
+  let old = PendingChange(kind: .artworkBookmark, targetID: 7, enabled: true)
+  let newer = PendingChange(kind: .artworkBookmark, targetID: 7, enabled: false, onlyIfNeeded: true)
+  let novel = PendingChange(kind: .novelBookmark, targetID: 7, enabled: true, onlyIfNeeded: true)
+  let bad = PendingChange(kind: .novelBookmark, targetID: 0, enabled: true)
+  try await queue.enqueue(old, accountID: 4)
+  try await queue.enqueue(old, accountID: 9)
+  await #expect(throws: PixivError.invalidURL) {
+    _ = try await queue.enqueue([newer, bad], accountID: 4)
+  }
+  #expect(try await queue.list(accountID: 4) == [old])
+  let updated = try await queue.enqueue([old, novel, newer], accountID: 4)
+  #expect(updated == [novel, newer])
+  let reopened = PendingChanges(directory: directory)
+  #expect(try await reopened.list(accountID: 4) == updated)
+  #expect(try await reopened.list(accountID: 9) == [old])
+}

@@ -7,6 +7,49 @@ import Testing
   import FoundationNetworking
 #endif
 
+@Test func bulkBookmarkSkipsExistingTagsAndChecksTheStateBeforeWriting() async throws {
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    let fields = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    let data: String
+    switch url.path {
+    case "/v2/illust/bookmark/detail":
+      #expect(fields.contains(URLQueryItem(name: "illust_id", value: "1")))
+      data = #"{"bookmark_detail":{"restrict":"private","is_bookmarked":true,"tags":[{"name":"Keep","is_registered":true}]}}"#
+    case "/v2/novel/bookmark/detail":
+      if fields.contains(URLQueryItem(name: "novel_id", value: "2")) {
+        data = #"{"bookmark_detail":{"is_bookmarked":false}}"#
+      } else {
+        data = #"{"bookmark_detail":{}}"#
+      }
+    case "/v2/novel/bookmark/add":
+      let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+      #expect(body.contains("novel_id=2"))
+      #expect(body.contains("restrict=public"))
+      data = "{}"
+    default:
+      Issue.record("Unexpected bookmark mutation")
+      throw PixivError.unexpectedResponse
+    }
+    let response = try #require(
+      HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (Data(data.utf8), response)
+  }
+  let access = PixivAccess(token: "fixture", clientTime: "time", clientHash: "hash")
+  let existing = PendingChange(
+    kind: .artworkBookmark, targetID: 1, enabled: true,
+    bookmarkVisibility: .publicOnly, onlyIfNeeded: true)
+  try await client.applyBookmarkChange(existing, access: access)
+  let new = PendingChange(
+    kind: .novelBookmark, targetID: 2, enabled: true,
+    bookmarkVisibility: .publicOnly, onlyIfNeeded: true)
+  try await client.applyBookmarkChange(new, access: access)
+  let unknown = PendingChange(kind: .novelBookmark, targetID: 3, enabled: true, onlyIfNeeded: true)
+  await #expect(throws: PixivError.unexpectedResponse) {
+    try await client.applyBookmarkChange(unknown, access: access)
+  }
+}
+
 @Test func bookmarkTagsUseTheChosenKindAndVisibilityAndEncodeEachTag() async throws {
   let client = PixivClient { request in
     let url = try #require(request.url)

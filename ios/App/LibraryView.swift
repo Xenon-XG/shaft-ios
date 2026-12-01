@@ -43,7 +43,7 @@ struct LibraryView: View {
             message: "长按作品卡片，或在详情页点按「稍后再看」。")
         } else {
           NavigationLink {
-            BatchDownloadsView(artworks: library.artworks)
+            BatchWorkSelectionView(list: BatchWorkList(artworks: library.artworks))
           } label: {
             Label("批量下载", systemImage: "square.and.arrow.down.on.square")
               .frame(minHeight: 48)

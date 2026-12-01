@@ -226,6 +226,11 @@ struct ArtworkFeedView: View {
   let emptyMessage: String
   var contentRevision: Int = 0
 
+  private var ownBookmarks: Bool {
+    if case .bookmarks(let owner, _, _) = feed { return session.user?.id == owner }
+    return false
+  }
+
   private var searchFilter: ContentFilter {
     var filter = preferences.filter
     if case .search(_, _, let options) = feed, let visibility = options.aiVisibility {
@@ -256,7 +261,7 @@ struct ArtworkFeedView: View {
         return page.filtering { filter.allows($0) }
       }
     ) { items in
-      ArtworkGrid(artworks: items)
+      ArtworkGrid(artworks: items, ownBookmarks: ownBookmarks)
     }
   }
 }
@@ -350,7 +355,9 @@ struct ArtworkGrid: View {
   @Environment(\.openWorkInSplitPane) private var openWork
   @Environment(LibraryStore.self) private var library
   let artworks: [Artwork]
+  var ownBookmarks = false
   @State private var slideshow: ArtworkSlideshow.Playlist?
+  @State private var batch: BatchWorkList?
 
   var body: some View {
     let columns = [
@@ -369,6 +376,11 @@ struct ArtworkGrid: View {
             } label: {
               Label(saved ? "移出稍后再看" : "稍后再看", systemImage: "clock")
             }
+            Button {
+              batch = BatchWorkList(artworks: artworks, startingAt: artwork.id, ownBookmarks: ownBookmarks)
+            } label: {
+              Label("批量选择", systemImage: "checkmark.circle")
+            }
             Menu {
               Button("从此作品开始") {
                 slideshow = .init(artworks, startingAt: artwork.id, shuffled: false)
@@ -386,6 +398,9 @@ struct ArtworkGrid: View {
     }
     .fullScreenCover(item: $slideshow) { playlist in
       ArtworkSlideshow(playlist: playlist)
+    }
+    .sheet(item: $batch) { list in
+      NavigationStack { BatchWorkSelectionView(list: list) }
     }
   }
 

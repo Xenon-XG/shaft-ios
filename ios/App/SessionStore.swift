@@ -304,12 +304,15 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   }
 
   private func enqueue(_ change: PendingChange) async throws {
+    try await enqueueBatch([change], for: revision)
+  }
+
+  func enqueueBatch(_ batch: [PendingChange], for scope: UUID) async throws {
     guard let accountID = user?.id else { throw PixivError.authenticationRequired }
-    let scope = revision
-    try await changes.enqueue(change, accountID: accountID)
+    guard revision == scope else { throw CancellationError() }
+    let updated = try await changes.enqueue(batch, accountID: accountID)
     if revision == scope {
-      pendingChanges.removeAll { $0.kind == change.kind && $0.targetID == change.targetID }
-      pendingChanges.append(change)
+      pendingChanges = updated
       startChangeSync()
     }
   }
@@ -355,16 +358,8 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
 
   private func transmit(_ change: PendingChange, access: PixivAccess) async throws {
     switch change.kind {
-    case .artworkBookmark:
-      try await client.setBookmark(
-        change.enabled, artworkID: change.targetID,
-        visibility: change.bookmarkVisibility ?? .privateOnly,
-        tags: change.bookmarkTags ?? [], access: access)
-    case .novelBookmark:
-      try await client.setNovelBookmark(
-        change.enabled, novelID: change.targetID,
-        visibility: change.bookmarkVisibility ?? .privateOnly,
-        tags: change.bookmarkTags ?? [], access: access)
+    case .artworkBookmark, .novelBookmark:
+      try await client.applyBookmarkChange(change, access: access)
     case .artistFollow:
       try await client.setArtistFollowed(
         change.enabled, id: change.targetID, isPrivate: change.privately, access: access)

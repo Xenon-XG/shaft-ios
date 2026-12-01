@@ -17,11 +17,31 @@ public struct BookmarkTag: Identifiable, Sendable {
 
 public struct BookmarkDetails: Sendable {
   public let visibility: WorkVisibility?
-  public let isBookmarked: Bool
+  let reportedState: Bool?
+  public var isBookmarked: Bool { reportedState ?? false }
   public let tags: [BookmarkTag]
 }
 
 extension PixivClient {
+  public func applyBookmarkChange(_ change: PendingChange, access: PixivAccess) async throws {
+    let content: BookmarkContent
+    switch change.kind {
+    case .artworkBookmark: content = .artwork
+    case .novelBookmark: content = .novel
+    case .artistFollow: throw PixivError.invalidURL
+    }
+    if change.onlyIfNeeded == true {
+      let current = try await bookmarkDetails(content, id: change.targetID, access: access)
+      guard let state = current.reportedState else { throw PixivError.unexpectedResponse }
+      if state == change.enabled { return }
+      try Task.checkCancellation()
+    }
+    try await writeBookmark(
+      change.enabled, content: content, id: change.targetID,
+      visibility: change.bookmarkVisibility ?? .privateOnly,
+      tags: change.bookmarkTags ?? [], access: access)
+  }
+
   public func bookmarkDetails(
     _ content: BookmarkContent, id: Int64, access: PixivAccess
   ) async throws -> BookmarkDetails {
@@ -33,7 +53,7 @@ extension PixivClient {
     let detail = result.bookmark_detail
     return BookmarkDetails(
       visibility: detail.restrict.flatMap(WorkVisibility.init(rawValue:)),
-      isBookmarked: detail.is_bookmarked ?? false, tags: (detail.tags ?? []).compactMap(\.tag))
+      reportedState: detail.is_bookmarked, tags: (detail.tags ?? []).compactMap(\.tag))
   }
 
   public func bookmarkTags(

@@ -113,6 +113,11 @@ struct NovelFeedView: View {
   let emptyMessage: String
   var contentRevision = 0
 
+  private var ownBookmarks: Bool {
+    if case .bookmarks(let owner, _, _) = feed { return session.user?.id == owner }
+    return false
+  }
+
   private var searchFilter: ContentFilter {
     var filter = preferences.filter
     if case .search(_, let options) = feed, let visibility = options.aiVisibility {
@@ -143,7 +148,7 @@ struct NovelFeedView: View {
         return page.filtering { filter.allows($0) }
       }
     ) { novels in
-      NovelList(novels: novels)
+      NovelList(novels: novels, ownBookmarks: ownBookmarks)
     }
   }
 }
@@ -151,6 +156,8 @@ struct NovelFeedView: View {
 struct NovelList: View {
   @Environment(\.openWorkInSplitPane) private var openWork
   let novels: [Novel]
+  var ownBookmarks = false
+  @State private var batch: BatchWorkList?
 
   var body: some View {
     LazyVStack(spacing: 12) {
@@ -167,7 +174,17 @@ struct NovelList: View {
           }
         }
         .buttonStyle(.plain)
+        .contextMenu {
+          Button {
+            batch = BatchWorkList(novels: novels, startingAt: novel.id, ownBookmarks: ownBookmarks)
+          } label: {
+            Label("批量选择", systemImage: "checkmark.circle")
+          }
+        }
       }
+    }
+    .sheet(item: $batch) { list in
+      NavigationStack { BatchWorkSelectionView(list: list) }
     }
   }
 }
