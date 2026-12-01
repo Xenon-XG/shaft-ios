@@ -28,6 +28,7 @@
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>pixiv</string>
+                <string>pixshaft</string>
             </array>
         </dict>
     </array>

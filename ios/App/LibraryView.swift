@@ -93,6 +93,12 @@ struct LibraryView: View {
             .frame(minHeight: 48)
         }
         NavigationLink {
+          NotificationsView()
+        } label: {
+          Label("通知与公告", systemImage: "bell.badge")
+            .frame(minHeight: 48)
+        }
+        NavigationLink {
           PendingChangesView()
         } label: {
           Label(

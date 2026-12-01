@@ -11,6 +11,7 @@ struct PixShaftApp: App {
   @State private var downloads = DownloadStore()
   @State private var searches = SearchLibrary()
   @State private var preferences = AppPreferences()
+  @State private var link: PixivWorkLink?
 
   var body: some Scene {
     WindowGroup {
@@ -30,7 +31,20 @@ struct PixShaftApp: App {
             AppNavigation { LibraryView() }
               .tabItem { Label("我的", systemImage: "person.crop.circle") }
           }
+          .sheet(item: $link) { target in
+            AppNavigation {
+              PixivLinkScreen(link: target)
+                .toolbar {
+                  ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { link = nil }
+                  }
+                }
+            }
+          }
         }
+      }
+      .onOpenURL { url in
+        if let target = PixivWorkLink(url: url) { link = target }
       }
       .tint(preferences.accent.color(in: preferences.appearance.scheme ?? systemScheme))
       .preferredColorScheme(preferences.appearance.scheme)
@@ -90,6 +104,9 @@ private struct AppNavigation<Content: View>: View {
         }
         .navigationDestination(for: ArtistRoute.self) { route in
           ArtistProfileView(route: route)
+        }
+        .navigationDestination(for: PixivWorkLink.self) { link in
+          PixivLinkScreen(link: link)
         }
         .navigationDestination(for: CommentRoute.self) { route in
           CommentView(route: route)
