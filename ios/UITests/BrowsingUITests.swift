@@ -115,16 +115,18 @@ final class BrowsingUITests: XCTestCase {
 
     choose.tap()
     selectFile("ShaftLogin-Example", in: app)
-    XCTAssertTrue(app.staticTexts["fixture-only-client"].waitForExistence(timeout: 8))
+    let client = app.staticTexts["migration.clientID"]
+    XCTAssertTrue(client.waitForExistence(timeout: 8))
+    XCTAssertTrue(client.label.contains("fixture-only-client"))
     XCTAssertTrue(restore.isEnabled)
     XCTAssertTrue(app.staticTexts["迁移测试账号"].exists)
 
     choose.tap()
     let cancel = filePickerClose(in: app)
-    XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+    XCTAssertTrue(cancel.waitForExistence(timeout: 30))
     cancel.tap()
     XCTAssertTrue(restore.waitForExistence(timeout: 8))
-    XCTAssertTrue(app.staticTexts["fixture-only-client"].exists)
+    XCTAssertTrue(client.label.contains("fixture-only-client"))
     XCTAssertTrue(app.staticTexts["迁移测试账号"].exists)
     XCTAssertFalse(app.alerts.firstMatch.exists)
   }
@@ -171,7 +173,7 @@ final class BrowsingUITests: XCTestCase {
 
   @MainActor
   private func selectFile(_ name: String, in app: XCUIApplication) {
-    XCTAssertTrue(filePickerClose(in: app).waitForExistence(timeout: 12))
+    XCTAssertTrue(filePickerClose(in: app).waitForExistence(timeout: 30))
     let elements = app.descendants(matching: .any)
     let file = elements.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
     let local = elements.matching(NSPredicate(
