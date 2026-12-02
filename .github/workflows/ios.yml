@@ -15,6 +15,16 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
+      - name: Boot iPhone while building
+        run: |
+          version=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${version//./-}"
+          device=$(xcrun simctl list devices available -j | jq -er --arg runtime "$runtime" '
+            [.devices[$runtime][]? | select(.name == "iPhone 16") | .udid] | first
+          ')
+          echo "PIXSHAFT_SIMULATOR=$device" >> "$GITHUB_ENV"
+          echo "Booting iPhone 16 ($device) on iOS $version"
+          xcrun simctl boot "$device"
       - name: Test Swift package
         run: swift test --package-path ios
       - name: Build for iOS simulator
@@ -50,25 +60,31 @@ jobs:
       - name: Launch PixShaft in the iOS simulator
         timeout-minutes: 12
         run: |
-          version=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${version//./-}"
-          device=$(xcrun simctl list devices available -j | jq -er --arg runtime "$runtime" '
-            [.devices[$runtime][]? | select(.name == "iPhone 16") | .udid] | first
-          ')
-          echo "PIXSHAFT_SIMULATOR=$device" >> "$GITHUB_ENV"
-          echo "Booting iPhone 16 ($device) on iOS $version"
-          xcrun simctl boot "$device"
+          device="$PIXSHAFT_SIMULATOR"
           xcrun simctl bootstatus "$device"
           app="$RUNNER_TEMP/PixShaftSimulator/Build/Products/Debug-iphonesimulator/PixShaft.app"
           xcrun simctl install "$device" "$app"
           container=$(xcrun simctl get_app_container "$device" org.pixshaft.ios data)
-          python3 ios/UITests/prepare-book.py "$container"
+          python3 ios/UITests/prepare-library.py "$container"
+          xcrun simctl privacy "$device" grant photos-add org.pixshaft.ios
           xcrun simctl status_bar "$device" override --time '9:41'
           launch=$(xcrun simctl launch --terminate-running-process "$device" org.pixshaft.ios)
           echo "$launch"
           pid=${launch##*: }
           sleep 5
           ps -p "$pid" -o command= | grep '/PixShaft.app/PixShaft'
+      - name: Capture the installed app and widget links
+        run: |
+          mkdir -p "$RUNNER_TEMP/PixShaftLaunchReview"
+          for feed in rankings recommendations; do
+            xcrun simctl openurl "$PIXSHAFT_SIMULATOR" "pixshaft://browse/$feed"
+            sleep 3
+            xcrun simctl io "$PIXSHAFT_SIMULATOR" screenshot "$RUNNER_TEMP/PixShaftLaunchReview/$feed.png"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PixShaft-launch-screens
+          path: ${{ runner.temp }}/PixShaftLaunchReview/*.png
       - name: Test browsing and capture iPhone screens
         timeout-minutes: 24
         env:
@@ -76,7 +92,8 @@ jobs:
         run: |
           xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
             -destination "platform=iOS Simulator,id=$PIXSHAFT_SIMULATOR" \
-            -derivedDataPath "$RUNNER_TEMP/PixShaftSimulator" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/PixShaftUITesting" -parallel-testing-enabled NO \
+            ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
             -resultBundlePath "$RUNNER_TEMP/PixShaftUI.xcresult" \
             -only-testing:PixShaftUITests test
       - name: Export UI test screenshots

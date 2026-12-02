@@ -9,8 +9,10 @@ struct WallpaperView: View {
   @Environment(DownloadStore.self) private var downloads
   @Environment(AppPreferences.self) private var preferences
   let artworkID: Int64
-  let pageIndex: Int
-  let url: URL
+  let url: URL?
+  let pageCount: Int
+  @State private var pageIndex: Int
+  @State private var choosePage = false
   @State private var image: UIImage?
   @State private var crop = WallpaperCrop()
   @State private var landscape = false
@@ -23,6 +25,18 @@ struct WallpaperView: View {
   @State private var result: String?
   @GestureState private var drag = CGSize.zero
   @GestureState private var pinch = 1.0
+
+  init(artworkID: Int64, pageIndex: Int, url: URL? = nil, pageCount: Int = 1) {
+    self.artworkID = artworkID
+    self.url = url
+    self.pageCount = pageCount
+    _pageIndex = State(initialValue: pageIndex)
+  }
+
+  private struct LoadKey: Hashable {
+    let page: Int
+    let retry: Int
+  }
 
   private var pixels: CGSize {
     let short = min(screenPixels.width, screenPixels.height)
@@ -79,9 +93,35 @@ struct WallpaperView: View {
       }
       .background(ShaftTheme.background)
       .navigationTitle("制作壁纸").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+        if pageCount > 1 {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button("第 \(pageIndex + 1) 页") { choosePage = true }.disabled(saving != nil)
+          }
+        }
+      }
     }
-    .task(id: retry) { await load() }
+    .task(id: LoadKey(page: pageIndex, retry: retry)) { await load() }
+    .sheet(isPresented: $choosePage) {
+      NavigationStack {
+        List(0..<pageCount, id: \.self) { index in
+          Button {
+            pageIndex = index
+            choosePage = false
+          } label: {
+            HStack {
+              Text("第 \(index + 1) 页")
+              Spacer()
+              if index == pageIndex { Image(systemName: "checkmark") }
+            }
+          }
+        }
+        .navigationTitle("选择页码").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { choosePage = false } } }
+      }
+      .presentationDetents([.medium, .large])
+    }
     .onDisappear { saving?.cancel() }
     .fileExporter(isPresented: $exporting, document: file, contentType: .jpeg,
                   defaultFilename: "pixiv-\(artworkID)-p\(pageIndex + 1)-wallpaper.jpg") { outcome in
@@ -112,6 +152,8 @@ struct WallpaperView: View {
 
   private func load() async {
     loadError = nil
+    image = nil
+    crop = WallpaperCrop()
     do {
       let local = try? await downloads.files(for: artworkID)
       let cached: UIImage?
@@ -121,10 +163,12 @@ struct WallpaperView: View {
         cached = nil
       }
       try Task.checkCancellation()
-      if let cached { image = cached } else {
+      if let cached { image = cached } else if let url {
         let loaded = try await ArtworkImageCache.shared.image(at: url, size: 4800, client: session.client, route: preferences.imageRoute)
         try Task.checkCancellation()
         image = loaded
+      } else {
+        throw ArtworkDownloadError.incomplete
       }
     } catch {
       if !Task.isCancelled { loadError = error.localizedDescription }

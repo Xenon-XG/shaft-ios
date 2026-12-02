@@ -9,6 +9,7 @@ struct DownloadsView: View {
   @Environment(DownloadStore.self) private var store
   @State private var deleting: ArtworkDownload?
   @State private var presentation: Presentation?
+  @State private var wallpaper: ArtworkDownload?
   @State private var error: String?
   @State private var selectedOption: Option?
   @State private var savingToPhotos: Set<Int64> = []
@@ -69,6 +70,9 @@ struct DownloadsView: View {
       case .export: DownloadExportView()
       case .aria2: Aria2View()
       }
+    }
+    .sheet(item: $wallpaper) { item in
+      WallpaperView(artworkID: item.id, pageIndex: 0, pageCount: item.pageCount)
     }
     .sheet(item: $presentation) { presentation in
       if presentation.share {
@@ -163,11 +167,17 @@ struct DownloadsView: View {
         .buttonStyle(.borderless)
         .frame(minHeight: 44)
     case .complete:
-      HStack(spacing: 20) {
+      HStack(spacing: 16) {
         Button("离线查看") { show(item.id, share: false) }
-        Button("分享原图") { show(item.id, share: true) }
-        Button(savingToPhotos.contains(item.id) ? "保存中…" : "存到照片") { savePhotos(item.id) }
-          .disabled(savingToPhotos.contains(item.id))
+        Button("制作壁纸") { wallpaper = item }
+          .accessibilityIdentifier("download.wallpaper.\(item.id)")
+        Menu {
+          Button("分享原图") { show(item.id, share: true) }
+          Button(savingToPhotos.contains(item.id) ? "保存中…" : "存到照片") { savePhotos(item.id) }
+            .disabled(savingToPhotos.contains(item.id))
+        } label: {
+          Label("导出", systemImage: "square.and.arrow.up")
+        }
       }
       .buttonStyle(.borderless)
       .frame(minHeight: 44)

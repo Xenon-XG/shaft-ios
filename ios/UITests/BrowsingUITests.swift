@@ -76,7 +76,7 @@ final class BrowsingUITests: XCTestCase {
       if ProcessInfo.processInfo.environment["EXPECT_LOCAL_BOOK"] == "1" {
         XCTFail("Missing prepared simulator book")
       } else {
-        throw XCTSkip("Run prepare-book.py on the simulator app container to exercise offline reading.")
+        throw XCTSkip("Run prepare-library.py on the simulator app container to exercise offline reading.")
       }
       return
     }
@@ -91,6 +91,31 @@ final class BrowsingUITests: XCTestCase {
     capture("07-novels-resume", app)
     resume.tap()
     XCTAssertTrue(app.navigationBars["海边手记"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  func testSaveWallpaperFromOfflineDownload() throws {
+    let app = launch()
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["library.downloads"].tap()
+    let wallpaper = app.buttons["download.wallpaper.70001"]
+    if !wallpaper.waitForExistence(timeout: 6) {
+      if ProcessInfo.processInfo.environment["EXPECT_LOCAL_BOOK"] == "1" {
+        XCTFail("Missing prepared simulator artwork")
+      } else {
+        throw XCTSkip("The offline artwork fixture is required.")
+      }
+      return
+    }
+    wallpaper.tap()
+    XCTAssertTrue(app.buttons["保存到照片"].waitForExistence(timeout: 8))
+    app.buttons["横屏"].tap()
+    capture("08-wallpaper-offline", app)
+    let save = app.buttons["保存到照片"]
+    if !save.isHittable { app.swipeUp() }
+    save.tap()
+    XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "已保存到")).firstMatch
+      .waitForExistence(timeout: 12))
   }
 
   @MainActor
