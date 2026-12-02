@@ -147,7 +147,20 @@ public actor ShaftServiceSession {
   func request(
     _ method: String, path: String, parameters: [(String, String)] = [], body: Data? = nil
   ) async throws -> Data {
+    let (data, response) = try await response(method, path: path, parameters: parameters, body: body)
+    try Self.checkStatus(response)
+    return data
+  }
+
+  func checkOpen() throws {
     try Task.checkCancellation()
+    guard credential != nil else { throw Failure.unauthorized }
+  }
+
+  func response(
+    _ method: String, path: String, parameters: [(String, String)] = [], body: Data? = nil
+  ) async throws -> (Data, HTTPURLResponse) {
+    try checkOpen()
     guard let credential else { throw Failure.unauthorized }
     let token: String
     if canRenew, let expiration = credential.renewal?.accessExpiresAt,
@@ -168,12 +181,10 @@ public actor ShaftServiceSession {
         request.setValue("Bearer " + renewed, forHTTPHeaderField: "Authorization")
         let (retriedData, retriedResponse) = try await send(request)
         if retriedResponse.statusCode == 401 { try rejectTerminal(retriedResponse, token: renewed) }
-        try Self.checkStatus(retriedResponse)
-        return retriedData
+        return (retriedData, retriedResponse)
       }
     }
-    try Self.checkStatus(response)
-    return data
+    return (data, response)
   }
 
   private func renew(replacing stale: String) async throws -> String {
@@ -270,7 +281,7 @@ public actor ShaftServiceSession {
     catch { throw Failure.incompatibleResponse }
   }
 
-  private static func checkStatus(_ response: HTTPURLResponse) throws {
+  static func checkStatus(_ response: HTTPURLResponse) throws {
     if response.statusCode == 401 || response.statusCode == 403 { throw Failure.unauthorized }
     guard (200..<300).contains(response.statusCode) else { throw Failure.http(response.statusCode) }
   }

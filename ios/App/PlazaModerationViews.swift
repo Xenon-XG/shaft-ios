@@ -12,6 +12,8 @@ struct PlazaReportView: View {
   @State private var reason: ShaftPlazaReportReason?
   @State private var details = ""
   @State private var submitting = false
+  @State private var attachments = PlazaAttachmentDraft(limit: 3)
+  @State private var submission: Task<Void, Never>?
   @State private var receipt: ShaftPlazaReportReceipt?
   @State private var failure: String?
 
@@ -39,8 +41,9 @@ struct PlazaReportView: View {
               }
             }
             TextField("补充说明", text: $details, axis: .vertical).lineLimit(3...6)
-            Button("提交举报") { submit() }.disabled(reason == nil)
-            if submitting { ProgressView("正在提交举报…") }
+            PlazaAttachmentPicker(draft: attachments)
+            Button("提交举报") { submit() }.disabled(reason == nil || attachments.processing)
+            if submitting && attachments.uploadIndex == nil { ProgressView("正在提交举报…") }
             if let failure { Text(failure).foregroundStyle(.secondary) }
           }
           .disabled(submitting)
@@ -55,6 +58,8 @@ struct PlazaReportView: View {
       }
     }
     .interactiveDismissDisabled(submitting)
+    .onChange(of: active) { _, value in if !value { submission?.cancel() } }
+    .onDisappear { submission?.cancel() }
   }
 
   private func title(for reason: ShaftPlazaReportReason) -> String {
@@ -73,19 +78,26 @@ struct PlazaReportView: View {
   }
 
   private func submit() {
-    guard !submitting, receipt == nil, let reason, active, let client = connection.client else { return }
+    guard !submitting, !attachments.processing, receipt == nil, let reason, active,
+      let client = connection.client else { return }
     let target = target
     let details = details
     submitting = true
     failure = nil
-    Task {
-      defer { submitting = false }
+    submission = Task {
+      defer {
+        submitting = false
+        submission = nil
+      }
       guard active else { return }
       do {
-        let result = try await client.report(post: postID, target: target, reason: reason, details: details)
+        let media = try await attachments.upload(using: client, isCurrent: { active })
+        guard active else { throw CancellationError() }
+        let result = try await client.report(
+          post: postID, target: target, reason: reason, details: details, attachments: media)
         if active { receipt = result }
       } catch {
-        if active { failure = error.localizedDescription }
+        if active, !Task.isCancelled { failure = error.localizedDescription }
       }
     }
   }

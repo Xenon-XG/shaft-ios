@@ -14,13 +14,15 @@ struct PlazaComposerView: View {
   @State private var referenceID = ""
   @State private var requestID = UUID()
   @State private var submitting = false
+  @State private var attachments = PlazaAttachmentDraft(limit: 9)
+  @State private var submission: Task<Void, Never>?
   @State private var showingPolicy = false
   @State private var confirmingDiscard = false
   @State private var failure: String?
 
   private var active: Bool { session.user?.id == owner && connection.revision == scope }
   private var policyKey: String { "shaftPlazaPolicy.v1.\(owner).\(connection.address)" }
-  private var hasChanges: Bool { !title.isEmpty || !text.isEmpty || !referenceID.isEmpty }
+  private var hasChanges: Bool { !title.isEmpty || !text.isEmpty || !referenceID.isEmpty || !attachments.items.isEmpty }
   private var action: String { replyTo == nil ? "发布" : "发送回复" }
   private var screenTitle: String { replyTo == nil ? "发布帖子" : "回复帖子" }
 
@@ -32,7 +34,9 @@ struct PlazaComposerView: View {
   }
 
   private var canSubmit: Bool {
-    active && !submitting && (referenceID.isEmpty || draft.reference != nil) && draft.isValid
+    active && !submitting && !attachments.processing
+      && (referenceID.isEmpty || draft.reference != nil)
+      && draft.isValid(hasAttachments: !attachments.items.isEmpty)
   }
 
   var body: some View {
@@ -69,6 +73,9 @@ struct PlazaComposerView: View {
     .onChange(of: text) { _, _ in requestID = UUID() }
     .onChange(of: referenceKind) { _, _ in requestID = UUID() }
     .onChange(of: referenceID) { _, _ in requestID = UUID() }
+    .onChange(of: attachments.items.map(\.id)) { _, _ in requestID = UUID() }
+    .onChange(of: active) { _, value in if !value { submission?.cancel() } }
+    .onDisappear { submission?.cancel() }
   }
 
   private var editor: some View {
@@ -93,7 +100,8 @@ struct PlazaComposerView: View {
           TextField("ID（可选）", text: $referenceID).keyboardType(.numberPad)
         }
       }
-      if submitting { ProgressView("正在发布…") }
+      PlazaAttachmentPicker(draft: attachments)
+      if submitting && attachments.uploadIndex == nil { ProgressView("正在发布…") }
       if let failure { Text(failure).foregroundStyle(.secondary) }
     }
     .disabled(submitting)
@@ -134,20 +142,26 @@ struct PlazaComposerView: View {
   }
 
   private func submit() {
-    guard canSubmit, let user = session.user,
+    guard canSubmit, let user = session.user, let client = connection.client,
       UserDefaults.standard.string(forKey: policyKey) == ShaftPlaza.policyVersion else { return }
     let draft = draft
     let name = user.name.isEmpty ? "Pixiv \(user.id)" : user.name
     submitting = true
     failure = nil
-    Task {
-      defer { submitting = false }
+    submission = Task {
+      defer {
+        submitting = false
+        submission = nil
+      }
       guard active else { return }
       do {
-        try await connection.publish(draft, name: name, policy: ShaftPlaza.policyVersion, scope: scope)
+        let media = try await attachments.upload(using: client, isCurrent: { active })
+        guard active else { throw CancellationError() }
+        try await connection.publish(
+          draft, name: name, policy: ShaftPlaza.policyVersion, scope: scope, attachments: media)
         if active { dismiss() }
       } catch {
-        if active { failure = error.localizedDescription }
+        if active, !Task.isCancelled { failure = error.localizedDescription }
       }
     }
   }

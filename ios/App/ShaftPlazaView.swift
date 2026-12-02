@@ -9,9 +9,16 @@ import UniformTypeIdentifiers
 @MainActor
 @Observable
 final class PlazaConnection {
-  struct Like: Sendable {
-    let selected: Bool
-    let count: Int
+  struct Interaction: Sendable {
+    let liked: Bool
+    let likeCount: Int
+    let reactions: [ShaftPlazaReaction]
+
+    init(_ post: ShaftPlazaPost) {
+      liked = post.liked
+      likeCount = post.likeCount
+      reactions = post.postReactions
+    }
   }
 
   private(set) var owner: Int64?
@@ -19,8 +26,8 @@ final class PlazaConnection {
   private(set) var revision = UUID()
   private(set) var client: ShaftPlaza?
   private(set) var failure: String?
-  private(set) var likes: [Int64: Like] = [:]
-  private(set) var pendingLikes: Set<Int64> = []
+  private(set) var interactions: [Int64: Interaction] = [:]
+  private(set) var pendingInteractions: Set<Int64> = []
   private(set) var mutationRevision = 0
   private(set) var blockedIDs: Set<Int64> = []
   private(set) var updatingBlocks = false
@@ -87,19 +94,21 @@ final class PlazaConnection {
     address = ShaftPlaza.officialEndpoint
   }
 
-  func setLiked(_ desired: Bool, id: Int64, scope: UUID) async throws {
-    guard scope == revision, let client, pendingLikes.insert(id).inserted else { return }
-    defer { if scope == revision { pendingLikes.remove(id) } }
-    let post = try await client.setLiked(desired, post: id)
+  func interact(
+    post id: Int64, scope: UUID, using action: (ShaftPlaza) async throws -> ShaftPlazaPost
+  ) async throws {
+    guard scope == revision, let client, pendingInteractions.insert(id).inserted else { return }
+    defer { if scope == revision { pendingInteractions.remove(id) } }
+    let post = try await action(client)
     guard scope == revision else { throw CancellationError() }
-    likes[id] = Like(selected: post.liked, count: post.likeCount)
+    interactions[id] = Interaction(post)
     mutationRevision += 1
   }
 
-  func reconcileLikes(_ posts: [ShaftPlazaPost], at startingRevision: Int) {
+  func reconcileInteractions(_ posts: [ShaftPlazaPost], at startingRevision: Int) {
     guard startingRevision == mutationRevision else { return }
-    for post in posts where !pendingLikes.contains(post.id) && likes[post.id] != nil {
-      likes[post.id] = Like(selected: post.liked, count: post.likeCount)
+    for post in posts where !pendingInteractions.contains(post.id) && interactions[post.id] != nil {
+      interactions[post.id] = Interaction(post)
     }
   }
 
@@ -128,9 +137,11 @@ final class PlazaConnection {
     contentRevision += 1
   }
 
-  func publish(_ draft: ShaftPlazaDraft, name: String, policy: String, scope: UUID) async throws {
+  func publish(
+    _ draft: ShaftPlazaDraft, name: String, policy: String, scope: UUID, attachments: [ShaftPlazaMedia]
+  ) async throws {
     guard scope == revision, let client else { throw CancellationError() }
-    _ = try await client.publish(draft, displayName: name, acceptedPolicy: policy)
+    _ = try await client.publish(draft, displayName: name, acceptedPolicy: policy, attachments: attachments)
     guard scope == revision else { throw CancellationError() }
     contentRevision += 1
   }
@@ -150,8 +161,8 @@ final class PlazaConnection {
     storage = nil
     if let client { Task { await client.close() } }
     client = nil
-    likes.removeAll()
-    pendingLikes.removeAll()
+    interactions.removeAll()
+    pendingInteractions.removeAll()
     mutationRevision = 0
     blockedIDs.removeAll()
     updatingBlocks = false
@@ -430,7 +441,7 @@ private struct PlazaPostFeed: View {
       let item = try await client.post(id)
       try Task.checkCancellation()
       if active {
-        connection.reconcileLikes([item], at: startingRevision)
+        connection.reconcileInteractions([item], at: startingRevision)
         post = item
       }
     } catch {
@@ -446,7 +457,7 @@ private struct PlazaPostFeed: View {
     let page = try await client.page(query, cursor: cursor)
     try Task.checkCancellation()
     guard active else { throw CancellationError() }
-    connection.reconcileLikes(page.items, at: startingRevision)
+    connection.reconcileInteractions(page.items, at: startingRevision)
     return page
   }
 }
@@ -460,6 +471,7 @@ private struct PlazaPostCard: View {
   var showsDetail = true
   @State private var failure: String?
   @State private var showingReport = false
+  @State private var showingStickers = false
   @State private var confirmingAction = false
   @State private var pendingAction: DestructiveAction?
 
@@ -481,8 +493,11 @@ private struct PlazaPostCard: View {
     }
   }
 
-  private var liked: Bool { connection.likes[item.id]?.selected ?? item.liked }
-  private var likeCount: Int { connection.likes[item.id]?.count ?? item.likeCount }
+  private var interaction: PlazaConnection.Interaction {
+    connection.interactions[item.id] ?? .init(item)
+  }
+  private var liked: Bool { interaction.liked }
+  private var likeCount: Int { interaction.likeCount }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -518,6 +533,7 @@ private struct PlazaPostCard: View {
           }
         }
       }
+      if !interaction.reactions.isEmpty { reactions }
       HStack(spacing: 18) {
         Button {
           toggleLike()
@@ -526,7 +542,13 @@ private struct PlazaPostCard: View {
         }
         .accessibilityLabel(liked ? "取消点赞" : "点赞")
         .accessibilityValue(String(likeCount))
-        .disabled(connection.pendingLikes.contains(item.id))
+        .disabled(connection.pendingInteractions.contains(item.id))
+        Button {
+          showingStickers = true
+        } label: {
+          Label("添加表情", systemImage: "face.smiling").labelStyle(.iconOnly)
+        }
+        .disabled(connection.pendingInteractions.contains(item.id))
         if showsDetail {
           NavigationLink {
             PlazaPostFeed(
@@ -567,6 +589,11 @@ private struct PlazaPostCard: View {
     .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 16))
     .sheet(isPresented: $showingReport) {
       PlazaReportView(connection: connection, owner: owner, scope: scope, postID: item.id)
+    }
+    .sheet(isPresented: $showingStickers) {
+      PlazaStickerPicker(selected: Set(interaction.reactions.filter(\.selected).map(\.id))) {
+        toggleReaction($0)
+      }
     }
     .confirmationDialog(
       pendingAction?.title ?? "", isPresented: $confirmingAction, titleVisibility: .visible,
@@ -611,14 +638,52 @@ private struct PlazaPostCard: View {
     }
   }
 
+  private var reactions: some View {
+    ScrollView(.horizontal) {
+      HStack(spacing: 8) {
+        ForEach(interaction.reactions) { reaction in
+          Button {
+            toggleReaction(reaction.id)
+          } label: {
+            HStack(spacing: 4) {
+              switch reaction.id {
+              case .emoji(let value): Text(verbatim: value)
+              case .sticker(let id): PlazaStickerIcon(id: id, animated: true).frame(width: 24, height: 24)
+              }
+              Text(reaction.count.formatted()).monospacedDigit()
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: 36)
+            .background(reaction.selected ? ShaftTheme.placeholder : .clear, in: Capsule())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(reaction.selected ? "取消表情互动" : "添加表情互动")
+          .accessibilityValue(Text(reaction.count.formatted()))
+          .accessibilityAddTraits(reaction.selected ? .isSelected : [])
+          .disabled(connection.pendingInteractions.contains(item.id))
+        }
+      }
+    }
+    .scrollIndicators(.hidden)
+  }
+
+  private func toggleReaction(_ key: ShaftPlazaReaction.Key) {
+    let alreadySelected = interaction.reactions.contains { $0.id == key && $0.selected }
+    performInteraction { try await $0.setReaction(!alreadySelected, post: item.id, reaction: key) }
+  }
+
   private func toggleLike() {
-    guard session.user?.id == owner, connection.revision == scope else { return }
     let desired = !liked
+    performInteraction { try await $0.setLiked(desired, post: item.id) }
+  }
+
+  private func performInteraction(_ action: @escaping (ShaftPlaza) async throws -> ShaftPlazaPost) {
+    guard session.user?.id == owner, connection.revision == scope else { return }
     failure = nil
     Task {
       guard session.user?.id == owner, connection.revision == scope else { return }
       do {
-        try await connection.setLiked(desired, id: item.id, scope: scope)
+        try await connection.interact(post: item.id, scope: scope, using: action)
       } catch {
         if session.user?.id == owner, connection.revision == scope, !Task.isCancelled {
           failure = error.localizedDescription

@@ -22,6 +22,12 @@ public struct ShaftPlazaPost: Decodable, Identifiable, Sendable {
   public let replyCount: Int
   public let liked: Bool
   public let images: [ShaftPlazaImage]
+  private let reactions: [ShaftPlazaReaction]?
+
+  public var postReactions: [ShaftPlazaReaction] {
+    var seen: Set<ShaftPlazaReaction.Key> = []
+    return (reactions ?? []).filter { $0.id.isValid && $0.count >= 0 && seen.insert($0.id).inserted }
+  }
   private let objectId: Int64?
   private let objectType: String?
   private let avatarUrl: URL?
@@ -40,6 +46,38 @@ public struct ShaftPlazaPost: Decodable, Identifiable, Sendable {
   }
 
   fileprivate var valid: Bool { id > 0 && uid > 0 && likeCount >= 0 && replyCount >= 0 }
+}
+
+public struct ShaftPlazaReaction: Decodable, Identifiable, Sendable {
+  public enum Key: Hashable, Sendable {
+    case emoji(String)
+    case sticker(Int64)
+
+    fileprivate var isValid: Bool {
+      switch self {
+      case .emoji(let value):
+        !value.isEmpty && value.utf8.count <= 64 && value != "." && value != ".."
+          && value.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\%?#").union(.controlCharacters)) == nil
+      case .sticker(let id): id > 0
+      }
+    }
+
+    fileprivate var path: String? {
+      guard isValid else { return nil }
+      switch self {
+      case .emoji(let value):
+        return value.addingPercentEncoding(
+          withAllowedCharacters: CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"))
+      case .sticker(let id): return "stickers/\(id)"
+      }
+    }
+  }
+
+  public let emoji: String
+  public let count: Int
+  public let selected: Bool
+  public let stickerId: Int64?
+  public var id: Key { stickerId.map(Key.sticker) ?? .emoji(emoji) }
 }
 
 public struct ShaftPlazaImage: Decodable, Identifiable, Sendable {
@@ -82,7 +120,7 @@ public struct ShaftPlaza: Sendable {
   public static let officialEndpoint = "https://api.pixshaft.com"
   private static let posts = "/v1/plaza/posts"
 
-  private let session: ShaftServiceSession
+  let session: ShaftServiceSession
   private let cursorScope = UUID()
   public var endpoint: URL { session.endpoint }
 
@@ -136,6 +174,16 @@ public struct ShaftPlaza: Sendable {
     return result
   }
 
+  public func setReaction(
+    _ selected: Bool, post id: Int64, reaction: ShaftPlazaReaction.Key
+  ) async throws -> ShaftPlazaPost {
+    guard let path = reaction.path else { throw Failure.invalidRequest }
+    let post = try await requestPost(selected ? "PUT" : "DELETE", id: id, suffix: "/reactions/" + path)
+    guard post.postReactions.contains(where: { $0.id == reaction && $0.selected }) == selected
+    else { throw Failure.incompatibleResponse }
+    return post
+  }
+
   /// The URL carries its own temporary signature. Use a separate request without session headers.
   public static func attachment(
     _ image: ShaftPlazaImage, transport: PixivClient = PixivClient()
@@ -148,7 +196,7 @@ public struct ShaftPlaza: Sendable {
     guard response.url == url else { throw Failure.incompatibleResponse }
     guard response.statusCode == 200 else { throw Failure.http(response.statusCode) }
     guard response.mimeType?.lowercased().hasPrefix("image/") == true,
-      (1...16_777_216).contains(data.count)
+      (1...ShaftPlazaUpload.maxBytes).contains(data.count)
     else { throw Failure.incompatibleResponse }
     return data
   }
@@ -192,12 +240,14 @@ public struct ShaftPlazaBlockedUser: Decodable, Identifiable, Sendable {
 
 extension ShaftPlaza {
   public func report(
-    post id: Int64, target: ShaftPlazaReportTarget, reason: ShaftPlazaReportReason, details: String
+    post id: Int64, target: ShaftPlazaReportTarget, reason: ShaftPlazaReportReason, details: String,
+    attachments: [ShaftPlazaMedia] = []
   ) async throws -> ShaftPlazaReportReceipt {
     guard id > 0 else { throw Failure.invalidRequest }
     let body = try JSONEncoder().encode(Report(
       targetType: target.rawValue, reason: reason.rawValue,
-      details: details.trimmingCharacters(in: .whitespacesAndNewlines)))
+      details: details.trimmingCharacters(in: .whitespacesAndNewlines),
+      mediaIds: mediaIDs(attachments, limit: 3)))
     let data = try await session.request("POST", path: Self.posts + "/\(id)/reports", body: body)
     let receipt = try ShaftServiceSession.decode(ShaftPlazaReportReceipt.self, from: data)
     guard receipt.id > 0, !receipt.status.isEmpty else { throw Failure.incompatibleResponse }
@@ -222,7 +272,7 @@ extension ShaftPlaza {
     let targetType: String
     let reason: String
     let details: String
-    let mediaIds: [String] = []
+    let mediaIds: [String]
   }
 
   private struct BlockedList: Decodable {
@@ -264,11 +314,13 @@ public struct ShaftPlazaDraft: Sendable {
     self.reference = reference
   }
 
-  public var isValid: Bool {
+  public var isValid: Bool { isValid(hasAttachments: false) }
+
+  public func isValid(hasAttachments: Bool) -> Bool {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
     return self.title.unicodeScalars.count <= 120 && self.text.unicodeScalars.count <= 2_000
-      && (!title.isEmpty || !text.isEmpty || reference != nil)
+      && (!title.isEmpty || !text.isEmpty || reference != nil || hasAttachments)
       && (replyTo.map { $0 > 0 } ?? true)
       && (reference.map { $0.id > 0 } ?? true)
   }
@@ -278,12 +330,15 @@ extension ShaftPlaza {
   public static let policyVersion = "2026-09-16"
 
   public func publish(
-    _ draft: ShaftPlazaDraft, displayName: String, acceptedPolicy version: String
+    _ draft: ShaftPlazaDraft, displayName: String, acceptedPolicy version: String,
+    attachments: [ShaftPlazaMedia] = []
   ) async throws -> ShaftPlazaPost {
-    guard draft.isValid, version == Self.policyVersion else { throw Failure.invalidRequest }
+    guard draft.isValid(hasAttachments: !attachments.isEmpty), version == Self.policyVersion
+    else { throw Failure.invalidRequest }
     let request = Publish(
       requestId: draft.requestID.uuidString, text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines),
-      displayName: displayName, objectId: draft.reference?.id, objectType: draft.reference?.kind.rawValue,
+      displayName: displayName, mediaIds: try mediaIDs(attachments, limit: 9),
+      objectId: draft.reference?.id, objectType: draft.reference?.kind.rawValue,
       replyTo: draft.replyTo, title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
       policyVersion: version)
     let data = try await session.request("POST", path: Self.posts, body: JSONEncoder().encode(request))
@@ -304,7 +359,7 @@ extension ShaftPlaza {
     let requestId: String
     let text: String
     let displayName: String
-    let mediaIds: [String] = []
+    let mediaIds: [String]
     let objectId: Int64?
     let objectType: String?
     let replyTo: Int64?

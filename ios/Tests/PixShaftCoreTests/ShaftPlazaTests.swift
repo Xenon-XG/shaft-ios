@@ -199,3 +199,28 @@ private func plazaPost(id: Int64, author: Int64 = 3, replyTo: String = "null", l
     requestID: UUID(), title: String(repeating: "👨‍👧", count: 41), text: "", replyTo: nil, reference: nil)
   #expect(!long.isValid)
 }
+
+@Test func plazaReactionsDistinguishStickerIDsFromPercentEncodedEmoji() async throws {
+  let plaza = try plazaClient(PixivClient { request in
+    let url = try #require(request.url)
+    let path = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath)
+    let reactions: String
+    switch (request.httpMethod, path) {
+    case ("PUT", "/compat/v1/plaza/posts/28/reactions/stickers/650863185465585230"):
+      reactions = #"[{"emoji":"sticker:650863185465585230","count":4,"selected":true,"stickerId":650863185465585230}]"#
+    case ("DELETE", "/compat/v1/plaza/posts/28/reactions/%F0%9F%A5%B3"):
+      reactions = #"[]"#
+    default: throw URLError(.unsupportedURL)
+    }
+    let post = String(plazaPost(id: 28).dropLast())
+    return (Data((post + ",\"reactions\":" + reactions + "}").utf8), try plazaResponse(url))
+  })
+  let key = ShaftPlazaReaction.Key.sticker(650863185465585230)
+  let result = try await plaza.setReaction(true, post: 28, reaction: key)
+  #expect(result.postReactions.first?.id == key)
+  #expect(result.postReactions.first?.count == 4)
+  #expect(try await plaza.setReaction(false, post: 28, reaction: .emoji("🥳")).postReactions.isEmpty)
+  await #expect(throws: ShaftPlaza.Failure.invalidRequest) {
+    try await plaza.setReaction(true, post: 28, reaction: .emoji("../"))
+  }
+}
