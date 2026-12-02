@@ -120,11 +120,30 @@ private struct ShaftMigrationView: View {
   @State private var filename: String?
   @State private var token = ""
   @State private var message: String?
-  @State private var confirmingMerge = false
-  @State private var applyingBackup = false
+  @State private var confirmingRestore = false
+  @State private var restoring = false
   @State private var appliedBackup = false
   @State private var savedConfiguration = false
   @State private var restoredAccounts: Set<UUID> = []
+  @State private var accountFailures: [UUID: String] = [:]
+
+  private var pendingAccounts: [ShaftAccountImport.Account] {
+    accounts.filter { !restoredAccounts.contains($0.id) }
+  }
+
+  private var pendingBackup: Bool { backup != nil && !appliedBackup }
+  private var pendingProfile: Bool { profile != nil && !savedConfiguration }
+  private var hasPreview: Bool { backup != nil || profile != nil || !accounts.isEmpty }
+
+  private var canRestore: Bool {
+    pendingBackup || pendingProfile || (session.canSignIn && !pendingAccounts.isEmpty)
+  }
+
+  private var restoreTitle: String {
+    if backup == nil && accounts.isEmpty { return "保存登录配置" }
+    if appliedBackup || savedConfiguration || !restoredAccounts.isEmpty { return "继续恢复" }
+    return "恢复全部"
+  }
 
   var body: some View {
     Form {
@@ -134,7 +153,7 @@ private struct ShaftMigrationView: View {
         if selectedFile != nil { ProgressView("正在读取文件…") }
         if let filename { LabeledContent("最近选择", value: filename) }
       } footer: {
-        Text("支持 Shaft 备份、账号 JSON 和 Pixiv 登录配置。选好文件后，可以查看并确认恢复哪些内容。")
+        Text("支持 Shaft 备份、账号 JSON 和 Pixiv 登录配置。选好文件后，可以先核对内容，再一起恢复。")
       }
 
       if let backup { backupSection(backup) }
@@ -155,7 +174,10 @@ private struct ShaftMigrationView: View {
         }
       }
     }
-    .disabled(selectedFile != nil || session.signingIn || applyingBackup)
+    .disabled(selectedFile != nil || restoring || session.signingIn)
+    .safeAreaInset(edge: .bottom) {
+      if hasPreview { restoreBar }
+    }
     .navigationTitle("导入与迁移")
     .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.data]) { result in
       switch result {
@@ -181,29 +203,41 @@ private struct ShaftMigrationView: View {
         if !Task.isCancelled { report(error) }
       }
     }
-    .confirmationDialog("合并这份备份？", isPresented: $confirmingMerge, titleVisibility: .visible) {
-      if let backup {
-        Button("合并") {
-          applyingBackup = true
-          Task {
-            defer { applyingBackup = false }
-            do {
-              try await backups.restore(backup)
-              appliedBackup = true
-            } catch {
-              message = error.localizedDescription
-            }
-          }
-        }
+    .confirmationDialog("确认恢复？", isPresented: $confirmingRestore, titleVisibility: .visible) {
+      Button("确认恢复") {
+        restoring = true
+        Task { await restoreAll() }
       }
     } message: {
-      Text("记录会合并到本机。文件中的外观、筛选等设置会应用到当前设备。")
+      Text(pendingAccounts.isEmpty
+           ? "将恢复此页列出的内容。"
+           : "本机数据会先恢复。具备登录配置后，账号会交给 Pixiv 验证。")
     }
     .alert("导入与迁移", isPresented: Binding(
       get: { message != nil }, set: { if !$0 { message = nil } }
     )) {
       Button("好", role: .cancel) { message = nil }
     } message: { Text(message ?? "") }
+  }
+
+  private var restoreBar: some View {
+    Group {
+      if restoring {
+        ProgressView("正在恢复…")
+      } else if canRestore {
+        Button(restoreTitle, systemImage: "arrow.down.to.line") { confirmingRestore = true }
+          .buttonStyle(ShaftPrimaryButton())
+          .disabled(selectedFile != nil || session.signingIn)
+          .accessibilityIdentifier("migration.restore")
+      } else if pendingAccounts.isEmpty {
+        Label("恢复完成", systemImage: "checkmark.circle.fill")
+      } else {
+        Label("等待 Pixiv 登录配置", systemImage: "key")
+      }
+    }
+    .frame(maxWidth: .infinity, minHeight: 44)
+    .padding(.horizontal, 20).padding(.vertical, 8)
+    .background(.regularMaterial)
   }
 
   private func backupSection(_ backup: ShaftBackup) -> some View {
@@ -220,12 +254,7 @@ private struct ShaftMigrationView: View {
       if let pinned = backup.pinnedArtists, !pinned.isEmpty { LabeledContent("置顶画师", value: "\(pinned.count)") }
       if let saved = backup.savedCollections, !saved.isEmpty { LabeledContent("Shaft 精华", value: "\(saved.count)") }
       if appliedBackup {
-        Label("数据已合并", systemImage: "checkmark.circle")
-      } else if applyingBackup {
-        ProgressView("正在合并…")
-      } else {
-        Button("合并到本机", systemImage: "tray.and.arrow.down") { confirmingMerge = true }
-          .accessibilityIdentifier("migration.merge")
+        Label("本机数据已恢复", systemImage: "checkmark.circle")
       }
     }
   }
@@ -236,16 +265,6 @@ private struct ShaftMigrationView: View {
         .accessibilityIdentifier("migration.clientID")
       if savedConfiguration {
         Label("登录配置已保存", systemImage: "checkmark.circle")
-      } else {
-        Button("保存登录配置", systemImage: "key") {
-          do {
-            try session.setDeviceLoginProfile(profile)
-            savedConfiguration = true
-          } catch {
-            message = error.localizedDescription
-          }
-        }
-        .accessibilityIdentifier("migration.saveConfiguration")
       }
     } header: {
       Text("Pixiv 登录配置")
@@ -258,34 +277,32 @@ private struct ShaftMigrationView: View {
     Section {
       ForEach(accounts) { account in
         let name = account.user.flatMap { $0.name.isEmpty ? nil : $0.name } ?? "Pixiv 账号"
-        let details = account.user.map { "ID \($0.id)" }
-        if restoredAccounts.contains(account.id) {
-          Label("\(name) 已恢复", systemImage: "checkmark.circle")
-        } else {
-          Button {
-            Task {
-              if await session.signIn(with: account) {
-                restoredAccounts.insert(account.id)
-              } else if let error = session.errorMessage {
-                message = error
-              }
+        let restored = restoredAccounts.contains(account.id)
+        Label {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(name)
+            if restored {
+              Text("已恢复").font(.footnote).foregroundStyle(.secondary)
+            } else if let error = accountFailures[account.id] {
+              Text(error).font(.footnote).foregroundStyle(.secondary)
+            } else if let user = account.user {
+              Text("ID \(user.id)").font(.footnote).foregroundStyle(.secondary)
             }
-          } label: {
-            BrowseRow(title: name, symbol: "person.crop.circle", detail: details)
           }
-          .disabled(!session.canSignIn)
+        } icon: {
+          Image(systemName: restored ? "checkmark.circle" : "person.crop.circle")
         }
       }
       if session.signingIn { ProgressView("正在验证 Pixiv 账号…") }
       if !session.canSignIn, profile == nil {
-        NavigationLink("填写 Pixiv 登录配置") { PixivLoginSettingsView(showMigrationLink: false) }
+        NavigationLink("手动填写登录配置") { PixivLoginSettingsView(showMigrationLink: false) }
       }
     } header: {
-      Text("可恢复的 Pixiv 账号")
+      Text("Pixiv 账号")
     } footer: {
       Text(session.canSignIn
-           ? "选择账号后，应用会向 Pixiv 验证刷新令牌。"
-           : "合并本机数据可以立即进行。恢复账号需要对应的 Pixiv 登录配置。")
+           ? "恢复时会向 Pixiv 验证这些账号的刷新令牌。"
+           : "本机数据可以先恢复。要继续恢复账号，可选取对应的登录配置文件，或手动填写。")
     }
   }
 
@@ -307,7 +324,40 @@ private struct ShaftMigrationView: View {
       backup = result.backup
       accounts = result.accounts
       restoredAccounts = []
+      accountFailures = [:]
       appliedBackup = false
+    }
+  }
+
+  @MainActor
+  private func restoreAll() async {
+    defer { restoring = false }
+    if let backup, pendingBackup {
+      do {
+        try await backups.restore(backup)
+        appliedBackup = true
+      } catch {
+        message = "无法完成本机数据恢复。可以再次尝试。"
+      }
+    }
+    if let profile, pendingProfile {
+      do {
+        try session.setDeviceLoginProfile(profile)
+        savedConfiguration = true
+      } catch {
+        message = error.localizedDescription
+        return
+      }
+    }
+    guard session.canSignIn else { return }
+    // The Android export lists the most recently used account first.
+    for account in pendingAccounts {
+      if await session.restoreAccount(account) {
+        restoredAccounts.insert(account.id)
+        accountFailures[account.id] = nil
+      } else {
+        accountFailures[account.id] = session.errorMessage ?? "暂时无法验证此账号。"
+      }
     }
   }
 

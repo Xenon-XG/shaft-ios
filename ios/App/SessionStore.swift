@@ -101,8 +101,8 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     }
   }
 
-  func signIn(with account: ShaftAccountImport.Account) async -> Bool {
-    await beginSignIn { profile in
+  func restoreAccount(_ account: ShaftAccountImport.Account) async -> Bool {
+    await beginSignIn(activate: user == nil) { profile in
       let tokens = try await exchange(.refresh(account.refreshToken), using: profile)
       return (tokens, try account.verifiedUser(in: tokens))
     }
@@ -110,6 +110,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
 
   @discardableResult
   private func beginSignIn(
+    activate: Bool = true,
     exchangeTokens: (PixivLoginProfile) async throws -> (PixivTokens, PixivTokens.User?)
   ) async -> Bool {
     guard let profile = loginProfile, !signingIn else { return false }
@@ -121,7 +122,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
       let (tokens, verifiedUser) = try await exchangeTokens(profile)
       try Task.checkCancellation()
       guard let user = verifiedUser ?? tokens.user, user.id > 0 else { throw PixivError.unexpectedResponse }
-      try save(tokens, user: user, activate: true)
+      try save(tokens, user: user, activate: activate || vault.activeID == user.id)
       return true
     } catch is CancellationError {
       return false
@@ -450,8 +451,10 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     if activate { updated.activeID = user.id }
     try commit(updated)
     if activate { resetAccess() }
-    accessToken = tokens.accessToken
-    expiration = Date().addingTimeInterval(tokens.expiresIn)
+    if vault.activeID == user.id {
+      accessToken = tokens.accessToken
+      expiration = Date().addingTimeInterval(tokens.expiresIn)
+    }
   }
 
   private func exchange(

@@ -106,26 +106,26 @@ final class BrowsingUITests: XCTestCase {
     let choose = app.buttons["migration.choose"]
     choose.tap()
     selectFile("ShaftBackup5-Example", in: app)
-    let merge = app.buttons["migration.merge"]
-    XCTAssertTrue(merge.waitForExistence(timeout: 12))
+    let restore = app.buttons["migration.restore"]
+    XCTAssertTrue(restore.waitForExistence(timeout: 12))
+    XCTAssertEqual(restore.label, "恢复全部")
     XCTAssertTrue(app.staticTexts["迁移测试账号"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["第二个测试账号"].exists)
     capture("11-migration-backup", app)
 
     choose.tap()
     selectFile("ShaftLogin-Example", in: app)
-    let save = app.buttons["migration.saveConfiguration"]
-    XCTAssertTrue(save.waitForExistence(timeout: 8))
-    XCTAssertTrue(save.isEnabled)
-    XCTAssertTrue(app.staticTexts["fixture-only-client"].exists)
-    XCTAssertTrue(merge.exists)
+    XCTAssertTrue(app.staticTexts["fixture-only-client"].waitForExistence(timeout: 8))
+    XCTAssertTrue(restore.isEnabled)
+    XCTAssertTrue(app.staticTexts["迁移测试账号"].exists)
 
     choose.tap()
     let cancel = filePickerClose(in: app)
     XCTAssertTrue(cancel.waitForExistence(timeout: 8))
     cancel.tap()
-    XCTAssertTrue(save.waitForExistence(timeout: 8))
+    XCTAssertTrue(restore.waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["fixture-only-client"].exists)
-    XCTAssertTrue(merge.exists)
+    XCTAssertTrue(app.staticTexts["迁移测试账号"].exists)
     XCTAssertFalse(app.alerts.firstMatch.exists)
   }
 
@@ -145,11 +145,13 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["导入与迁移"].waitForExistence(timeout: 8))
     app.buttons["migration.choose"].tap()
     selectFile("ShaftBackup5-Example", in: app)
-    let review = app.buttons["migration.merge"]
+    let review = app.buttons["migration.restore"]
     XCTAssertTrue(review.waitForExistence(timeout: 8))
+    XCTAssertEqual(review.label, "恢复全部")
     review.tap()
-    app.buttons["合并"].tap()
-    XCTAssertTrue(app.staticTexts["数据已合并"].waitForExistence(timeout: 12))
+    app.buttons["确认恢复"].tap()
+    XCTAssertTrue(app.staticTexts["本机数据已恢复"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.staticTexts["等待 Pixiv 登录配置"].exists)
     app.navigationBars.buttons.element(boundBy: 0).tap()
     app.navigationBars.buttons.element(boundBy: 0).tap()
     XCTAssertTrue(app.buttons["settings.appearance.dark"].isSelected)

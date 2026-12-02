@@ -20,6 +20,11 @@
       "userID": 7000000000002,
       "loginTime": 1600000000000,
       "userGson": "{\"refresh_token\":\"fixture-only-refresh-token\",\"user\":{\"id\":7000000000002,\"name\":\"迁移测试账号\"}}"
+    },
+    {
+      "userID": 7000000000003,
+      "loginTime": 1599999900000,
+      "userGson": "{\"refresh_token\":\"fixture-only-refresh-two\",\"user\":{\"id\":7000000000003,\"name\":\"第二个测试账号\"}}"
     }
   ]
 }
