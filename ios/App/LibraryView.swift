@@ -56,6 +56,10 @@ struct LibraryView: View {
           NavigationLink { ShaftPlazaView() } label: {
             BrowseRow(title: "Shaft 广场", symbol: "bubble.left.and.bubble.right")
           }
+          Divider().padding(.leading, 54)
+          NavigationLink { PublicChatView() } label: {
+            BrowseRow(title: "公开聊天室", symbol: "text.bubble")
+          }
         }
       }
       .padding(20).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)

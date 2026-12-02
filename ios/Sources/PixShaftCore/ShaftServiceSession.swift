@@ -121,7 +121,17 @@ public actor ShaftServiceSession {
     persist: (@Sendable (ShaftServiceCredential?) throws -> Void)? = nil
   ) {
     guard accountID > 0, credential.valid(for: accountID),
-      var parts = URLComponents(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
+          let url = Self.httpsEndpoint(endpoint) else { return nil }
+    self.endpoint = url
+    self.accountID = accountID
+    self.credential = credential
+    self.transport = transport
+    self.persist = persist
+    canRenew = credential.canRenew && persist != nil
+  }
+
+  static func httpsEndpoint(_ endpoint: String) -> URL? {
+    guard var parts = URLComponents(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
       parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
       parts.user == nil, parts.password == nil, parts.fragment == nil, parts.query == nil,
       (1...65_535).contains(parts.port ?? 443)
@@ -130,13 +140,7 @@ public actor ShaftServiceSession {
     parts.host = host.lowercased()
     if parts.port == 443 { parts.port = nil }
     while parts.percentEncodedPath.hasSuffix("/") { parts.percentEncodedPath.removeLast() }
-    guard let url = parts.url else { return nil }
-    self.endpoint = url
-    self.accountID = accountID
-    self.credential = credential
-    self.transport = transport
-    self.persist = persist
-    canRenew = credential.canRenew && persist != nil
+    return parts.url
   }
 
   public func close() {
