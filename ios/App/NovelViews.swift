@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum NovelRoute: Hashable {
+  case shelf
   case detail(Novel)
   case id(Int64)
   case reader(Novel)
@@ -72,7 +73,7 @@ struct NovelsView: View {
           submit(query)
         }
         if !keyword.isEmpty {
-          NavigationLink { NovelShelfView() } label: { Label("本地书库", systemImage: "books.vertical") }
+          NavigationLink(value: NovelRoute.shelf) { Label("本地书库", systemImage: "books.vertical") }
         }
       }
     }
@@ -98,24 +99,23 @@ struct NovelsView: View {
 
   private var readingShelf: some View {
     VStack(alignment: .leading, spacing: 10) {
-      if recordsHistory, let book = books.recentBook {
-        BrowseSectionTitle(title: "继续阅读")
-        BrowseLinks {
+      let recent = recordsHistory ? books.recentBook : nil
+      if recent != nil { BrowseSectionTitle(title: "继续阅读") }
+      BrowseLinks {
+        if let book = recent {
           NavigationLink(value: NovelRoute.stored(book)) {
             BrowseRow(title: book.title, symbol: "book.pages", detail: book.creator.isEmpty ? nil : book.creator)
           }
           .accessibilityIdentifier("novels.resume")
           Divider().padding(.leading, 54)
-          shelfLink
         }
-      } else {
-        BrowseLinks { shelfLink }
+        shelfLink
       }
     }
   }
 
   private var shelfLink: some View {
-    NavigationLink { NovelShelfView() } label: {
+    NavigationLink(value: NovelRoute.shelf) {
       BrowseRow(title: "本地书库", symbol: "books.vertical",
                 detail: books.entries.isEmpty ? "导入 TXT，离线阅读" : "\(books.entries.count) 本")
     }

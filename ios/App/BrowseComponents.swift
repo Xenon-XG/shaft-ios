@@ -16,20 +16,20 @@ struct RanksCover: View {
       }
       .padding(20)
       .frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
-      .foregroundStyle(.white)
+      .foregroundStyle(ShaftTheme.coverInk)
       .background {
         GeometryReader { proxy in
-          let ink = Color(red: 0.075, green: 0.13, blue: 0.22)
+          let paper = ShaftTheme.cover
           ZStack(alignment: .trailing) {
-            ink
+            paper
             Image("RankCover").resizable().scaledToFill()
               .frame(width: proxy.size.width * 0.70, height: proxy.size.height)
               .clipped()
           }
           .overlay {
             LinearGradient(
-              stops: [.init(color: ink, location: 0.30), .init(color: ink.opacity(0.82), location: 0.43),
-                      .init(color: ink.opacity(0.38), location: 0.57), .init(color: .clear, location: 0.78)],
+              stops: [.init(color: paper, location: 0.34), .init(color: paper.opacity(0.96), location: 0.42),
+                      .init(color: paper.opacity(0.45), location: 0.57), .init(color: .clear, location: 0.77)],
               startPoint: .leading, endPoint: .trailing)
           }
         }
@@ -73,7 +73,7 @@ struct BrowseTile: View {
     }
     .padding(14)
     .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
-    .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 15))
+    .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 15))
     .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(ShaftTheme.border).allowsHitTesting(false) }
     .contentShape(Rectangle())
     .accessibilityElement(children: .ignore)

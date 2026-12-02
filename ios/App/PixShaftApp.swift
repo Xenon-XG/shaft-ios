@@ -209,6 +209,7 @@ private struct PixShaftDestinations: ViewModifier {
       }
       .navigationDestination(for: NovelRoute.self) { route in
         switch route {
+        case .shelf: NovelShelfView()
         case .detail(let novel): NovelDetailView(id: novel.id, initial: novel)
         case .id(let id): NovelDetailView(id: id, initial: nil)
         case .reader(let novel): NovelReaderView(source: .online(novel))

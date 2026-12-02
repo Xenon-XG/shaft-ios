@@ -1,32 +1,12 @@
 import SwiftUI
-import UIKit
 
-enum ShaftTheme {
-  static let background = dynamic(light: 0xF8F7FC, dark: 0x101014)
-  static let surface = dynamic(light: 0xFFFFFF, dark: 0x1B1A20)
-  static let placeholder = dynamic(light: 0xF0EEF6, dark: 0x24222B)
-  static let muted = dynamic(light: 0x716C80, dark: 0xB0A8BD)
-  static let accent = dynamic(light: 0x6A4BC5, dark: 0xC5AFFF)
-  static let onAccent = dynamic(light: 0xFFFFFF, dark: 0x30204E)
-  static let border = dynamic(light: 0xE7E3EE, dark: 0x34303E)
-
+extension ShaftTheme {
   static func title(_ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
     .custom("Montserrat-SemiBold", size: size, relativeTo: style)
   }
 
   static func body(_ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
     .custom("Montserrat-Regular", size: size, relativeTo: style)
-  }
-
-  private static func dynamic(light: UInt32, dark: UInt32) -> Color {
-    Color(
-      uiColor: UIColor { traits in
-        let hex = traits.userInterfaceStyle == .dark ? dark : light
-        return UIColor(
-          red: CGFloat((hex >> 16) & 255) / 255,
-          green: CGFloat((hex >> 8) & 255) / 255,
-          blue: CGFloat(hex & 255) / 255, alpha: 1)
-      })
   }
 }
 

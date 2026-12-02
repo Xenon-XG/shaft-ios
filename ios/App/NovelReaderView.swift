@@ -298,6 +298,7 @@ struct NovelReaderView: View {
       Text(progress.formatted(.percent.precision(.fractionLength(0))))
         .font(ShaftTheme.body(13, relativeTo: .footnote))
         .monospacedDigit()
+        .foregroundStyle(theme == .system ? ShaftTheme.accent : theme.foreground)
         .accessibilityLabel("阅读进度 \(progress.formatted(.percent))")
         .accessibilityIdentifier("reader.progress")
       Spacer()
@@ -315,7 +316,13 @@ struct NovelReaderView: View {
     .padding(.horizontal, 20)
     .frame(maxWidth: .infinity)
     .background(theme.background)
-    .overlay(alignment: .top) { Divider() }
+    .overlay(alignment: .top) {
+      ProgressView(value: progress)
+        .progressViewStyle(.linear)
+        .tint(theme == .system ? ShaftTheme.accent : theme.foreground)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
   }
 
   private func readerMenu(_ document: NovelDocument) -> some View {

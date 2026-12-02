@@ -25,7 +25,7 @@ struct SettingsView: View {
         }
         Picker("主题色", selection: $preferences.accent) {
           ForEach(AppAccent.allCases) { accent in
-            Label(accent.rawValue, systemImage: "circle.fill")
+            Label(accent.title, systemImage: "circle.fill")
               .foregroundStyle(accent.color(in: scheme))
               .tag(accent)
           }

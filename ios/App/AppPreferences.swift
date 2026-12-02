@@ -20,18 +20,17 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 }
 
 enum AppAccent: String, CaseIterable, Identifiable {
-  case violet = "紫色"
   case rose = "玫瑰"
+  case violet = "紫色"
   case teal = "青绿"
   case gold = "金色"
   var id: Self { self }
+  var title: String { self == .rose ? "玫瑰粉" : rawValue }
 
   func color(in scheme: ColorScheme) -> Color {
     switch self {
-    case .violet: ShaftTheme.accent
-    case .rose:
-      scheme == .dark
-        ? Color(red: 0.99, green: 0.65, blue: 0.76) : Color(red: 0.63, green: 0.18, blue: 0.38)
+    case .rose: ShaftTheme.accent
+    case .violet: ShaftTheme.dynamic(light: 0x6A4BC5, dark: 0xC5AFFF)
     case .teal:
       scheme == .dark
         ? Color(red: 0.43, green: 0.83, blue: 0.77) : Color(red: 0.02, green: 0.41, blue: 0.37)
@@ -42,7 +41,7 @@ enum AppAccent: String, CaseIterable, Identifiable {
   }
 
   func foreground(in scheme: ColorScheme) -> Color {
-    if self == .violet { return ShaftTheme.onAccent }
+    if self == .rose { return ShaftTheme.onAccent }
     return scheme == .dark ? Color(red: 0.11, green: 0.09, blue: 0.11) : .white
   }
 }
@@ -123,8 +122,8 @@ final class AppPreferences {
   init() {
     let defaults = UserDefaults.standard
     appearance =
-      defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .system
-    accent = defaults.string(forKey: Keys.accent).flatMap(AppAccent.init(rawValue:)) ?? .violet
+      defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init(rawValue:)) ?? .light
+    accent = defaults.string(forKey: Keys.accent).flatMap(AppAccent.init(rawValue:)) ?? .rose
     filter =
       defaults.data(forKey: Keys.filter).flatMap {
         try? JSONDecoder().decode(ContentFilter.self, from: $0)

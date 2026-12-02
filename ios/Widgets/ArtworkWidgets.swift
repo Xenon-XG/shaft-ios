@@ -126,7 +126,7 @@ private struct DailyRankWidget: Widget {
 private func artworkWidget(_ source: WidgetArtworkSource) -> some WidgetConfiguration {
   StaticConfiguration(kind: "org.pixshaft.ios.widget.\(source.rawValue)", provider: ArtworkProvider(source: source)) { entry in
       WidgetArtworkView(source: source, entry: entry)
-        .containerBackground(.background, for: .widget)
+        .containerBackground(ShaftTheme.background, for: .widget)
     }
     .configurationDisplayName(source.title)
     .description(source == .rankings ? "查看 Pixiv 公开插画日榜，轻点打开作品。" : "在主屏幕浏览 Pixiv 的全年龄访客推荐。")
@@ -141,7 +141,7 @@ private struct WidgetArtworkView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 5) {
-        Image(systemName: source.icon).foregroundStyle(.purple).accessibilityHidden(true)
+        Image(systemName: source.icon).foregroundStyle(ShaftTheme.accent).accessibilityHidden(true)
         Text(source.title).font(.caption.bold())
         Spacer(minLength: 2)
         if !entry.works.isEmpty {

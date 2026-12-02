@@ -221,7 +221,7 @@ struct ReadingStatisticsView: View {
         NavigationLink(value: ArtworkRoute.id(id)) { summary(entry) }
       }
     } else if let book = library.entries.first(where: { $0.id == point.key }) {
-      NavigationLink(value: NovelRoute.stored(book)) { summary(entry) }
+      NavigationLink { NovelReaderView(source: .stored(book)) } label: { summary(entry) }
     } else {
       summary(entry)
     }
