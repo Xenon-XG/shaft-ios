@@ -133,10 +133,32 @@ final class BrowsingUITests: XCTestCase {
   @MainActor
   func testWidgetLinksOpenTheRequestedFeed() throws {
     let app = launch()
-    app.open(try XCTUnwrap(URL(string: "pixshaft://browse/rankings")))
-    XCTAssertTrue(app.navigationBars["排行榜"].waitForExistence(timeout: 8))
-    app.open(try XCTUnwrap(URL(string: "pixshaft://browse/recommendations")))
-    XCTAssertTrue(app.buttons["discover.rankings"].waitForExistence(timeout: 8))
+    app.terminate()
+    try openWidgetFeed("rankings", in: app)
+    XCTAssertTrue(app.navigationBars["排行榜"].waitForExistence(timeout: 20))
+    try openWidgetFeed("recommendations", in: app)
+    XCTAssertTrue(app.buttons["discover.rankings"].waitForExistence(timeout: 20))
+  }
+
+  @MainActor
+  private func openWidgetFeed(_ feed: String, in app: XCUIApplication) throws {
+    let url = try XCTUnwrap(URL(string: "pixshaft://browse/\(feed)"))
+    if ProcessInfo.processInfo.environment["WIDGET_SYSTEM_HANDOFF"] == "1" {
+      try FileManager.default.createDirectory(at: .documentsDirectory, withIntermediateDirectories: true)
+      let request = URL.documentsDirectory.appending(path: "widget-\(feed).request")
+      try Data().write(to: request, options: .atomic)
+    } else {
+      app.open(url)
+    }
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let labels = NSPredicate(format: "label IN %@", ["Open", "打开", "開啟"])
+    let confirmation = springboard.alerts.buttons.matching(labels).firstMatch
+    if confirmation.waitForExistence(timeout: 8) {
+      confirmation.tap()
+    } else if app.state == .runningForeground {
+      let inApp = app.alerts.buttons.matching(labels).firstMatch
+      if inApp.exists { inApp.tap() }
+    }
   }
 
   @MainActor

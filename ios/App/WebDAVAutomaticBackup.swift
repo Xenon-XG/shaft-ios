@@ -211,6 +211,7 @@ final class WebDAVBackgroundDelegate: NSObject, UIApplicationDelegate {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+    ExternalLinkInbox.shared.receive(launchOptions?[.url] as? URL)
     BGTaskScheduler.shared.register(
       forTaskWithIdentifier: WebDAVAutomaticBackup.identifier, using: .main
     ) { [weak self] task in
@@ -224,5 +225,23 @@ final class WebDAVBackgroundDelegate: NSObject, UIApplicationDelegate {
     }
     backups.schedule()
     return true
+  }
+
+  func application(
+    _ application: UIApplication, configurationForConnecting session: UISceneSession,
+    options: UIScene.ConnectionOptions
+  ) -> UISceneConfiguration {
+    let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+    if session.role == .windowApplication {
+      ExternalLinkInbox.shared.receive(options.urlContexts.first?.url)
+      configuration.delegateClass = ExternalLinkSceneDelegate.self
+    }
+    return configuration
+  }
+
+  func application(
+    _ application: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+  ) -> Bool {
+    ExternalLinkInbox.shared.receive(url)
   }
 }

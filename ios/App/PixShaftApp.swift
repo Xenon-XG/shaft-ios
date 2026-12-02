@@ -1,6 +1,8 @@
+import Observation
 import OSLog
 import PixShaftCore
 import SwiftUI
+import UIKit
 
 @main
 struct PixShaftApp: App {
@@ -18,7 +20,7 @@ struct PixShaftApp: App {
   @State private var discoveryRoot = UUID()
   @State private var rankingsRoot = UUID()
   @State private var link: PixivWorkLink?
-  @State private var pendingURL: URL?
+  @State private var externalLinks = ExternalLinkInbox.shared
 
   var body: some Scene {
     let backups = delegate.backups
@@ -55,13 +57,13 @@ struct PixShaftApp: App {
                 }
             }
           }
-          .task(id: pendingURL) {
-            guard let url = pendingURL else { return }
-            pendingURL = nil
+          .task(id: externalLinks.pending) {
+            guard let url = externalLinks.pending else { return }
+            externalLinks.pending = nil
             if let target = PixivWorkLink(url: url) {
               link = target
             } else if let source = WidgetArtworkSource(browseURL: url) {
-              Self.navigationLog.info("Open public widget feed \(source.rawValue, privacy: .public)")
+              ExternalLinkInbox.log.notice("Open public widget feed \(source.rawValue, privacy: .public)")
               link = nil
               switch source {
               case .rankings:
@@ -75,10 +77,7 @@ struct PixShaftApp: App {
           }
         }
       }
-      .onOpenURL { url in
-        Self.navigationLog.info("Received external link")
-        pendingURL = url
-      }
+      .onOpenURL { url in externalLinks.receive(url) }
       .tint(preferences.accent.color(in: preferences.appearance.scheme ?? systemScheme))
       .preferredColorScheme(preferences.appearance.scheme)
       .alert("搜索记录保存失败", isPresented: Binding(
@@ -125,8 +124,32 @@ struct PixShaftApp: App {
       }
     }
   }
+}
 
-  private static let navigationLog = Logger(subsystem: "org.pixshaft.ios", category: "navigation")
+@MainActor @Observable
+final class ExternalLinkInbox {
+  static let shared = ExternalLinkInbox()
+  static let log = Logger(subsystem: "org.pixshaft.ios", category: "navigation")
+  var pending: URL?
+
+  @discardableResult
+  func receive(_ url: URL?) -> Bool {
+    guard let url, PixivWorkLink(url: url) != nil || WidgetArtworkSource(browseURL: url) != nil else { return false }
+    Self.log.notice("Received registered link")
+    pending = url
+    return true
+  }
+}
+
+@MainActor
+final class ExternalLinkSceneDelegate: NSObject, UIWindowSceneDelegate {
+  func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+    ExternalLinkInbox.shared.receive(options.urlContexts.first?.url)
+  }
+
+  func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    ExternalLinkInbox.shared.receive(contexts.first?.url)
+  }
 }
 
 private enum AppTab: Hashable { case discover, rankings, novels, search, library }
