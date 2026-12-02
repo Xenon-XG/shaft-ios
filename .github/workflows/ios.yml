@@ -22,16 +22,6 @@ jobs:
           xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
             -derivedDataPath "$RUNNER_TEMP/PixShaftSimulator" \
             -destination 'generic/platform=iOS Simulator' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
-      - name: Boot iPhone while building
-        run: |
-          version=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${version//./-}"
-          device=$(xcrun simctl list devices available -j | jq -er --arg runtime "$runtime" '
-            [.devices[$runtime][]? | select(.name == "iPhone 16") | .udid] | first
-          ')
-          echo "PIXSHAFT_SIMULATOR=$device" >> "$GITHUB_ENV"
-          echo "Booting iPhone 16 ($device) on iOS $version"
-          xcrun simctl boot "$device"
       - name: Build for iOS device
         run: |
           xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
@@ -57,6 +47,16 @@ jobs:
           name: PixShaft-iOS-builds
           path: ${{ runner.temp }}/PixShaftArtifacts/*.zip
           if-no-files-found: error
+      - name: Boot iPhone 16
+        run: |
+          version=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${version//./-}"
+          device=$(xcrun simctl list devices available -j | jq -er --arg runtime "$runtime" '
+            [.devices[$runtime][]? | select(.name == "iPhone 16") | .udid] | first
+          ')
+          echo "PIXSHAFT_SIMULATOR=$device" >> "$GITHUB_ENV"
+          echo "Booting iPhone 16 ($device) on iOS $version"
+          xcrun simctl boot "$device"
       - name: Launch PixShaft in the iOS simulator
         timeout-minutes: 12
         run: |
@@ -73,14 +73,15 @@ jobs:
           pid=${launch##*: }
           sleep 5
           ps -p "$pid" -o command= | grep '/PixShaft.app/PixShaft'
-      - name: Capture the installed app and widget links
+      - name: Capture the installed discovery screen
         run: |
           mkdir -p "$RUNNER_TEMP/PixShaftLaunchReview"
-          for feed in rankings recommendations; do
-            xcrun simctl openurl "$PIXSHAFT_SIMULATOR" "pixshaft://browse/$feed"
-            sleep 3
-            xcrun simctl io "$PIXSHAFT_SIMULATOR" screenshot "$RUNNER_TEMP/PixShaftLaunchReview/$feed.png"
+          container=$(xcrun simctl get_app_container "$PIXSHAFT_SIMULATOR" org.pixshaft.ios data)
+          for attempt in {1..12}; do
+            [[ -s "$container/Library/Caches/PixShaft/Feeds/guest/artwork-recommendations.json" ]] && break
+            sleep 1
           done
+          xcrun simctl io "$PIXSHAFT_SIMULATOR" screenshot "$RUNNER_TEMP/PixShaftLaunchReview/recommendations.png"
       - uses: actions/upload-artifact@v4
         with:
           name: PixShaft-launch-screens

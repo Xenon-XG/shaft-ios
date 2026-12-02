@@ -132,10 +132,8 @@ private struct PublicChatTimeline: View {
         hasOlder = !page.isEmpty
         if let anchor, !page.isEmpty { await Task.yield(); proxy.scrollTo(anchor, anchor: .top) }
       } else {
-        let seen = Set(messages.map(\.id))
-        if !messages.isEmpty, let first = page.first, let last = messages.last, first.id <= last.id {
-          messages.append(contentsOf: page.filter { !seen.contains($0.id) })
-          messages.sort { $0.id < $1.id }
+        if let first = page.first, let last = messages.last, first.id <= last.id {
+          messages = Array(messages.prefix { $0.id < first.id }) + page
         } else {
           messages = page
           hasOlder = !page.isEmpty

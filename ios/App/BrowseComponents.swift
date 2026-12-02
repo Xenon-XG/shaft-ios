@@ -19,16 +19,19 @@ struct RanksCover: View {
       .foregroundStyle(.white)
       .background {
         GeometryReader { proxy in
-          Image("RankCover").resizable().scaledToFill()
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
-            .clipped()
-            .overlay {
-              LinearGradient(
-                stops: [.init(color: Color(red: 0.07, green: 0.12, blue: 0.23).opacity(0.96), location: 0),
-                        .init(color: Color(red: 0.08, green: 0.15, blue: 0.25).opacity(0.78), location: 0.42),
-                        .init(color: .clear, location: 0.88)],
-                startPoint: .leading, endPoint: .trailing)
-            }
+          let ink = Color(red: 0.075, green: 0.13, blue: 0.22)
+          ZStack(alignment: .trailing) {
+            ink
+            Image("RankCover").resizable().scaledToFill()
+              .frame(width: proxy.size.width * 0.70, height: proxy.size.height)
+              .clipped()
+          }
+          .overlay {
+            LinearGradient(
+              stops: [.init(color: ink, location: 0.30), .init(color: ink.opacity(0.82), location: 0.43),
+                      .init(color: ink.opacity(0.38), location: 0.57), .init(color: .clear, location: 0.78)],
+              startPoint: .leading, endPoint: .trailing)
+          }
         }
       }
       .clipShape(RoundedRectangle(cornerRadius: 20))

@@ -127,6 +127,15 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testWidgetLinksOpenTheRequestedFeed() throws {
+    let app = launch()
+    app.open(try XCTUnwrap(URL(string: "pixshaft://browse/rankings")))
+    XCTAssertTrue(app.navigationBars["排行榜"].waitForExistence(timeout: 8))
+    app.open(try XCTUnwrap(URL(string: "pixshaft://browse/recommendations")))
+    XCTAssertTrue(app.buttons["discover.rankings"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
   private func launch(_ arguments: [String] = []) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + arguments
