@@ -23,6 +23,7 @@ struct DownloadsView: View {
   private struct Presentation: Identifiable {
     let id = UUID()
     let files: [URL]
+    let title: String
     let share: Bool
   }
 
@@ -54,9 +55,9 @@ struct DownloadsView: View {
       if !store.downloads.isEmpty {
         ToolbarItem(placement: .topBarTrailing) {
           Menu {
-            Button("发送到 aria2") { selectedOption = .aria2 }
+            Button("发送到 aria2", systemImage: "paperplane") { selectedOption = .aria2 }
             if store.downloads.contains(where: { $0.status == .complete }) {
-              Button("批量导出") { selectedOption = .export }
+              Button("批量导出", systemImage: "shippingbox") { selectedOption = .export }
             }
           } label: {
             Label("下载选项", systemImage: "ellipsis.circle")
@@ -78,7 +79,17 @@ struct DownloadsView: View {
       if presentation.share {
         DownloadsShareSheet(files: presentation.files)
       } else {
-        OfflineArtworkPreview(files: presentation.files)
+        NavigationStack {
+          OfflineArtworkPreview(files: presentation.files)
+            .navigationTitle(presentation.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) {
+                Button("关闭", systemImage: "xmark") { self.presentation = nil }
+                  .labelStyle(.iconOnly).accessibilityIdentifier("download.preview.close")
+              }
+            }
+        }
       }
     }
     .confirmationDialog(
@@ -135,53 +146,85 @@ struct DownloadsView: View {
   }
 
   private func downloadRow(_ item: ArtworkDownload) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text(item.title).font(.headline)
-      if !item.creator.isEmpty {
-        Text(item.creator).font(.subheadline).foregroundStyle(ShaftTheme.muted)
-      }
-      Text("\(statusText(item.status)) · \(item.completedPages)/\(item.pageCount) 页")
-        .font(.footnote)
-        .monospacedDigit()
-        .foregroundStyle(ShaftTheme.muted)
-      if item.status != .complete {
-        ProgressView(value: Double(item.completedPages), total: Double(item.pageCount))
-      }
-      if let failure = item.failure {
-        Text(failure).font(.footnote).foregroundStyle(ShaftTheme.muted)
-      }
-      actions(item)
-    }
-    .padding(.vertical, 6)
-  }
-
-  @ViewBuilder
-  private func actions(_ item: ArtworkDownload) -> some View {
-    switch item.status {
-    case .queued, .downloading:
-      Button("暂停") { run { try await store.pause(item.id) } }
-        .buttonStyle(.borderless)
-        .frame(minHeight: 44)
-    case .paused, .failed:
-      Button(item.status == .failed ? "重试" : "继续下载") { run { try await store.resume(item.id) } }
-        .buttonStyle(.borderless)
-        .frame(minHeight: 44)
-    case .complete:
-      HStack(spacing: 16) {
-        Button("离线查看") { show(item.id, share: false) }
-        Button("制作壁纸") { wallpaper = item }
-          .accessibilityIdentifier("download.wallpaper.\(item.id)")
-        Menu {
-          Button("分享原图") { show(item.id, share: true) }
-          Button(savingToPhotos.contains(item.id) ? "保存中…" : "存到照片") { savePhotos(item.id) }
-            .disabled(savingToPhotos.contains(item.id))
+    VStack(alignment: .leading, spacing: 8) {
+      if item.status == .complete {
+        Button {
+          show(item, share: false)
         } label: {
-          Label("导出", systemImage: "square.and.arrow.up")
+          HStack(spacing: 12) {
+            OfflineDownloadCover(id: item.id)
+            downloadTitle(item)
+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(ShaftTheme.muted)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("离线查看，\(item.title)")
+        .accessibilityValue([item.creator, "\(item.pageCount) 页"].filter { !$0.isEmpty }.joined(separator: "，"))
+        .accessibilityIdentifier("download.preview.\(item.id)")
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) { completedActions(item) }.fixedSize(horizontal: true, vertical: false)
+          VStack(alignment: .leading, spacing: 4) { completedActions(item) }
+        }
+        .controlSize(.large)
+      } else {
+        HStack(alignment: .center, spacing: 12) {
+          downloadTitle(item)
+          let paused = item.status == .paused
+          let failed = item.status == .failed
+          Button {
+            run {
+              if paused || failed { try await store.resume(item.id) }
+              else { try await store.pause(item.id) }
+            }
+          } label: {
+            Label(failed ? "重试" : paused ? "继续下载" : "暂停",
+                  systemImage: failed ? "arrow.clockwise" : paused ? "play.fill" : "pause.fill")
+              .labelStyle(.iconOnly)
+              .frame(width: 44, height: 44)
+              .background(.tint.opacity(0.12), in: Circle())
+          }
+          .buttonStyle(.borderless)
+          .accessibilityIdentifier("download.transfer.\(item.id)")
+        }
+        ProgressView(value: Double(item.completedPages), total: Double(max(1, item.pageCount)))
+          .accessibilityHidden(true)
+        if let failure = item.failure {
+          Label(failure, systemImage: "exclamationmark.triangle")
+            .font(.footnote).foregroundStyle(ShaftTheme.muted)
         }
       }
-      .buttonStyle(.borderless)
-      .frame(minHeight: 44)
     }
+    .padding(.vertical, 5)
+  }
+
+  private func downloadTitle(_ item: ArtworkDownload) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(item.title).font(.headline).foregroundStyle(.primary)
+      if !item.creator.isEmpty { Text(item.creator).font(.subheadline).foregroundStyle(ShaftTheme.muted) }
+      Text(item.status == .complete ? "\(item.pageCount) 页" : "\(statusText(item.status)) · \(item.completedPages)/\(item.pageCount) 页")
+        .font(.footnote.monospacedDigit()).foregroundStyle(ShaftTheme.muted)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder private func completedActions(_ item: ArtworkDownload) -> some View {
+    Button("制作壁纸", systemImage: "iphone") { wallpaper = item }
+      .buttonStyle(.bordered)
+      .accessibilityIdentifier("download.wallpaper.\(item.id)")
+    Button(savingToPhotos.contains(item.id) ? "保存中…" : "存到照片", systemImage: "photo.badge.plus") { savePhotos(item.id) }
+      .buttonStyle(.bordered)
+      .disabled(savingToPhotos.contains(item.id))
+      .accessibilityIdentifier("download.photos.\(item.id)")
+    Button {
+      show(item, share: true)
+    } label: {
+      Label("分享原图", systemImage: "square.and.arrow.up")
+        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+    }
+    .buttonStyle(.borderless)
+    .accessibilityIdentifier("download.share.\(item.id)")
   }
 
   private func statusText(_ status: ArtworkDownload.Status) -> String {
@@ -194,9 +237,9 @@ struct DownloadsView: View {
     }
   }
 
-  private func show(_ id: Int64, share: Bool) {
+  private func show(_ item: ArtworkDownload, share: Bool) {
     run {
-      presentation = Presentation(files: try await store.files(for: id), share: share)
+      presentation = Presentation(files: try await store.files(for: item.id), title: item.title, share: share)
     }
   }
 
@@ -214,6 +257,34 @@ struct DownloadsView: View {
     Task {
       do { try await operation() } catch { self.error = error.localizedDescription }
     }
+  }
+}
+
+private struct OfflineDownloadCover: View {
+  @Environment(DownloadStore.self) private var store
+  let id: Int64
+  @State private var image: UIImage?
+
+  var body: some View {
+    RoundedRectangle(cornerRadius: 10)
+      .fill(ShaftTheme.placeholder)
+      .frame(width: 62, height: 72)
+      .overlay {
+        if let image {
+          Image(uiImage: image).resizable().scaledToFill()
+        } else {
+          Image(systemName: "photo").foregroundStyle(ShaftTheme.muted)
+        }
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 10))
+      .accessibilityHidden(true)
+      .task(id: id) {
+        image = nil
+        guard let file = try? await store.files(for: id).first,
+          let cover = try? await ArtworkImageCache.shared.localImage(at: file, size: 216), !Task.isCancelled
+        else { return }
+        image = cover
+      }
   }
 }
 
@@ -246,15 +317,27 @@ private struct DownloadExportView: View {
         Text("可用字段为 {id}、{title}、{artist}、{page}。图片扩展名会自动保留。")
       }
       Section("选择作品") {
-        Button("全选已下载作品") { selected = Set(completed.map(\.id)) }
+        let allIDs = Set(completed.map(\.id))
+        let allSelected = !allIDs.isEmpty && allIDs.isSubset(of: selected)
+        Button(allSelected ? "取消全选" : "全选已下载作品", systemImage: allSelected ? "square" : "checkmark.square") {
+          selected = allSelected ? [] : allIDs
+        }
+        .disabled(allIDs.isEmpty)
         ForEach(completed) { item in
-          Toggle(
-            item.title,
-            isOn: Binding(
-              get: { selected.contains(item.id) },
-              set: { value in
-                if value { selected.insert(item.id) } else { selected.remove(item.id) }
-              }))
+          let checked = selected.contains(item.id)
+          Button {
+            if checked { selected.remove(item.id) } else { selected.insert(item.id) }
+          } label: {
+            HStack(spacing: 12) {
+              Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                .font(.title3).foregroundStyle(.tint).accessibilityHidden(true)
+              Text(item.title).foregroundStyle(.primary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityAddTraits(checked ? [.isSelected] : [])
         }
       }
       if let error {
@@ -270,7 +353,7 @@ private struct DownloadExportView: View {
       if operation != nil {
         HStack {
           ProgressView("正在导出…")
-          Button("取消") { operation?.cancel() }
+          Button("取消", systemImage: "xmark.circle") { operation?.cancel() }
         }
         .padding()
         .frame(maxWidth: .infinity)
@@ -300,9 +383,9 @@ private struct DownloadExportView: View {
   }
 
   @ViewBuilder private var exportButtons: some View {
-    Button("导出 ZIP（\(selected.count)）") { prepare() }
+    Button("导出 ZIP（\(selected.count)）", systemImage: "shippingbox") { prepare() }
       .buttonStyle(ShaftPrimaryButton())
-    Button("存到文件夹") { choosingFolder = true }.frame(minHeight: 48)
+    Button("存到文件夹", systemImage: "folder") { choosingFolder = true }.frame(minHeight: 48)
   }
 
   private func prepare() {

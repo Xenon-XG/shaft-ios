@@ -6,8 +6,10 @@ struct RanksCover: View {
 
   var body: some View {
     Button(action: open) {
-      VStack(alignment: .leading, spacing: 6) {
-        Text("Pixiv").font(.headline)
+      VStack(alignment: .leading, spacing: 7) {
+        Image(systemName: "trophy.fill")
+          .font(.title3.weight(.semibold))
+          .accessibilityHidden(true)
         Text("作品排行榜").font(.title.bold())
         HStack(spacing: 6) {
           Text("插画与漫画")
@@ -40,6 +42,55 @@ struct RanksCover: View {
     .buttonStyle(.plain)
     .accessibilityLabel("打开作品排行榜")
     .accessibilityIdentifier("discover.rankings")
+  }
+}
+
+struct BrowseShortcutLabel: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
+  let title: String
+  let symbol: String
+  var selected = false
+
+  var body: some View {
+    Group {
+      if typeSize.isAccessibilitySize {
+        HStack(spacing: 12) {
+          icon
+          caption
+          Spacer(minLength: 0)
+        }
+      } else {
+        VStack(spacing: 6) {
+          icon
+          caption
+        }
+      }
+    }
+    .frame(maxWidth: .infinity, minHeight: 44)
+    .padding(.vertical, 5)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(title)
+  }
+
+  private var icon: some View {
+    Image(systemName: symbol)
+      .font(.title3.weight(.semibold))
+      .foregroundStyle(.tint)
+      .frame(width: 42, height: 42)
+      .background(.tint.opacity(selected ? 0.17 : 0.07), in: RoundedRectangle(cornerRadius: 14))
+      .overlay {
+        if selected { RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, lineWidth: 1.5) }
+      }
+      .accessibilityHidden(true)
+  }
+
+  private var caption: some View {
+    Text(title)
+      .font(.subheadline.weight(selected ? .bold : .medium))
+      .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+      .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .center)
+      .fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -137,7 +188,7 @@ struct BrowseSections<Selection: Hashable>: View {
   }
 
   private var tabs: some View {
-    HStack(spacing: 5) {
+    HStack(spacing: 6) {
       ForEach(values, id: \.self) { value in
         Button {
           selection = value
@@ -145,12 +196,13 @@ struct BrowseSections<Selection: Hashable>: View {
           Text(label(value))
             .font(.subheadline.weight(value == selection ? .bold : .medium))
             .fixedSize()
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
-            .background {
-              if value == selection { Capsule().fill(.tint.opacity(0.13)) }
+            .padding(.horizontal, 9)
+            .frame(minWidth: 44, minHeight: 44)
+            .overlay(alignment: .bottom) {
+              if value == selection {
+                Capsule().fill(.tint).frame(width: 22, height: 3).accessibilityHidden(true)
+              }
             }
-            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -167,11 +219,16 @@ struct PixivSignInAction: View {
   var body: some View {
     if session.signingIn {
       ProgressView("正在登录…")
+    } else if session.user == nil, !session.accounts.isEmpty {
+      NavigationLink { AccountsView() } label: {
+        Label("选择已有账号", systemImage: "person.2.fill")
+      }
+      .buttonStyle(ShaftPrimaryButton())
     } else if session.canSignIn {
-      Button("登录 Pixiv") { Task { await session.signIn() } }
+      Button("登录 Pixiv", systemImage: "person.crop.circle") { Task { await session.signIn() } }
         .buttonStyle(ShaftPrimaryButton())
     } else {
-      NavigationLink { PixivLoginSettingsView() } label: { Text("配置 Pixiv 登录") }
+      NavigationLink { PixivLoginSettingsView() } label: { Label("配置 Pixiv 登录", systemImage: "key.fill") }
         .buttonStyle(ShaftPrimaryButton())
     }
     if let error = session.errorMessage { Text(error).font(.footnote).foregroundStyle(.secondary) }

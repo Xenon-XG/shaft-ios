@@ -8,6 +8,7 @@ struct ArtworkDetailView: View {
   @Environment(HistoryStore.self) private var history
   @Environment(DownloadStore.self) private var downloads
   @Environment(PlazaConnection.self) private var plaza
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   let id: Int64
   let initial: Artwork?
@@ -23,6 +24,8 @@ struct ArtworkDetailView: View {
   @State private var openingPage: OpenPage?
   @State private var animationArtwork: Artwork?
   @State private var plazaShare: PlazaShare?
+  @State private var previewPage = 0
+  @State private var localPages = DownloadedPageFiles()
 
   private struct PlazaShare: Identifiable {
     let id = UUID()
@@ -39,22 +42,18 @@ struct ArtworkDetailView: View {
     let series: WorkSeries?
   }
   private struct LoadKey: Hashable {
+    let artwork: Int64
     let session: UUID
     let retry: Int
   }
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 22) {
+      VStack(alignment: .leading, spacing: 18) {
         if let item = artwork ?? initial {
-          header(item)
-          if let owner = session.user?.id, plaza.owner == owner, plaza.client != nil {
-            Button("分享到广场", systemImage: "bubble.left.and.bubble.right") {
-              plazaShare = PlazaShare(artwork: item, owner: owner, scope: plaza.revision)
-            }
-            .frame(minHeight: 44)
-          }
           gallery(item)
+          header(item)
+          actionBar(item)
           metadata(item)
         } else if error == nil {
           ProgressView("加载作品…")
@@ -88,6 +87,7 @@ struct ArtworkDetailView: View {
           ShareLink(item: item.pixivURL) {
             Label("分享作品", systemImage: "square.and.arrow.up")
           }
+          .accessibilityIdentifier("artwork.share")
         }
         ToolbarItem(placement: .topBarTrailing) {
           WorkFilterMenu(work: .illustration(item.id), creator: item.creatorID, tags: item.tags)
@@ -100,7 +100,10 @@ struct ArtworkDetailView: View {
     .fullScreenCover(item: $openingPage) { page in
       ArtworkViewer(
         artworkID: id, title: page.title, pages: page.pages, firstPage: page.id, isManga: page.isManga,
-        series: page.series)
+        series: page.series
+      ) { workID, index in
+        if workID == id, visiblePages.indices.contains(index) { previewPage = index }
+      }
     }
     .fullScreenCover(item: $animationArtwork) { item in
       UgoiraPlayer(artwork: item)
@@ -126,7 +129,9 @@ struct ArtworkDetailView: View {
     } message: {
       Text(downloadError ?? "")
     }
-    .task(id: LoadKey(session: session.revision, retry: retry)) { await load() }
+    .modifier(LoadDownloadedPages(artworkID: id, pages: $localPages))
+    .onChange(of: id) { _, _ in previewPage = 0 }
+    .task(id: LoadKey(artwork: id, session: session.revision, retry: retry)) { await load() }
   }
 
   private var visiblePages: [ArtworkPage] {
@@ -170,9 +175,20 @@ struct ArtworkDetailView: View {
         }
         .buttonStyle(ShaftPrimaryButton())
       }
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 12) { artworkActions(item) }
-        VStack(alignment: .leading, spacing: 0) { artworkActions(item) }
+    }
+  }
+
+  private func actionBar(_ item: Artwork) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      let layout = typeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        : AnyLayout(HStackLayout(spacing: 4))
+      layout { artworkActions(item) }
+        .buttonStyle(.plain)
+        .padding(4)
+        .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 16))
+      if session.user != nil, let change = session.pendingChange(.artworkBookmark, targetID: id) {
+        ChangeIndicator(change: change)
       }
     }
   }
@@ -183,61 +199,130 @@ struct ArtworkDetailView: View {
     Button {
       library.toggle(item)
     } label: {
-      Label(
-        saved ? "移出稍后再看" : "稍后再看",
-        systemImage: saved ? "clock.badge.checkmark" : "clock"
-      )
-      .frame(minHeight: 48)
+      actionLabel(saved ? "已加入稍后" : "稍后再看", symbol: saved ? "clock.badge.checkmark" : "clock")
     }
+    .accessibilityLabel(saved ? "移出稍后再看" : "稍后再看")
+    .accessibilityValue(saved ? "已加入" : "未加入")
+    .accessibilityAddTraits(saved ? [.isSelected] : [])
+    .accessibilityIdentifier("artwork.later")
     if session.user != nil {
       let change = session.pendingChange(.artworkBookmark, targetID: id)
       if let selected = change?.enabled ?? isBookmarked {
         Button {
           Task { await setBookmark(!selected) }
         } label: {
-          Label(
-            selected ? "取消 Pixiv 收藏" : "收藏到 Pixiv",
-            systemImage: selected ? "bookmark.fill" : "bookmark"
-          )
-          .frame(minHeight: 48)
+          actionLabel(selected ? "已收藏" : "收藏", symbol: selected ? "bookmark.fill" : "bookmark")
         }
         .disabled(isUpdatingBookmark)
+        .accessibilityLabel(selected ? "取消 Pixiv 收藏" : "收藏到 Pixiv")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityIdentifier("artwork.bookmark")
       } else {
         Menu {
           Button("收藏到 Pixiv") { Task { await setBookmark(true) } }
           Button("取消 Pixiv 收藏") { Task { await setBookmark(false) } }
         } label: {
-          Label("Pixiv 收藏", systemImage: "bookmark").frame(minHeight: 48)
+          actionLabel("收藏", symbol: "bookmark")
         }
         .disabled(isUpdatingBookmark)
+        .accessibilityLabel("Pixiv 收藏")
+        .accessibilityIdentifier("artwork.bookmark")
       }
-      if let change { ChangeIndicator(change: change) }
     }
+    if downloads.downloads.contains(where: { $0.id == item.id }) {
+      NavigationLink { DownloadsView() } label: {
+        actionLabel("查看下载", symbol: "tray.full")
+      }
+      .accessibilityIdentifier("artwork.download")
+    } else if item.kind != .animation, !visiblePages.isEmpty {
+      Button { Task { await addDownload(item) } } label: {
+        actionLabel(addingDownload ? "正在加入" : "下载原图", symbol: "arrow.down.circle")
+      }
+      .disabled(addingDownload)
+      .accessibilityLabel(addingDownload ? "正在加入下载队列" : "下载整部作品原图")
+      .accessibilityIdentifier("artwork.download")
+    }
+  }
+
+  private func actionLabel(_ title: String, symbol: String) -> some View {
+    let layout = typeSize.isAccessibilitySize
+      ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 5))
+    return layout {
+      Image(systemName: symbol).font(.title3.weight(.medium)).foregroundStyle(.tint)
+        .accessibilityHidden(true)
+      Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+    }
+    .padding(.horizontal, 10).padding(.vertical, 6)
+    .frame(maxWidth: .infinity, minHeight: 48, alignment: typeSize.isAccessibilitySize ? .leading : .center)
+    .contentShape(Rectangle())
   }
 
   @ViewBuilder
   private func gallery(_ item: Artwork) -> some View {
-    if visiblePages.isEmpty {
+    let available = visiblePages
+    if available.isEmpty {
       PixivImage(url: item.thumbnail, maxPixels: 880, label: item.title, showsRetry: true)
         .frame(height: 260)
         .clipShape(RoundedRectangle(cornerRadius: 22))
-    }
-    LazyVStack(spacing: 12) {
-      ForEach(Array(visiblePages.enumerated()), id: \.offset) { index, page in
-        Button {
-          openPage(index, for: item)
-        } label: {
+    } else {
+      let index = min(previewPage, available.count - 1)
+      let page = available[index]
+      VStack(alignment: .leading, spacing: 8) {
+        Button { openPage(index, for: item) } label: {
           Color.clear
-            .aspectRatio(ratio(page), contentMode: .fit)
+            .aspectRatio(max(0.85, ratio(page)), contentMode: .fit)
+            .frame(maxHeight: 460)
+            .frame(maxWidth: .infinity)
             .overlay {
-              PixivImage(
-                url: page.image, maxPixels: 1800,
-                label: "第 \(index + 1) 页")
+              PixivImage(url: page.image, maxPixels: 1600, label: item.title,
+                         localFile: localPages.file(for: item.id, at: index))
             }
-            .clipShape(RoundedRectangle(cornerRadius: 22))
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(alignment: .bottomTrailing) {
+              HStack(spacing: 6) {
+                if available.count > 1 {
+                  Text("\(index + 1) / \(available.count)").monospacedDigit()
+                }
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+              }
+              .font(.caption.weight(.semibold)).foregroundStyle(.white)
+              .padding(.horizontal, 9).padding(.vertical, 7)
+              .background(.black.opacity(0.72), in: Capsule()).padding(10)
+              .accessibilityHidden(true)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("打开第 \(index + 1) 页大图")
+        .accessibilityIdentifier("artwork.preview")
+        if available.count > 1 {
+          ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+              LazyHStack(spacing: 7) {
+                ForEach(available.indices, id: \.self) { number in
+                  Button { previewPage = number } label: {
+                    PixivImage(url: available[number].image, maxPixels: 180,
+                               label: "", contentMode: .fill, cacheThumbnail: true,
+                               localFile: localPages.file(for: item.id, at: number))
+                      .frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 9))
+                      .overlay {
+                        if number == index {
+                          RoundedRectangle(cornerRadius: 9).strokeBorder(.white, lineWidth: 4)
+                          RoundedRectangle(cornerRadius: 9).strokeBorder(.tint, lineWidth: 2)
+                        }
+                      }
+                  }
+                  .buttonStyle(.plain)
+                  .accessibilityLabel("预览第 \(number + 1) 页")
+                  .accessibilityAddTraits(number == index ? [.isSelected] : [])
+                  .accessibilityIdentifier("artwork.thumbnail.\(number)")
+                  .id(number)
+                }
+              }
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: index) { _, newPage in proxy.scrollTo(newPage, anchor: .center) }
+          }
+        }
       }
     }
   }
@@ -251,21 +336,11 @@ struct ArtworkDetailView: View {
 
   private func metadata(_ item: Artwork) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      if downloads.downloads.contains(where: { $0.id == item.id }) {
-        NavigationLink {
-          DownloadsView()
-        } label: {
-          Label("查看下载", systemImage: "arrow.down.circle")
-            .frame(minHeight: 48)
+      if let owner = session.user?.id, plaza.owner == owner, plaza.client != nil {
+        Button("分享到广场", systemImage: "bubble.left.and.bubble.right") {
+          plazaShare = PlazaShare(artwork: item, owner: owner, scope: plaza.revision)
         }
-      } else if item.kind != .animation, !visiblePages.isEmpty {
-        Button {
-          Task { await addDownload(item) }
-        } label: {
-          Label("下载整部作品原图", systemImage: "arrow.down.circle")
-            .frame(minHeight: 48)
-        }
-        .disabled(addingDownload)
+        .frame(minHeight: 44)
       }
       if let series = item.series {
         NavigationLink(value: SeriesRoute(kind: .manga, series: series, creatorID: item.creatorID))
@@ -374,6 +449,32 @@ struct ArtworkDetailView: View {
   }
 }
 
+private struct DownloadedPageFiles {
+  var artworkID: Int64?
+  var files: [URL] = []
+
+  func file(for id: Int64, at page: Int) -> URL? {
+    guard id == artworkID, files.indices.contains(page) else { return nil }
+    return files[page]
+  }
+}
+
+private struct LoadDownloadedPages: ViewModifier {
+  @Environment(DownloadStore.self) private var downloads
+  let artworkID: Int64
+  @Binding var pages: DownloadedPageFiles
+
+  func body(content: Content) -> some View {
+    let completed = downloads.downloads.first { $0.id == artworkID && $0.status == .complete }
+    content.task(id: completed?.id) {
+      guard let completed else { pages = DownloadedPageFiles(); return }
+      let files = (try? await downloads.files(for: completed.id)) ?? []
+      guard !Task.isCancelled else { return }
+      pages = DownloadedPageFiles(artworkID: completed.id, files: files)
+    }
+  }
+}
+
 private struct ArtworkViewer: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(SessionStore.self) private var session
@@ -384,6 +485,7 @@ private struct ArtworkViewer: View {
   @AppStorage("mangaNightMode.v1") private var mangaNightMode = false
   let isManga: Bool
   let series: WorkSeries?
+  let onClose: (Int64, Int) -> Void
   @State private var artworkID: Int64
   @State private var artworkTitle: String
   @State private var pages: [ArtworkPage]
@@ -398,6 +500,7 @@ private struct ArtworkViewer: View {
   @State private var showingContents = false
   @State private var chapterTask: Task<Void, Never>?
   @State private var chapterError: String?
+  @State private var localPages = DownloadedPageFiles()
 
   private enum ImageTool: Identifiable {
     case editor(URL, filename: String)
@@ -417,9 +520,11 @@ private struct ArtworkViewer: View {
     }
   }
 
-  init(artworkID: Int64, title: String, pages: [ArtworkPage], firstPage: Int, isManga: Bool, series: WorkSeries?) {
+  init(artworkID: Int64, title: String, pages: [ArtworkPage], firstPage: Int, isManga: Bool,
+       series: WorkSeries?, onClose: @escaping (Int64, Int) -> Void) {
     self.isManga = isManga
     self.series = series
+    self.onClose = onClose
     _artworkID = State(initialValue: artworkID)
     _artworkTitle = State(initialValue: title)
     _pages = State(initialValue: pages)
@@ -435,16 +540,38 @@ private struct ArtworkViewer: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .topBarLeading) {
-            Button("关闭") { dismiss() }
+            Button("关闭", systemImage: "xmark") { dismiss() }
+              .labelStyle(.iconOnly).accessibilityIdentifier("viewer.close")
+          }
+          if pages.count > 1 {
+            ToolbarItem(placement: .principal) {
+              Button { showingContents = true } label: {
+                HStack(spacing: 5) {
+                  Text("\(selection + 1) / \(pages.count)").monospacedDigit()
+                  Image(systemName: "chevron.down").font(.caption.bold())
+                }
+                .frame(minWidth: 48, minHeight: 44)
+              }
+              .accessibilityLabel(isManga ? "页码与书签" : "跳转到页码")
+              .accessibilityValue("第 \(selection + 1) 页，共 \(pages.count) 页")
+              .accessibilityIdentifier("viewer.pages")
+            }
           }
           if isManga {
             ToolbarItem(placement: .topBarTrailing) { mangaMenu }
           }
-          ToolbarItem(placement: .topBarTrailing) {
-            if download != nil {
-              ProgressView().accessibilityLabel("正在下载原图")
-            } else {
-              imageTools
+          if pages.indices.contains(selection) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+              if download != nil {
+                ProgressView().accessibilityLabel("正在准备导出")
+              } else {
+                let page = pages[selection]
+                Button(page.original == nil ? "导出当前图" : "导出原图", systemImage: "square.and.arrow.up") {
+                  startExport(page.original ?? page.image, page: selection)
+                }
+                .labelStyle(.iconOnly).accessibilityIdentifier("viewer.export")
+              }
+              imageTools.disabled(download != nil)
             }
           }
         }
@@ -453,6 +580,7 @@ private struct ArtworkViewer: View {
         .toolbarBackground(Color.black, for: .navigationBar)
     }
     .preferredColorScheme(.dark)
+    .modifier(LoadDownloadedPages(artworkID: artworkID, pages: $localPages))
     .onAppear { rememberPage() }
     .onChange(of: selection) { _, _ in rememberPage() }
     .onChange(of: mangaDirection) { _, direction in
@@ -462,7 +590,8 @@ private struct ArtworkViewer: View {
     .sheet(item: $tool) { tool in
       switch tool {
       case .wallpaper(let url, let page): WallpaperView(artworkID: artworkID, pageIndex: page, url: url)
-      case .editor(let url, let filename): ArtworkEditorView(url: url, filename: filename)
+      case .editor(let url, let filename):
+        ArtworkEditorView(url: url, filename: filename, localFile: localPages.file(for: artworkID, at: selection))
       case .reverseSearch(let url): ReverseArtworkSearchView(url: url)
       case .upscale(let url, let filename): ArtworkUpscaleView(url: url, filename: filename)
       case .translate(let index):
@@ -487,6 +616,7 @@ private struct ArtworkViewer: View {
       Text(error ?? "")
     }
     .onDisappear {
+      onClose(artworkID, selection)
       download?.cancel()
       chapterTask?.cancel()
     }
@@ -514,10 +644,8 @@ private struct ArtworkViewer: View {
       } label: {
         Label(marked ? "移除此页书签" : "添加本页书签", systemImage: marked ? "bookmark.slash" : "bookmark")
       }
-      Button {
-        showingContents = true
-      } label: {
-        Label("页码与书签", systemImage: "list.bullet")
+      if pages.count == 1 {
+        Button("页码与书签", systemImage: "list.bullet") { showingContents = true }
       }
     } label: {
       Label("漫画阅读选项", systemImage: "book")
@@ -535,7 +663,7 @@ private struct ArtworkViewer: View {
         let bookmarks = library.bookmarkedPages(for: artworkID).filter {
           pages.indices.contains($0)
         }
-        if !bookmarks.isEmpty {
+        if isManga && !bookmarks.isEmpty {
           Section("书签") {
             ForEach(bookmarks, id: \.self) { index in
               pageLink(index)
@@ -553,14 +681,15 @@ private struct ArtworkViewer: View {
           }
         }
       }
-      .navigationTitle("页码与书签")
+      .navigationTitle(isManga ? "页码与书签" : "跳转到页码")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭") {
+          Button("关闭", systemImage: "xmark") {
             chapterTask?.cancel()
             showingContents = false
           }
+          .labelStyle(.iconOnly)
         }
       }
     }
@@ -669,7 +798,8 @@ private struct ArtworkViewer: View {
   private func readableImage(_ page: ArtworkPage, at index: Int, zoom: Bool) -> some View {
     let image = PixivImage(
       url: displayURL(page, at: index), maxPixels: zoom ? 3_200 : 2_000,
-      label: "第 \(index + 1) 页", showsRetry: true, allowsZoom: zoom)
+      label: "第 \(index + 1) 页", showsRetry: true, allowsZoom: zoom,
+      localFile: localPages.file(for: artworkID, at: index))
     if isManga && mangaNightMode { image.colorInvert() } else { image }
   }
 
@@ -677,30 +807,29 @@ private struct ArtworkViewer: View {
     let index = selection
     let page = pages[index]
     return Menu {
-      if let original = page.original {
-        Button(showingOriginals.contains(index) ? "显示预览图" : "显示原图") {
+      if page.original != nil, localPages.file(for: artworkID, at: index) == nil {
+        Button(showingOriginals.contains(index) ? "显示预览图" : "显示原图", systemImage: "photo") {
           if !showingOriginals.insert(index).inserted { showingOriginals.remove(index) }
         }
-        Button("导出原图") { startExport(original, page: index) }
-      } else {
-        Button("导出当前图") { startExport(page.image, page: index) }
       }
-      Button("制作壁纸") { tool = .wallpaper(page.original ?? page.image, page: index) }
-      Button("滤镜与抠图") {
+      Button("制作壁纸", systemImage: "iphone") { tool = .wallpaper(page.original ?? page.image, page: index) }
+      Button("滤镜与抠图", systemImage: "camera.filters") {
         tool = .editor(page.original ?? page.image, filename: "pixiv-\(artworkID)-p\(index + 1)")
       }
-      Button("AI 超分辨率") {
+      Button("AI 超分辨率", systemImage: "arrow.up.left.and.arrow.down.right") {
         tool = .upscale(page.original ?? page.image, filename: "pixiv-\(artworkID)-p\(index + 1)")
       }
-      Button("以图搜图") {
+      Divider()
+      Button("以图搜图", systemImage: "magnifyingglass") {
         tool = .reverseSearch(page.image)
       }
       if isManga {
-        Button("漫画翻译") { tool = .translate(index) }
+        Button("漫画翻译", systemImage: "character.book.closed") { tool = .translate(index) }
       }
     } label: {
-      Label("图片工具", systemImage: "ellipsis.circle")
+      Label("图片工具", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
     }
+    .accessibilityIdentifier("viewer.tools")
   }
 
   private func displayURL(_ page: ArtworkPage, at index: Int) -> URL {
@@ -763,10 +892,18 @@ private struct ArtworkViewer: View {
   private func startExport(_ original: URL, page: Int) {
     guard download == nil else { return }
     let sourceArtwork = artworkID
+    let local = localPages.file(for: sourceArtwork, at: page)
     download = Task {
       defer { download = nil }
       do {
-        let data = try await session.client.image(at: original, route: preferences.imageRoute)
+        let data: Data
+        if let local, let saved = await Task.detached(priority: .userInitiated, operation: {
+          try? Data(contentsOf: local, options: .mappedIfSafe)
+        }).value {
+          data = saved
+        } else {
+          data = try await session.client.image(at: original, route: preferences.imageRoute)
+        }
         try Task.checkCancellation()
         export = OriginalExport(
           document: BinaryExportFile(data: data),

@@ -67,7 +67,11 @@ final class HistoryStore {
 
 struct BrowsingHistoryView: View {
   @Environment(HistoryStore.self) private var store
-  @State private var kind = HistoryEntry.Kind.artwork
+  @Environment(\.calendar) private var calendar
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @AppStorage("recordBrowsingHistory.v1") private var recordsHistory = true
+  @State private var kind: HistoryEntry.Kind?
+  @State private var query = ""
   @State private var importing = false
   @State private var exporting = false
   @State private var confirmingClear = false
@@ -75,25 +79,44 @@ struct BrowsingHistoryView: View {
   @State private var failure: String?
 
   var body: some View {
+    let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let matches = store.entries.filter { entry in
+      (kind == nil || kind == entry.kind) && (search.isEmpty
+        || entry.title.localizedStandardContains(search) || String(entry.targetID).contains(search))
+    }
+    let days = Dictionary(grouping: matches) { calendar.startOfDay(for: $0.date) }
     List {
       Section {
-        Picker("浏览记录类别", selection: $kind) {
-          Text("插画与漫画").tag(HistoryEntry.Kind.artwork)
-          Text("小说").tag(HistoryEntry.Kind.novel)
-          Text("画师").tag(HistoryEntry.Kind.artist)
+        if typeSize.isAccessibilitySize {
+          categories.pickerStyle(.menu)
+        } else {
+          categories.pickerStyle(.segmented)
         }
-        .pickerStyle(.segmented)
       }
-      let results = store.entries.filter { $0.kind == kind }
-      if results.isEmpty {
-        ContentUnavailableView("还没有浏览记录", systemImage: "clock.arrow.circlepath")
-      }
-      ForEach(results) { item in
-        NavigationLink(value: item.link) {
-          HistoryEntryRow(entry: item)
+      if matches.isEmpty, store.error == nil {
+        if !search.isEmpty {
+          ContentUnavailableView.search(text: search)
+        } else if store.entries.isEmpty && !recordsHistory {
+          ContentUnavailableView {
+            Label("浏览记录已暂停", systemImage: "pause.circle")
+          } actions: {
+            Button("开启记录", systemImage: "play.fill") { recordsHistory = true }
+          }
+        } else {
+          ContentUnavailableView(kind == nil ? "还没有浏览记录" : "这个类别还没有浏览记录",
+                                 systemImage: "clock.arrow.circlepath")
         }
-        .swipeActions(allowsFullSwipe: false) {
-          Button("删除", role: .destructive) { Task { await store.remove(item.id) } }
+      }
+      ForEach(days.keys.sorted(by: >), id: \.self) { day in
+        Section(dayTitle(day)) {
+          ForEach(days[day] ?? []) { item in
+            NavigationLink { PixivLinkScreen(link: item.link) } label: {
+              HistoryEntryRow(entry: item, showsDay: false)
+            }
+            .swipeActions(allowsFullSwipe: false) {
+              Button("删除", systemImage: "trash", role: .destructive) { Task { await store.remove(item.id) } }
+            }
+          }
         }
       }
       if let message = store.error ?? failure {
@@ -101,6 +124,8 @@ struct BrowsingHistoryView: View {
       }
     }
     .navigationTitle("浏览记录")
+    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索标题、画师名或 ID")
+    .scrollDismissesKeyboard(.interactively)
     .task { await store.reload() }
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
@@ -112,9 +137,9 @@ struct BrowsingHistoryView: View {
       }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Button("导入 JSON 备份") { importing = true }
-          Button("导出 JSON 备份") { prepareExport() }.disabled(store.entries.isEmpty)
-          Button("清空浏览记录", role: .destructive) { confirmingClear = true }
+          Button("导入 JSON 备份", systemImage: "square.and.arrow.down") { importing = true }
+          Button("导出 JSON 备份", systemImage: "square.and.arrow.up") { prepareExport() }.disabled(store.entries.isEmpty)
+          Button("清空浏览记录", systemImage: "trash", role: .destructive) { confirmingClear = true }
             .disabled(store.entries.isEmpty)
         } label: {
           Label("浏览记录选项", systemImage: "ellipsis.circle")
@@ -123,6 +148,8 @@ struct BrowsingHistoryView: View {
     }
     .confirmationDialog("清空本机浏览记录？", isPresented: $confirmingClear, titleVisibility: .visible) {
       Button("清空", role: .destructive) { Task { await store.clear() } }
+    } message: {
+      Text("将删除全部类别的 \(store.entries.count) 条本机记录。")
     }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
       switch result {
@@ -141,6 +168,21 @@ struct BrowsingHistoryView: View {
     }
   }
 
+  private var categories: some View {
+    Picker("浏览记录类别", selection: $kind) {
+      Text("全部").tag(nil as HistoryEntry.Kind?)
+      Text("插画与漫画").tag(HistoryEntry.Kind?.some(.artwork))
+      Text("小说").tag(HistoryEntry.Kind?.some(.novel))
+      Text("画师").tag(HistoryEntry.Kind?.some(.artist))
+    }
+  }
+
+  private func dayTitle(_ day: Date) -> String {
+    if calendar.isDateInToday(day) { return "今天" }
+    if calendar.isDateInYesterday(day) { return "昨天" }
+    return day.formatted(date: .abbreviated, time: .omitted)
+  }
+
   private func prepareExport() {
     Task {
       do {
@@ -156,6 +198,7 @@ struct BrowsingHistoryView: View {
 
 struct HistoryEntryRow: View {
   let entry: HistoryEntry
+  var showsDay = true
 
   var body: some View {
     HStack(spacing: 12) {
@@ -164,15 +207,29 @@ struct HistoryEntryRow: View {
           .frame(width: 46, height: 46)
           .clipShape(RoundedRectangle(cornerRadius: 8))
           .accessibilityHidden(true)
+      } else {
+        Image(systemName: symbol)
+          .foregroundStyle(.tint)
+          .frame(width: 46, height: 46)
+          .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 8))
+          .accessibilityHidden(true)
       }
       VStack(alignment: .leading, spacing: 5) {
         Text(entry.title).font(.subheadline)
-        Text(entry.date.formatted(date: .abbreviated, time: .shortened))
+        Text(entry.date.formatted(date: showsDay ? .abbreviated : .omitted, time: .shortened))
           .font(.caption)
           .foregroundStyle(.secondary)
       }
     }
     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
     .contentShape(Rectangle())
+  }
+
+  private var symbol: String {
+    switch entry.kind {
+    case .artwork: "photo"
+    case .novel: "book.closed"
+    case .artist: "person"
+    }
   }
 }

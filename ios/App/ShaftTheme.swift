@@ -13,6 +13,7 @@ extension ShaftTheme {
 struct ShaftPrimaryButton: ButtonStyle {
   @Environment(AppPreferences.self) private var preferences
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.isEnabled) private var isEnabled
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
@@ -21,8 +22,8 @@ struct ShaftPrimaryButton: ButtonStyle {
       .padding(.horizontal, 20)
       .padding(.vertical, 10)
       .frame(minHeight: 48)
-      .foregroundStyle(preferences.accent.foreground(in: scheme))
-      .background(preferences.accent.color(in: scheme), in: Capsule())
+      .foregroundStyle(isEnabled ? preferences.accent.foreground(in: scheme) : ShaftTheme.muted)
+      .background(isEnabled ? preferences.accent.color(in: scheme) : ShaftTheme.placeholder, in: Capsule())
       .opacity(configuration.isPressed ? 0.85 : 1)
   }
 }
@@ -51,11 +52,28 @@ struct ShaftStatus: View {
           .multilineTextAlignment(.center)
       }
       if let retry {
-        Button("重试", action: retry)
+        Button("重试", systemImage: "arrow.clockwise", action: retry)
           .buttonStyle(ShaftPrimaryButton())
       }
     }
     .padding(24)
     .frame(maxWidth: .infinity)
+  }
+}
+
+struct ShaftSignInPrompt: View {
+  let title: String
+  let icon: String
+
+  var body: some View {
+    ContentUnavailableView {
+      Label {
+        Text(title).font(.title3.weight(.semibold))
+      } icon: {
+        Image(systemName: icon).foregroundStyle(.tint)
+      }
+    } actions: {
+      PixivSignInAction()
+    }
   }
 }

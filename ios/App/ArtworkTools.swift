@@ -13,6 +13,7 @@ struct ArtworkEditorView: View {
   @Environment(AppPreferences.self) private var preferences
   let url: URL
   let filename: String
+  var localFile: URL? = nil
   @State private var source: Data?
   @State private var preview: UIImage?
   @State private var adjustments = ArtworkAdjustments()
@@ -34,31 +35,36 @@ struct ArtworkEditorView: View {
 
   var body: some View {
     NavigationStack {
-      ScrollView {
-        VStack(spacing: 0) {
+      GeometryReader { geometry in
+        if source == nil {
           previewImage
-          if let renderError {
-            Label(renderError, systemImage: "exclamationmark.triangle")
-              .font(.footnote)
-              .foregroundStyle(.secondary)
-              .padding(12)
+        } else if geometry.size.width > geometry.size.height && geometry.size.width >= 620 {
+          HStack(spacing: 0) {
+            previewImage.frame(width: geometry.size.width * 0.48)
+            Divider()
+            settings
           }
-          if source != nil { controls.padding(20).frame(maxWidth: 640) }
+        } else {
+          VStack(spacing: 0) {
+            previewImage.frame(height: min(360, geometry.size.height * 0.37))
+            Divider()
+            settings
+          }
         }
-        .frame(maxWidth: .infinity)
       }
       .background(ShaftTheme.background)
       .navigationTitle("编辑图片")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭") { dismiss() }
+          Button("关闭", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
         }
         ToolbarItem(placement: .confirmationAction) {
           if preparation != nil {
             ProgressView().accessibilityLabel("正在导出 PNG")
           } else {
-            Button("导出 PNG") { export() }
+            Button("导出 PNG", systemImage: "square.and.arrow.up") { export() }
+              .labelStyle(.iconOnly)
               .disabled(preview == nil || rendering || renderError != nil)
           }
         }
@@ -112,7 +118,18 @@ struct ArtworkEditorView: View {
           .accessibilityLabel("更新预览")
       }
     }
-    .frame(height: 340)
+  }
+
+  private var settings: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 12) {
+        if let renderError {
+          Label(renderError, systemImage: "exclamationmark.triangle").font(.footnote)
+        }
+        controls
+      }
+      .padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
+    }
   }
 
   private var controls: some View {
@@ -130,8 +147,11 @@ struct ArtworkEditorView: View {
       adjustment("对比度", value: $adjustments.contrast, in: -0.5...0.5)
       adjustment("饱和度", value: $adjustments.saturation, in: -1...1)
       adjustment("色温", value: $adjustments.warmth, in: -1...1)
-      Toggle("抠出主体", isOn: $adjustments.removeBackground)
-      Button("重置") { adjustments = ArtworkAdjustments() }
+      Toggle(isOn: $adjustments.removeBackground) {
+        Label("抠出主体", systemImage: "scissors")
+      }
+      Button("重置调整", systemImage: "arrow.counterclockwise") { adjustments = ArtworkAdjustments() }
+        .frame(minHeight: 44)
         .disabled(adjustments == ArtworkAdjustments())
     }
     .disabled(preparation != nil)
@@ -140,13 +160,16 @@ struct ArtworkEditorView: View {
   private func adjustment(
     _ title: String, value: Binding<Double>, in range: ClosedRange<Double>
   ) -> some View {
-    HStack(spacing: 12) {
-      Text(title).frame(width: 70, alignment: .leading)
-      Slider(value: value, in: range, step: 0.01).accessibilityLabel(title)
-      Text(value.wrappedValue.formatted(.number.precision(.fractionLength(2))))
-        .font(.footnote.monospacedDigit())
-        .frame(width: 48, alignment: .trailing)
-        .accessibilityHidden(true)
+    let amount = value.wrappedValue.formatted(.number.precision(.fractionLength(2)))
+    return VStack(alignment: .leading, spacing: 2) {
+      HStack(alignment: .firstTextBaseline) {
+        Text(title).font(.subheadline.weight(.medium))
+        Spacer()
+        Text(amount).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+      }
+      .accessibilityHidden(true)
+      Slider(value: value, in: range, step: 0.01)
+        .accessibilityLabel(title).accessibilityValue(amount)
     }
   }
 
@@ -157,6 +180,13 @@ struct ArtworkEditorView: View {
     loadError = nil
     defer { if !Task.isCancelled { loading = false } }
     do {
+      if let localFile, let saved = await Task.detached(priority: .userInitiated, operation: {
+        try? Data(contentsOf: localFile, options: .mappedIfSafe)
+      }).value {
+        try Task.checkCancellation()
+        source = saved
+        return
+      }
       let loaded = try await session.client.image(at: url, route: preferences.imageRoute)
       try Task.checkCancellation()
       source = loaded
@@ -373,14 +403,14 @@ struct ReverseArtworkSearchView: View {
           Text("选择服务后会打开其网页。网页要求上传时，可以从查看器导出图片后选择文件。")
         }
         Section {
-          Button("复制图片链接") { UIPasteboard.general.url = url }
+          Button("复制图片链接", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
         }
       }
       .navigationTitle("以图搜图")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭") { dismiss() }
+          Button("关闭", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
         }
       }
       .sheet(item: $search) { page in ServiceBrowser(url: page.url) { search = nil } }

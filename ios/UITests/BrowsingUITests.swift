@@ -15,6 +15,9 @@ final class BrowsingUITests: XCTestCase {
     let firstWork = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "artwork-")).firstMatch
     _ = firstWork.waitForExistence(timeout: 10)
     capture("01-discover", app)
+    app.buttons["discover.trending"].tap()
+    XCTAssertTrue(app.navigationBars["热门与特辑"].waitForExistence(timeout: 8))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     app.buttons["gallery.options"].tap()
     for mode in ["grid", "justified", "single", "masonry"] {
       let option = app.buttons["gallery.mode.\(mode)"]
@@ -29,7 +32,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["排行榜"].waitForExistence(timeout: 8))
     app.buttons["rankings.date"].tap()
     XCTAssertTrue(app.navigationBars["选择榜单日期"].waitForExistence(timeout: 5))
-    app.buttons["完成"].tap()
+    app.buttons["rankings.dateDone"].tap()
     capture("03-rankings", app)
     app.terminate()
     app.launch()
@@ -40,16 +43,36 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
-  func testSearchLibraryAndDownloads() {
+  func testSearchLibraryAndDownloads() throws {
     let app = launch()
     app.tabBars.buttons["搜索"].tap()
-    XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 8))
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
     capture("04-search", app)
+    app.buttons["search.filters"].tap()
+    XCTAssertTrue(app.buttons["search.filters.apply"].waitForExistence(timeout: 5))
+    app.buttons["search.filters.cancel"].tap()
+    if app.buttons["search.entry.seascape"].exists {
+      app.buttons["search.entry.seascape"].tap()
+    } else {
+      field.tap()
+      field.typeText("seascape\n")
+    }
     app.buttons["search.artists"].tap()
     XCTAssertTrue(app.navigationBars["搜索画师"].waitForExistence(timeout: 8))
+    XCTAssertEqual(app.searchFields.firstMatch.value as? String, "seascape")
     app.tabBars.buttons["我的"].tap()
     XCTAssertTrue(app.buttons["library.downloads"].waitForExistence(timeout: 8))
     capture("05-library", app)
+    app.buttons["library.settings"].tap()
+    let appearances = ["system", "light", "dark"].map { app.buttons["settings.appearance.\($0)"] }
+    let original = try XCTUnwrap(appearances.first(where: \.isSelected))
+    let alternate = try XCTUnwrap(appearances.first { !$0.isSelected })
+    alternate.tap()
+    XCTAssertTrue(alternate.isSelected)
+    original.tap()
+    XCTAssertTrue(original.isSelected)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     app.buttons["library.downloads"].tap()
     XCTAssertTrue(app.navigationBars["下载"].waitForExistence(timeout: 8))
     app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -67,6 +90,48 @@ final class BrowsingUITests: XCTestCase {
     capture("06-library-large-dark", app)
     library.tap()
     XCTAssertTrue(app.navigationBars["本地书库"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  func testOfflineArtworkDetailAndViewer() throws {
+    let app = launch()
+    app.tabBars.buttons["我的"].tap()
+    let saved = app.buttons["library.savedWorks"]
+    XCTAssertTrue(saved.waitForExistence(timeout: 8))
+    saved.tap()
+    let artwork = app.buttons["artwork-70001"]
+    if !artwork.waitForExistence(timeout: 5) {
+      if ProcessInfo.processInfo.environment["EXPECT_LOCAL_BOOK"] == "1" {
+        XCTFail("Missing prepared read-later artwork")
+      } else {
+        throw XCTSkip("Run prepare-library.py to exercise the local artwork detail and viewer.")
+      }
+      return
+    }
+    artwork.tap()
+    let preview = app.buttons["artwork.preview"]
+    XCTAssertTrue(preview.waitForExistence(timeout: 8))
+    let later = app.buttons["artwork.later"]
+    XCTAssertEqual(later.value as? String, "已加入")
+    capture("09-artwork", app)
+    preview.tap()
+    let tools = app.buttons["viewer.tools"]
+    XCTAssertTrue(tools.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["viewer.export"].isHittable)
+    capture("10-artwork-viewer", app)
+    tools.tap()
+    app.buttons["制作壁纸"].tap()
+    let wallpaper = app.navigationBars["制作壁纸"]
+    XCTAssertTrue(wallpaper.waitForExistence(timeout: 8))
+    wallpaper.buttons["关闭"].tap()
+    app.buttons["viewer.close"].tap()
+    app.buttons["artwork.download"].tap()
+    XCTAssertTrue(app.navigationBars["下载"].waitForExistence(timeout: 8))
+    app.buttons["download.preview.70001"].tap()
+    let close = app.buttons["download.preview.close"]
+    XCTAssertTrue(close.waitForExistence(timeout: 8))
+    close.tap()
+    XCTAssertTrue(app.buttons["download.preview.70001"].waitForExistence(timeout: 8))
   }
 
   @MainActor
@@ -88,6 +153,13 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["海边手记"].waitForExistence(timeout: 8))
     let progress = app.staticTexts["reader.progress"]
     XCTAssertTrue(progress.waitForExistence(timeout: 8))
+    let bookmark = app.buttons["reader.bookmark"]
+    XCTAssertTrue(bookmark.isHittable)
+    let originalLabel = bookmark.label
+    bookmark.tap()
+    XCTAssertNotEqual(bookmark.label, originalLabel)
+    bookmark.tap()
+    XCTAssertEqual(bookmark.label, originalLabel)
     let start = progress.label
     app.swipeUp()
     let moved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", start), object: progress)

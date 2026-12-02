@@ -41,7 +41,7 @@ struct CommentView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
       } else {
-        ShaftStatus(title: "登录后查看和发送评论", icon: "bubble.left")
+        ShaftSignInPrompt(title: "登录后查看和发送评论", icon: "bubble.left")
           .frame(maxHeight: .infinity)
       }
     }

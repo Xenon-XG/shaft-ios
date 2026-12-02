@@ -86,7 +86,11 @@ jobs:
           if [[ "$has_preview" == true ]]; then
             preview="$RUNNER_TEMP/ios-ui-review"
             gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name PixShaft-UI-review --dir "$preview"
-            for screen in 01-discover 05-library; do
+            screens=(01-discover 05-library)
+            if jq -e 'any(.[] | .attachments[]; .suggestedHumanReadableName | startswith("09-artwork_"))' "$preview/manifest.json" > /dev/null; then
+              screens+=(04-search 09-artwork)
+            fi
+            for screen in "${screens[@]}"; do
               filename=$(jq -er --arg prefix "${screen}_" '
                 [.[] | .attachments[] | select(.isAssociatedWithFailure == false)
                  | select(.suggestedHumanReadableName | startswith($prefix)) | .exportedFileName]
@@ -94,7 +98,12 @@ jobs:
               ' "$preview/manifest.json")
               [[ "$filename" =~ ^[A-Za-z0-9-]+\.png$ ]]
               file "$preview/$filename" | grep -q 'PNG image data'
-              if [[ "$screen" == 01-discover ]]; then name=Discover; else name=Library; fi
+              case "$screen" in
+                01-discover) name=Discover ;;
+                04-search) name=Search ;;
+                05-library) name=Library ;;
+                09-artwork) name=Artwork ;;
+              esac
               cp "$preview/$filename" "$release/PixShaft-$version-$name.png"
             done
           fi

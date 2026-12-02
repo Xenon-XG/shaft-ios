@@ -22,8 +22,14 @@ struct DiscoveryViews: View {
       if session.user != nil {
         if showsTags { trendingTags } else { featuredArticles }
       } else {
-        ShaftStatus(title: "登录后浏览热门标签和特辑", icon: "sparkle.magnifyingglass")
-          .frame(maxHeight: .infinity)
+        ScrollView {
+          VStack(spacing: 0) {
+            ShaftStatus(title: "登录后浏览热门标签和特辑", icon: "sparkle.magnifyingglass")
+            PixivSignInAction()
+          }
+          .padding(20)
+          .frame(maxWidth: .infinity)
+        }
       }
     }
     .background(ShaftTheme.background)

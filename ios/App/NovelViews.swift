@@ -99,18 +99,29 @@ struct NovelsView: View {
 
   private var readingShelf: some View {
     VStack(alignment: .leading, spacing: 10) {
-      let recent = recordsHistory ? books.recentBook : nil
-      if recent != nil { BrowseSectionTitle(title: "继续阅读") }
-      BrowseLinks {
-        if let book = recent {
-          NavigationLink(value: NovelRoute.stored(book)) {
-            BrowseRow(title: book.title, symbol: "book.pages", detail: book.creator.isEmpty ? nil : book.creator)
+      if recordsHistory, let book = books.recentBook {
+        NavigationLink(value: NovelRoute.stored(book)) {
+          HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+              Label("继续阅读", systemImage: "bookmark.fill")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+              Text(book.title).font(.title3.bold()).foregroundStyle(.primary)
+              if !book.creator.isEmpty { Text(book.creator).font(.subheadline).foregroundStyle(ShaftTheme.muted) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "arrow.right")
+              .font(.body.bold()).foregroundStyle(.tint)
+              .frame(width: 40, height: 40).background(ShaftTheme.surface, in: Circle())
+              .accessibilityHidden(true)
           }
-          .accessibilityIdentifier("novels.resume")
-          Divider().padding(.leading, 54)
+          .padding(16)
+          .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 16))
+          .contentShape(Rectangle()).accessibilityElement(children: .combine)
         }
-        shelfLink
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("novels.resume")
       }
+      BrowseLinks { shelfLink }
     }
   }
 
@@ -540,6 +551,7 @@ struct NovelMarkersView: View {
 
 struct NovelShelfView: View {
   @Environment(NovelLibraryStore.self) private var library
+  @State private var query = ""
   @State private var importing = false
   @State private var showImporter = false
   @State private var selectingDirectory = false
@@ -548,31 +560,52 @@ struct NovelShelfView: View {
   @State private var deleting: NovelShelfEntry?
   @State private var error: String?
 
+  private var matches: [NovelShelfEntry] {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !term.isEmpty else { return library.entries }
+    return library.entries.filter {
+      $0.title.localizedStandardContains(term) || $0.creator.localizedStandardContains(term)
+    }
+  }
+
   var body: some View {
     List {
+      let entries = matches
       if let loadError = library.loadError {
         ShaftStatus(title: "无法打开书库", icon: "books.vertical", message: loadError) {
           library.reload()
         }
       } else if library.entries.isEmpty {
-        VStack(alignment: .leading, spacing: 14) {
-          Text("书库为空").font(.headline)
-          Text("导入 TXT，或在在线阅读时将小说保存到书库。")
-            .foregroundStyle(ShaftTheme.muted)
-          Button("导入 TXT") { browseFiles(choosingDirectory: false) }
+        ContentUnavailableView {
+          Label("书库为空", systemImage: "books.vertical")
+        } description: {
+          Text("从「文件」导入 TXT，或在小说阅读器里将正文存入书库。")
+        } actions: {
+          Button("导入 TXT", systemImage: "square.and.arrow.down") { browseFiles(choosingDirectory: false) }
             .buttonStyle(ShaftPrimaryButton())
+            .disabled(importing)
         }
-        .padding(.vertical, 12)
+        .listRowBackground(Color.clear)
+      } else if entries.isEmpty {
+        ContentUnavailableView.search(text: query)
+          .listRowBackground(Color.clear)
       }
-      ForEach(library.entries) { entry in
+      ForEach(entries) { entry in
         NavigationLink(value: NovelRoute.stored(entry)) {
-          VStack(alignment: .leading, spacing: 4) {
-            Text(entry.title).font(.headline)
-            Text(entry.creator.isEmpty ? (entry.pixivID == nil ? "TXT" : "Pixiv") : entry.creator)
-              .font(.subheadline)
-              .foregroundStyle(ShaftTheme.muted)
+          HStack(spacing: 12) {
+            Image(systemName: entry.pixivID == nil ? "doc.text" : "book.closed")
+              .font(.title3).foregroundStyle(.tint)
+              .frame(width: 38, height: 46)
+              .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 8))
+              .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+              Text(entry.title).font(.headline)
+              Text(entry.creator.isEmpty ? (entry.pixivID == nil ? "TXT" : "Pixiv") : entry.creator)
+                .font(.subheadline)
+                .foregroundStyle(ShaftTheme.muted)
+            }
           }
-          .padding(.vertical, 6)
+          .padding(.vertical, 4)
         }
         .accessibilityIdentifier("shelf.\(entry.id)")
         .swipeActions {
@@ -587,11 +620,12 @@ struct NovelShelfView: View {
     .scrollContentBackground(.hidden)
     .background(ShaftTheme.background)
     .navigationTitle("本地书库")
+    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索书名或作者")
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Button("选择 TXT 文件") { browseFiles(choosingDirectory: false) }
-          Button("选择 TXT 文件夹") { browseFiles(choosingDirectory: true) }
+          Button("选择 TXT 文件", systemImage: "doc") { browseFiles(choosingDirectory: false) }
+          Button("选择 TXT 文件夹", systemImage: "folder") { browseFiles(choosingDirectory: true) }
           Picker("文本编码", selection: $encoding) {
             ForEach(LocalNovelEncoding.allCases) { item in
               Text(item.rawValue).tag(item)
@@ -605,6 +639,7 @@ struct NovelShelfView: View {
           }
         }
         .disabled(importing)
+        .accessibilityIdentifier("shelf.import")
       }
     }
     .fileImporter(

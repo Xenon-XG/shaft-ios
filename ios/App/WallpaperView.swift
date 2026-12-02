@@ -8,6 +8,7 @@ struct WallpaperView: View {
   @Environment(SessionStore.self) private var session
   @Environment(DownloadStore.self) private var downloads
   @Environment(AppPreferences.self) private var preferences
+  @Environment(\.dynamicTypeSize) private var typeSize
   let artworkID: Int64
   let url: URL?
   let pageCount: Int
@@ -58,14 +59,22 @@ struct WallpaperView: View {
             }
             .frame(height: landscape ? 220 : 330)
             Picker("壁纸方向", selection: $landscape) {
-              Text("竖屏").tag(false)
-              Text("横屏").tag(true)
+              Label("竖屏", systemImage: "rectangle.portrait").tag(false)
+              Label("横屏", systemImage: "rectangle").tag(true)
             }
             .pickerStyle(.segmented)
-            HStack {
-              Text("缩放")
-              Slider(value: $crop.zoom, in: 1...4).accessibilityLabel("壁纸缩放")
-              Button("复位") { crop = WallpaperCrop() }.frame(minHeight: 44)
+            HStack(spacing: 10) {
+              Image(systemName: "plus.magnifyingglass").foregroundStyle(.tint).accessibilityHidden(true)
+              Slider(value: $crop.zoom, in: 1...4)
+                .accessibilityLabel("壁纸缩放")
+                .accessibilityValue("\(crop.zoom.formatted(.number.precision(.fractionLength(1)))) 倍")
+              Text("\(crop.zoom.formatted(.number.precision(.fractionLength(1))))×")
+                .font(.caption.monospacedDigit()).accessibilityHidden(true)
+              Button { crop = WallpaperCrop() } label: {
+                Label("重置裁切", systemImage: "arrow.counterclockwise").labelStyle(.iconOnly)
+                  .frame(minWidth: 44, minHeight: 44)
+              }
+              .disabled(crop == WallpaperCrop())
             }
             Text("拖动调整构图，双指缩放。导出尺寸为 \(Int(pixels.width)) × \(Int(pixels.height)) 像素。")
               .font(.footnote).foregroundStyle(.secondary)
@@ -77,12 +86,6 @@ struct WallpaperView: View {
                 Slider(value: $crop.vertical).accessibilityLabel("垂直位置")
               }
             }
-            Button("保存到照片") { save(source, toPhotos: true) }
-              .buttonStyle(ShaftPrimaryButton()).frame(maxWidth: .infinity)
-              .disabled(saving != nil)
-            Button("导出 JPEG 文件") { save(source, toPhotos: false) }
-              .frame(maxWidth: .infinity, minHeight: 44).disabled(saving != nil)
-            if saving != nil { ProgressView("正在生成壁纸…").frame(maxWidth: .infinity) }
           } else if let loadError {
             ShaftStatus(title: "无法打开图片", icon: "photo", message: loadError) { retry += 1 }
           } else {
@@ -92,12 +95,22 @@ struct WallpaperView: View {
         .padding(20).frame(maxWidth: 620).frame(maxWidth: .infinity)
       }
       .background(ShaftTheme.background)
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        if let source = image?.cgImage {
+          saveBar(source)
+        }
+      }
       .navigationTitle("制作壁纸").navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+        }
         if pageCount > 1 {
           ToolbarItem(placement: .topBarTrailing) {
-            Button("第 \(pageIndex + 1) 页") { choosePage = true }.disabled(saving != nil)
+            Button("第 \(pageIndex + 1) 页", systemImage: "square.stack") { choosePage = true }
+              .accessibilityLabel("选择壁纸页码")
+              .accessibilityValue("第 \(pageIndex + 1) 页，共 \(pageCount) 页")
+              .disabled(saving != nil)
           }
         }
       }
@@ -118,7 +131,11 @@ struct WallpaperView: View {
           }
         }
         .navigationTitle("选择页码").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { choosePage = false } } }
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("关闭", systemImage: "xmark") { choosePage = false }.labelStyle(.iconOnly)
+          }
+        }
       }
       .presentationDetents([.medium, .large])
     }
@@ -131,6 +148,39 @@ struct WallpaperView: View {
     .alert("壁纸", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) {
       Button("好", role: .cancel) {}
     } message: { Text(result ?? "") }
+  }
+
+  private func saveBar(_ source: CGImage) -> some View {
+    let layout = typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+    return VStack(spacing: 0) {
+      Divider()
+      layout {
+        Button { save(source, toPhotos: true) } label: {
+          if saving == nil {
+            Label("保存到照片", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
+          } else {
+            ProgressView("正在生成壁纸…").frame(maxWidth: .infinity)
+          }
+        }
+        .buttonStyle(ShaftPrimaryButton())
+        Button { save(source, toPhotos: false) } label: {
+          HStack(spacing: 8) {
+            Image(systemName: "square.and.arrow.up")
+            Text(typeSize.isAccessibilitySize ? "导出 JPEG 文件" : "导出")
+          }
+            .padding(.horizontal, 10)
+            .frame(minWidth: 48, minHeight: 48)
+            .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .accessibilityLabel("导出 JPEG 文件")
+        .accessibilityIdentifier("wallpaper.export")
+      }
+      .disabled(saving != nil)
+      .padding(.horizontal, 20).padding(.vertical, 8)
+      .frame(maxWidth: 620)
+    }
+    .frame(maxWidth: .infinity).background(ShaftTheme.surface)
   }
 
   private func preview(image: UIImage, size: CGSize, canvas: CGSize) -> some View {

@@ -482,7 +482,7 @@ private struct ComicCatalogView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         if session.user == nil {
-          ShaftStatus(title: "登录后浏览 pixiv COMIC", icon: "book.closed")
+          ShaftSignInPrompt(title: "登录后浏览 pixiv COMIC", icon: "book.closed")
         } else if let catalog {
           if !catalog.banners.isEmpty {
             ScrollView(.horizontal) {

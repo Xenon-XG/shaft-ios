@@ -283,7 +283,7 @@ struct ArtistSearchView: View {
           title: "搜索画师", icon: "person.crop.circle",
           message: "输入画师名、数字 ID 或 Pixiv 画师链接。")
       } else if session.user == nil {
-        ShaftStatus(title: "登录后按名称搜索画师", icon: "person.crop.circle")
+        ShaftSignInPrompt(title: "登录后按名称搜索画师", icon: "person.crop.circle")
       } else {
         ArtistListScreen(title: "搜索画师", feed: .search(keyword))
       }
@@ -304,7 +304,7 @@ struct ArtistSearchView: View {
         }
       }
     }
-    .searchable(text: $input, prompt: "画师名、ID 或链接")
+    .searchable(text: $input, placement: .navigationBarDrawer(displayMode: .always), prompt: "画师名、ID 或链接")
     .onSubmit(of: .search) {
       submit(input)
     }
@@ -576,7 +576,7 @@ struct FollowingWorksView: View {
           Label("查看关注的画师", systemImage: "person.2").frame(minHeight: 48)
         }
       } else {
-        ShaftStatus(title: "登录后查看关注动态", icon: "person.2.wave.2")
+        ShaftSignInPrompt(title: "登录后查看关注动态", icon: "person.2.wave.2")
           .frame(maxHeight: .infinity)
       }
     }

@@ -18,7 +18,7 @@ struct NotificationsView: View {
         .padding(.horizontal, 20)
         if showingAnnouncements { AnnouncementList() } else { NoticeFeedView(feed: NoticeFeed()) }
       } else {
-        ShaftStatus(title: "登录后查看通知", icon: "bell")
+        ShaftSignInPrompt(title: "登录后查看通知", icon: "bell")
           .frame(maxHeight: .infinity)
       }
     }

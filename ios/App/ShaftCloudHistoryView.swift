@@ -331,7 +331,7 @@ struct ShaftCloudHistoryView: View {
           ) { settingsShown = true }
         }
       } else {
-        ShaftStatus(title: "登录后查看云端浏览记录", icon: "person.crop.circle")
+        ShaftSignInPrompt(title: "登录后查看云端浏览记录", icon: "person.crop.circle")
       }
     }
     .navigationTitle("云端浏览记录")

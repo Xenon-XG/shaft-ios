@@ -3,6 +3,7 @@ import SwiftUI
 
 struct DiscoverView: View {
   @Environment(SessionStore.self) private var session
+  @Environment(\.dynamicTypeSize) private var typeSize
   let openRankings: () -> Void
   @State private var section = DiscoverSection.recommendations
 
@@ -45,26 +46,32 @@ struct DiscoverView: View {
   private var header: some View {
     VStack(alignment: .leading, spacing: 12) {
       RanksCover(open: openRankings)
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 8) { discoveryLinks }
-        VStack(spacing: 6) { discoveryLinks }
+      Group {
+        if typeSize.isAccessibilitySize {
+          VStack(spacing: 2) { discoveryLinks }
+        } else {
+          HStack(alignment: .top, spacing: 8) { discoveryLinks }
+        }
       }
+      .buttonStyle(.plain)
       BrowseSections(title: "发现分类", values: DiscoverSection.allCases, selection: $section) { $0.rawValue }
     }
   }
 
   @ViewBuilder
   private var discoveryLinks: some View {
-    NavigationLink { DiscoveryViews() } label: { shortcut("热门与特辑", "sparkles") }
-    NavigationLink { FollowingWorksView() } label: { shortcut("关注动态", "person.2") }
-    NavigationLink { ShaftDiscoveryView().navigationTitle("Shaft 发现") } label: { shortcut("Shaft 发现", "safari") }
-  }
-
-  private func shortcut(_ title: String, _ symbol: String) -> some View {
-    Label(title, systemImage: symbol)
-      .font(.subheadline.weight(.medium)).fixedSize()
-      .frame(maxWidth: .infinity, minHeight: 44)
-      .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 12))
+    NavigationLink { DiscoveryViews() } label: {
+      BrowseShortcutLabel(title: "热门与特辑", symbol: "flame.fill")
+    }
+    .accessibilityIdentifier("discover.trending")
+    NavigationLink { FollowingWorksView() } label: {
+      BrowseShortcutLabel(title: "关注动态", symbol: "person.2.fill")
+    }
+    .accessibilityIdentifier("discover.following")
+    NavigationLink { ShaftDiscoveryView().navigationTitle("Shaft 发现") } label: {
+      BrowseShortcutLabel(title: "Shaft 发现", symbol: "safari.fill")
+    }
+    .accessibilityIdentifier("discover.shaft")
   }
 
 }
@@ -76,12 +83,8 @@ struct RankingsView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack {
-        BrowseSections(title: "排行类别", values: ArtworkCategory.allCases, selection: $category) {
-          $0 == .illustration ? "插画" : "漫画"
-        }
-        Spacer()
-        GalleryOptionsButton()
+      BrowseSections(title: "排行类别", values: ArtworkCategory.allCases, selection: $category) {
+        $0 == .illustration ? "插画" : "漫画"
       }
       .padding(.horizontal, 20).frame(maxWidth: 720)
       RankingControls(mode: $mode, date: $day)
@@ -92,7 +95,8 @@ struct RankingsView: View {
     .background(ShaftTheme.background)
     .navigationTitle("排行榜")
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        GalleryOptionsButton()
         NavigationLink {
           ShaftChartsView()
         } label: {
@@ -107,11 +111,26 @@ struct RankingControls: View {
   @Binding var mode: Ranking
   @Binding var date: Date?
   @State private var choosingDate = false
+  @State private var draftDate: Date?
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack { periods; Spacer(minLength: 8); dateButton }
-      VStack(alignment: .leading, spacing: 0) { periods; dateButton }
+    VStack(spacing: 2) {
+      ViewThatFits(in: .horizontal) {
+        HStack { periods; Spacer(minLength: 8); dateButton }
+        VStack(alignment: .leading, spacing: 0) { periods; dateButton }
+      }
+      if let date {
+        HStack {
+          stepDay(-1, from: date)
+          stepDay(1, from: date)
+          Spacer(minLength: 8)
+          Button { self.date = nil } label: {
+            Label("回到最新", systemImage: "clock.arrow.circlepath")
+              .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+          }
+          .accessibilityIdentifier("rankings.latest")
+        }
+      }
     }
     .padding(.horizontal, 20)
     .frame(maxWidth: 720)
@@ -120,16 +139,30 @@ struct RankingControls: View {
         DatePicker(
           "榜单日期",
           selection: Binding(
-            get: { date ?? Date() }, set: { date = $0 }
+            get: { draftDate ?? Date() }, set: { draftDate = $0 }
           ), in: ...Date(), displayedComponents: .date
         )
         .datePickerStyle(.graphical)
         .padding(20)
         .navigationTitle("选择榜单日期")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("完成") { choosingDate = false } }
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("取消", systemImage: "xmark") { choosingDate = false }
+              .labelStyle(.iconOnly)
+          }
+          ToolbarItem(placement: .confirmationAction) {
+            Button("完成", systemImage: "checkmark") {
+              date = draftDate
+              choosingDate = false
+            }
+            .labelStyle(.iconOnly)
+            .accessibilityIdentifier("rankings.dateDone")
+          }
+        }
       }
       .presentationDetents([.medium, .large])
+      .presentationDragIndicator(.visible)
     }
   }
 
@@ -144,23 +177,33 @@ struct RankingControls: View {
   }
 
   private var dateButton: some View {
-    HStack(spacing: 6) {
-      Button { choosingDate = true } label: {
-        Label(date?.formatted(.dateTime.month().day()) ?? "日期", systemImage: "calendar")
-          .fixedSize().frame(minHeight: 44)
-      }
-      .accessibilityLabel(date?.formatted(date: .complete, time: .omitted) ?? "选择榜单日期")
-      .accessibilityIdentifier("rankings.date")
-      if date != nil {
-        Button { date = nil } label: {
-          Image(systemName: "arrow.counterclockwise").frame(minWidth: 44, minHeight: 44)
-        }
-        .accessibilityLabel("回到最新")
-      }
+    Button {
+      draftDate = date
+      choosingDate = true
+    } label: {
+      Label(date?.formatted(.dateTime.month().day()) ?? "最新", systemImage: "calendar")
+        .font(.subheadline.weight(.semibold))
+        .fixedSize().padding(.horizontal, 12).padding(.vertical, 7)
+        .background(.tint.opacity(0.08), in: Capsule())
+        .frame(minHeight: 44).contentShape(Rectangle())
     }
-    .font(.subheadline.weight(.medium))
+    .accessibilityLabel("选择榜单日期")
+    .accessibilityValue(date?.formatted(date: .complete, time: .omitted) ?? "最新")
+    .accessibilityIdentifier("rankings.date")
   }
 
+  private func stepDay(_ offset: Int, from day: Date) -> some View {
+    let calendar = Calendar.current
+    let next = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: day))
+    return Button {
+      if let next { date = next }
+    } label: {
+      Label(offset < 0 ? "前一天" : "后一天", systemImage: offset < 0 ? "chevron.left" : "chevron.right")
+        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+    }
+    .disabled(next.map { $0 > calendar.startOfDay(for: .now) } ?? true)
+    .accessibilityIdentifier(offset < 0 ? "rankings.previousDay" : "rankings.nextDay")
+  }
 }
 
 func rankingDay(_ date: Date) -> String {
@@ -174,6 +217,7 @@ func rankingDay(_ date: Date) -> String {
 
 struct SearchView: View {
   @Environment(SearchLibrary.self) private var history
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var text = ""
   @State private var keyword = ""
   @State private var searchPresented = false
@@ -192,7 +236,9 @@ struct SearchView: View {
       if keyword.isEmpty {
         searchLanding
       } else {
-        ArtworkFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的作品。")
+        ArtworkFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的作品。") {
+          searchDestinations
+        }
       }
     }
     .background(ShaftTheme.background)
@@ -232,34 +278,90 @@ struct SearchView: View {
   private var searchLanding: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
-        BrowseSectionTitle(title: "按类型查找")
-        BrowseLinks {
-          NavigationLink { ArtistSearchView() } label: {
-            BrowseRow(title: "搜索画师", symbol: "paintbrush", detail: "画师名或 Pixiv 主页链接")
+        searchDestinations
+        HStack(spacing: 12) {
+          Image(systemName: "link").font(.headline).foregroundStyle(.tint).accessibilityHidden(true)
+          Text("Pixiv 链接或作品 ID").font(.subheadline.weight(.medium))
+          Spacer(minLength: 4)
+          PasteButton(payloadType: String.self) { values in
+            guard let value = values.first?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return }
+            text = value
+            if Artwork.id(from: value) != nil || Artist.id(fromLink: value) != nil || Novel.id(from: value) != nil {
+              submit(value)
+            } else {
+              searchPresented = true
+            }
           }
-          .accessibilityIdentifier("search.artists")
-          Divider().padding(.leading, 54)
-          NavigationLink { NovelsView() } label: {
-            BrowseRow(title: "搜索小说", symbol: "book", detail: "标签、关键词或小说 ID")
-          }
-          .accessibilityIdentifier("search.novels")
+          .accessibilityLabel("粘贴 Pixiv 链接或作品 ID")
+          .accessibilityIdentifier("search.paste")
         }
-        let recent = history.entries(in: .artwork)
-        if !recent.isEmpty {
-          BrowseSectionTitle(title: "最近搜索").padding(.top, 8)
-          BrowseLinks {
-            ForEach(recent.prefix(6)) { entry in
-              Button {
-                text = entry.text
-                submit(entry.text)
-              } label: {
-                BrowseRow(title: entry.text, symbol: entry.pinned ? "pin" : "clock.arrow.circlepath")
-              }
+        .padding(14)
+        .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 15))
+        let entries = history.entries(in: .artwork)
+        rememberedSearches("已固定", entries: entries.filter(\.pinned))
+        rememberedSearches("最近搜索", entries: entries.filter { !$0.pinned })
+      }
+      .padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity)
+    }
+  }
+
+  private var searchDestinations: some View {
+    Group {
+      if typeSize.isAccessibilitySize {
+        VStack(spacing: 2) { destinationButtons }
+      } else {
+        HStack(alignment: .top, spacing: 8) { destinationButtons }
+      }
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("搜索类型")
+  }
+
+  @ViewBuilder private var destinationButtons: some View {
+    Button { searchPresented = true } label: {
+      BrowseShortcutLabel(title: "作品", symbol: "photo.on.rectangle", selected: true)
+    }
+    .accessibilityLabel("搜索作品")
+    .accessibilityAddTraits(.isSelected)
+    .accessibilityIdentifier("search.artworks")
+    NavigationLink { ArtistSearchView(query: destinationQuery) } label: {
+      BrowseShortcutLabel(title: "画师", symbol: "paintbrush.fill")
+    }
+    .accessibilityLabel("搜索画师")
+    .accessibilityIdentifier("search.artists")
+    NavigationLink { NovelsView(query: destinationQuery) } label: {
+      BrowseShortcutLabel(title: "小说", symbol: "book.fill")
+    }
+    .accessibilityLabel("搜索小说")
+    .accessibilityIdentifier("search.novels")
+  }
+
+  private var destinationQuery: String? {
+    let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return value.isEmpty ? nil : value
+  }
+
+  @ViewBuilder private func rememberedSearches(_ title: String, entries: [RememberedSearch]) -> some View {
+    if !entries.isEmpty {
+      BrowseSectionTitle(title: title).padding(.top, 8)
+      BrowseLinks {
+        ForEach(entries.prefix(6)) { entry in
+          Button {
+            text = entry.text
+            submit(entry.text)
+          } label: {
+            BrowseRow(title: entry.text, symbol: entry.pinned ? "pin.fill" : "clock",
+                      detail: entry.tagTranslation)
+          }
+          .accessibilityIdentifier("search.entry.\(entry.id)")
+          .contextMenu {
+            Button(entry.pinned ? "取消固定" : "固定搜索", systemImage: entry.pinned ? "pin.slash" : "pin") {
+              history.togglePin(entry, in: .artwork)
             }
           }
         }
       }
-      .padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity)
     }
   }
 
@@ -413,7 +515,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
             if let message = model.pagingError {
               Text(message).font(.footnote).foregroundStyle(ShaftTheme.muted)
             }
-            Button(model.pagingError == nil ? "加载更多" : "重试下一页") { nextPage() }
+            Button(model.pagingError == nil ? "加载更多" : "重试下一页",
+                   systemImage: model.pagingError == nil ? "arrow.down" : "arrow.clockwise") { nextPage() }
               .buttonStyle(ShaftPrimaryButton())
               .onAppear {
                 if model.pageAddedItems, model.pagingError == nil { nextPage() }
@@ -441,6 +544,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
           .padding(16)
         }
       }
+      .onChange(of: feed) { _, _ in proxy.scrollTo("feed-start", anchor: .top) }
     }
     .background(ShaftTheme.background)
     .refreshable { await refresh() }

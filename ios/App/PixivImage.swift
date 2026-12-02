@@ -45,8 +45,26 @@ final class ArtworkImageCache {
     return image
   }
 
-  func localImage(at file: URL, size: Int) async throws -> UIImage {
-    try await thumbnail(size: size) { CGImageSourceCreateWithURL(file as CFURL, nil) }
+  func localImage(at file: URL, size: Int, cacheThumbnail: Bool = false) async throws -> UIImage {
+    var key: NSString?
+    if cacheThumbnail {
+      let version = await Task.detached(priority: .utility) { () -> String? in
+        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        guard let date = values?.contentModificationDate, let bytes = values?.fileSize else { return nil }
+        return "\(date.timeIntervalSinceReferenceDate):\(bytes)"
+      }.value
+      try Task.checkCancellation()
+      if let version {
+        let identifier = "\(size):\(file.absoluteString):\(version)" as NSString
+        if let cached = cache.object(forKey: identifier) { return cached }
+        key = identifier
+      }
+    }
+    let image = try await thumbnail(size: size) { CGImageSourceCreateWithURL(file as CFURL, nil) }
+    if let key {
+      cache.setObject(image, forKey: key, cost: image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0)
+    }
+    return image
   }
 
   private func thumbnail(size: Int, source: @escaping @Sendable () -> CGImageSource?) async throws
@@ -81,6 +99,7 @@ final class ArtworkImageCache {
 struct PixivImage: View {
   @Environment(SessionStore.self) private var session
   @Environment(AppPreferences.self) private var preferences
+  @Environment(DownloadStore.self) private var downloads
   let url: URL?
   let maxPixels: Int
   let label: String
@@ -88,6 +107,8 @@ struct PixivImage: View {
   var showsRetry = false
   var allowsZoom = false
   var cacheThumbnail = false
+  var localFile: URL? = nil
+  var downloadedCoverID: Int64? = nil
 
   @State private var image: UIImage?
   @State private var failed = false
@@ -95,6 +116,8 @@ struct PixivImage: View {
 
   private struct LoadKey: Hashable {
     let url: URL?
+    let localFile: URL?
+    let downloadedCoverID: Int64?
     let retry: Int
     let pixels: Int
     let route: PixivImageRoute
@@ -112,7 +135,7 @@ struct PixivImage: View {
             .aspectRatio(contentMode: contentMode)
             .accessibilityLabel(label)
         }
-      } else if failed || url == nil {
+      } else if failed || (url == nil && localFile == nil && downloadedCoverID == nil) {
         if showsRetry {
           Button {
             retryCount += 1
@@ -131,10 +154,23 @@ struct PixivImage: View {
       }
     }
     .clipped()
-    .task(id: LoadKey(url: url, retry: retryCount, pixels: maxPixels, route: preferences.imageRoute)) {
+    .task(id: LoadKey(url: url, localFile: localFile, downloadedCoverID: downloadedCoverID,
+                      retry: retryCount, pixels: maxPixels, route: preferences.imageRoute)) {
       failed = false
       image = nil
-      guard let url else { return }
+      var preferredFile = localFile
+      if preferredFile == nil, let downloadedCoverID {
+        preferredFile = try? await downloads.files(for: downloadedCoverID).first
+      }
+      guard !Task.isCancelled else { return }
+      if let preferredFile, let local = try? await ArtworkImageCache.shared.localImage(
+        at: preferredFile, size: maxPixels, cacheThumbnail: cacheThumbnail)
+      {
+        if !Task.isCancelled { image = local }
+        return
+      }
+      guard !Task.isCancelled else { return }
+      guard let url else { failed = true; return }
       do {
         let loaded = try await ArtworkImageCache.shared.image(
           at: url, size: maxPixels, client: session.client, route: preferences.imageRoute, cacheThumbnail: cacheThumbnail

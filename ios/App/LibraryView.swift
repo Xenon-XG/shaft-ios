@@ -1,6 +1,8 @@
 import PixShaftCore
 import SwiftUI
 
+private enum PersonalRoute: Hashable { case savedWorks }
+
 struct LibraryView: View {
   @Environment(SessionStore.self) private var session
   @Environment(LibraryStore.self) private var library
@@ -22,6 +24,10 @@ struct LibraryView: View {
             BrowseTile(title: "下载", symbol: "arrow.down.circle", count: downloads.downloads.count)
           }
           .accessibilityIdentifier("library.downloads")
+          NavigationLink(value: PersonalRoute.savedWorks) {
+            BrowseTile(title: "稍后再看", symbol: "clock", count: library.artworks.count)
+          }
+          .accessibilityIdentifier("library.savedWorks")
           NavigationLink { BrowsingHistoryView() } label: {
             BrowseTile(title: "浏览记录", symbol: "clock.arrow.circlepath")
           }
@@ -29,30 +35,13 @@ struct LibraryView: View {
           NavigationLink { PinnedContentView() } label: {
             BrowseTile(title: "我置顶的内容", symbol: "pin")
           }
+          NavigationLink { ReadingStatisticsView() } label: {
+            BrowseTile(title: "阅读统计", symbol: "chart.bar")
+          }
         }
         .buttonStyle(.plain)
-        HStack {
-          BrowseSectionTitle(title: "稍后再看")
-          if !library.artworks.isEmpty {
-            NavigationLink {
-              BatchWorkSelectionView(list: BatchWorkList(artworks: library.artworks))
-            } label: {
-              Text("批量下载").font(.subheadline).fixedSize().frame(minHeight: 44)
-            }
-          }
-        }
-        if library.artworks.isEmpty {
-          Label("长按作品卡片即可存到这里。", systemImage: "clock")
-            .font(.subheadline).foregroundStyle(ShaftTheme.muted)
-        } else {
-          ArtworkGrid(artworks: library.artworks)
-        }
-        BrowseSectionTitle(title: "更多")
+        BrowseSectionTitle(title: "社区")
         BrowseLinks {
-          NavigationLink { ReadingStatisticsView() } label: {
-            BrowseRow(title: "阅读统计", symbol: "chart.bar")
-          }
-          Divider().padding(.leading, 54)
           NavigationLink { ShaftPlazaView() } label: {
             BrowseRow(title: "Shaft 广场", symbol: "bubble.left.and.bubble.right")
           }
@@ -66,9 +55,11 @@ struct LibraryView: View {
     }
     .background(ShaftTheme.background)
     .navigationTitle("我的")
+    .navigationDestination(for: PersonalRoute.self) { _ in SavedWorksView() }
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         NavigationLink { SettingsView() } label: { Label("设置", systemImage: "gearshape") }
+          .accessibilityIdentifier("library.settings")
       }
     }
     .confirmationDialog("退出 Pixiv 登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
@@ -80,10 +71,7 @@ struct LibraryView: View {
 
   private var account: some View {
     VStack(alignment: .leading, spacing: 10) {
-      ViewThatFits(in: .horizontal) {
-        HStack { identity; Spacer(minLength: 12); accountAction }
-        VStack(alignment: .leading, spacing: 2) { identity; accountAction }
-      }
+      accountAction.accessibilityIdentifier("library.account")
       if let user = session.user {
         DisclosureGroup("账号与关注") {
           VStack(alignment: .leading, spacing: 0) {
@@ -96,7 +84,7 @@ struct LibraryView: View {
               BrowseRow(title: "收藏与关注同步", symbol: "arrow.triangle.2.circlepath",
                         detail: session.pendingChanges.isEmpty ? nil : "待同步 \(session.pendingChanges.count) 项")
             }
-            Button("退出登录", role: .destructive) { confirmSignOut = true }
+            Button("退出登录", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmSignOut = true }
               .frame(minHeight: 44).disabled(session.signingIn)
           }
           .buttonStyle(.plain)
@@ -108,6 +96,7 @@ struct LibraryView: View {
     }
     .padding(14).frame(maxWidth: .infinity, alignment: .leading)
     .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(ShaftTheme.border).allowsHitTesting(false) }
   }
 
   private var identity: some View {
@@ -123,19 +112,75 @@ struct LibraryView: View {
   @ViewBuilder
   private var accountAction: some View {
     if !session.accounts.isEmpty {
-      NavigationLink("账号管理") { AccountsView() }.frame(minHeight: 44)
+      NavigationLink { AccountsView() } label: { accountLabel(action: "账号管理") }
+        .buttonStyle(.plain)
     } else if session.signingIn {
-      ProgressView("正在登录…")
+      VStack(alignment: .leading) { identity; ProgressView("正在登录…") }
     } else if session.canSignIn {
-      Button("登录 Pixiv") { Task { await session.signIn() } }.frame(minHeight: 44)
+      Button { Task { await session.signIn() } } label: { accountLabel(action: "登录 Pixiv") }
+        .buttonStyle(.plain)
     } else {
-      NavigationLink("配置登录") { PixivLoginSettingsView() }.frame(minHeight: 44)
+      NavigationLink { PixivLoginSettingsView() } label: { accountLabel(action: "配置登录") }
+        .buttonStyle(.plain)
     }
+  }
+
+  private func accountLabel(action: String) -> some View {
+    ViewThatFits(in: .horizontal) {
+      HStack {
+        identity.fixedSize(horizontal: true, vertical: false)
+        Spacer(minLength: 12)
+        accountLinkTitle(action)
+      }
+      VStack(alignment: .leading, spacing: 6) { identity; accountLinkTitle(action) }
+    }
+    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(accountName)，\(action)")
+  }
+
+  private func accountLinkTitle(_ title: String) -> some View {
+    HStack(spacing: 5) {
+      Text(title).font(.subheadline.weight(.semibold))
+      Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+    }
+    .foregroundStyle(.tint)
   }
 
   private var accountName: String {
     guard let user = session.user else { return "访客" }
     return user.name.isEmpty ? "Pixiv 账号" : user.name
+  }
+}
+
+private struct SavedWorksView: View {
+  @Environment(LibraryStore.self) private var library
+
+  var body: some View {
+    ScrollView {
+      if library.artworks.isEmpty {
+        ContentUnavailableView("还没有稍后再看的作品", systemImage: "clock",
+                               description: Text("长按作品卡片，选择「稍后再看」。"))
+      } else {
+        ArtworkGrid(artworks: library.artworks)
+          .padding(.horizontal, 20).padding(.vertical, 12)
+          .frame(maxWidth: 720).frame(maxWidth: .infinity)
+      }
+    }
+    .background(ShaftTheme.background)
+    .navigationTitle("稍后再看")
+    .toolbar {
+      if !library.artworks.isEmpty {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          GalleryOptionsButton()
+          NavigationLink {
+            BatchWorkSelectionView(list: BatchWorkList(artworks: library.artworks))
+          } label: { Label("批量下载", systemImage: "square.and.arrow.down.on.square") }
+          .accessibilityIdentifier("saved.batch")
+        }
+      }
+    }
   }
 }
 

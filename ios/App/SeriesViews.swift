@@ -20,7 +20,7 @@ struct SeriesView: View {
   var body: some View {
     Group {
       if session.user == nil {
-        ShaftStatus(title: "登录后查看系列", icon: "rectangle.stack")
+        ShaftSignInPrompt(title: "登录后查看系列", icon: "rectangle.stack")
           .frame(maxHeight: .infinity)
       } else {
         VStack(spacing: 0) {
@@ -188,7 +188,7 @@ struct WatchlistView: View {
           }
         }
       } else {
-        ShaftStatus(title: "登录后查看追更", icon: "bell")
+        ShaftSignInPrompt(title: "登录后查看追更", icon: "bell")
           .frame(maxHeight: .infinity)
       }
     }

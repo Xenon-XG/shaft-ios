@@ -52,7 +52,8 @@ struct PixShaftApp: App {
               PixivLinkScreen(link: target)
                 .toolbar {
                   ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { link = nil }
+                    Button("关闭", systemImage: "xmark") { link = nil }
+                      .labelStyle(.iconOnly)
                   }
                 }
             }

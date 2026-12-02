@@ -8,13 +8,22 @@ struct SearchFiltersButton: View {
   @State private var showFilters = false
 
   var body: some View {
+    let active = options != SearchOptions()
     Button {
       showFilters = true
     } label: {
       Label(
         "搜索筛选",
-        systemImage: options == SearchOptions()
-          ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+        systemImage: active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+        .labelStyle(.iconOnly)
+        .frame(minWidth: 44, minHeight: 44)
+    }
+    .accessibilityValue(active ? "已启用筛选" : "默认筛选")
+    .accessibilityIdentifier("search.filters")
+    .contextMenu {
+      if active {
+        Button("重置筛选", systemImage: "arrow.counterclockwise") { options = SearchOptions() }
+      }
     }
     .sheet(isPresented: $showFilters) {
       SearchFiltersSheet(options: $options, keyword: keyword, novel: novel)
@@ -24,6 +33,7 @@ struct SearchFiltersButton: View {
 
 private struct SearchFiltersSheet: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(SessionStore.self) private var session
   @Binding private var options: SearchOptions
   let keyword: String
@@ -84,6 +94,10 @@ private struct SearchFiltersSheet: View {
           if hasEnd {
             DatePicker("结束日期", selection: $endDate, in: ...Date.now, displayedComponents: .date)
           }
+          if !datesValid {
+            Label("结束日期须晚于或等于起始日期", systemImage: "exclamationmark.circle")
+              .font(.footnote).foregroundStyle(.red)
+          }
         }
         Section("收藏数") {
           RangeFields(bounds: $draft.bookmarks)
@@ -119,34 +133,16 @@ private struct SearchFiltersSheet: View {
             Toggle("隐藏可能违反 Pixiv 方针的作品", isOn: $draft.hidePotentialViolations)
           }
         }
-        if !valid {
-          Text("起始日期和数值下限必须小于或等于上限。")
-            .foregroundStyle(Color.red)
-        }
-        Section {
-          Button("重置筛选") {
-            draft = SearchOptions()
-            hasStart = false
-            hasEnd = false
-            startDate = .now
-            endDate = .now
-          }
-        }
       }
+      .scrollDismissesKeyboard(.interactively)
+      .safeAreaInset(edge: .bottom, spacing: 0) { filterActions }
       .navigationTitle("搜索筛选")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("取消") { dismiss() }
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("应用") {
-            draft.startDate = hasStart ? rankingDay(startDate) : nil
-            draft.endDate = hasEnd ? rankingDay(endDate) : nil
-            options = draft
-            dismiss()
-          }
-          .disabled(!valid)
+          Button("取消", systemImage: "xmark") { dismiss() }
+            .labelStyle(.iconOnly)
+            .accessibilityIdentifier("search.filters.cancel")
         }
       }
     }
@@ -159,6 +155,46 @@ private struct SearchFiltersSheet: View {
       }
       if !Task.isCancelled { facets = loaded }
     }
+  }
+
+  private var filterActions: some View {
+    let layout = typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: 4))
+      : AnyLayout(HStackLayout(spacing: 16))
+    return layout {
+      Button {
+        draft = SearchOptions()
+        hasStart = false
+        hasEnd = false
+        startDate = .now
+        endDate = .now
+      } label: {
+        Label("重置", systemImage: "arrow.counterclockwise")
+          .padding(.horizontal, 6).frame(minHeight: 44)
+      }
+      .disabled(effectiveOptions == SearchOptions())
+      .accessibilityLabel("重置筛选")
+      .accessibilityIdentifier("search.filters.reset")
+      Button {
+        options = effectiveOptions
+        dismiss()
+      } label: {
+        Label("应用筛选", systemImage: "checkmark").frame(maxWidth: .infinity)
+      }
+      .buttonStyle(ShaftPrimaryButton())
+      .disabled(!valid)
+      .opacity(valid ? 1 : 0.5)
+      .accessibilityIdentifier("search.filters.apply")
+    }
+    .padding(.horizontal, 20).padding(.vertical, 8)
+    .background(.bar)
+  }
+
+  private var effectiveOptions: SearchOptions {
+    var selection = draft
+    selection.startDate = hasStart ? rankingDay(startDate) : nil
+    selection.endDate = hasEnd ? rankingDay(endDate) : nil
+    return selection
   }
 
   private var artworkFilters: some View {
@@ -212,11 +248,12 @@ private struct SearchFiltersSheet: View {
     }
   }
 
+  private var datesValid: Bool {
+    !hasStart || !hasEnd || rankingDay(startDate) <= rankingDay(endDate)
+  }
+
   private var valid: Bool {
-    (!hasStart || !hasEnd || rankingDay(startDate) <= rankingDay(endDate))
-      && [draft.bookmarks, draft.width, draft.height, draft.length].allSatisfy { range in
-        (range.minimum ?? 0) <= (range.maximum ?? Int.max)
-      }
+    datesValid && [draft.bookmarks, draft.width, draft.height, draft.length].allSatisfy(\.validSearchRange)
   }
 
   private static func date(_ value: String) -> Date? {
@@ -226,6 +263,12 @@ private struct SearchFiltersSheet: View {
     formatter.timeZone = .current
     formatter.dateFormat = "yyyy-MM-dd"
     return formatter.date(from: value)
+  }
+}
+
+private extension SearchOptions.Bounds {
+  var validSearchRange: Bool {
+    (minimum ?? 0) >= 0 && (minimum ?? 0) <= (maximum ?? Int.max)
   }
 }
 
@@ -240,6 +283,10 @@ private struct RangeFields: View {
         valueField("最少", value: $bounds.minimum)
         Text("至").foregroundStyle(.secondary)
         valueField("最多", value: $bounds.maximum)
+      }
+      if !bounds.validSearchRange {
+        Label("请输入非负数，最高值须不小于最低值", systemImage: "exclamationmark.circle")
+          .font(.footnote).foregroundStyle(.red)
       }
     }
   }
@@ -278,12 +325,17 @@ struct PixivSearchBar: ViewModifier {
               submit(item.name)
               searchPresented = false
             } label: {
-              HStack {
-                Text(item.name)
-                if let translation = item.translation, translation != item.name {
-                  Text(translation).foregroundStyle(.secondary)
+              Label {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(item.name).font(.body.weight(.medium)).foregroundStyle(.primary)
+                  if let translation = item.translation, !translation.isEmpty, translation != item.name {
+                    Text(translation).font(.subheadline).foregroundStyle(.secondary)
+                  }
                 }
+              } icon: {
+                Image(systemName: "number").foregroundStyle(.tint)
               }
+              .frame(minHeight: 44)
             }
           }
         }

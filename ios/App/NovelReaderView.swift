@@ -50,6 +50,7 @@ struct NovelReaderView: View {
   @Environment(DownloadStore.self) private var downloads
   @Environment(AppPreferences.self) private var preferences
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .body) private var baseFontSize = 19.0
   @AppStorage("novelReaderTheme") private var theme = ReaderTheme.system
   @AppStorage("novelReaderFontStep") private var fontStep = 0
@@ -78,6 +79,7 @@ struct NovelReaderView: View {
   @State private var actionError: String?
   @State private var retry = 0
   @State private var panel: Panel?
+  @State private var seekPosition = 0.0
   @State private var isExporting = false
   @State private var fileExport: NovelFileExport?
   @State private var exportTask: Task<Void, Never>?
@@ -117,16 +119,13 @@ struct NovelReaderView: View {
     .background(theme.background.ignoresSafeArea())
     .navigationTitle(source.title)
     .navigationBarTitleDisplayMode(.inline)
+    .toolbar(.hidden, for: .tabBar)
     .toolbar {
       if let document, !blocks.isEmpty {
         ToolbarItemGroup(placement: .topBarTrailing) {
-          Button {
-            panel = .contents
-          } label: {
-            Label("目录和书签", systemImage: "list.bullet")
-          }
+          bookmarkButton
           if exportTask != nil {
-            Button("取消 EPUB 导出") { exportTask?.cancel() }
+            Button("取消 EPUB 导出", systemImage: "stop.circle") { exportTask?.cancel() }
           } else {
             readerMenu(document)
           }
@@ -285,35 +284,35 @@ struct NovelReaderView: View {
     }
   }
 
-  private var readingFooter: some View {
-    HStack(spacing: 12) {
-      if let prior = document?.previousID {
-        NavigationLink(value: NovelRoute.id(prior)) {
-          Label("上一篇", systemImage: "chevron.backward")
-            .labelStyle(.iconOnly)
-            .frame(minWidth: 48, minHeight: 48)
-        }
-      }
-      Spacer()
-      Text(progress.formatted(.percent.precision(.fractionLength(0))))
-        .font(ShaftTheme.body(13, relativeTo: .footnote))
-        .monospacedDigit()
-        .foregroundStyle(theme == .system ? ShaftTheme.accent : theme.foreground)
-        .accessibilityLabel("阅读进度 \(progress.formatted(.percent))")
-        .accessibilityIdentifier("reader.progress")
-      Spacer()
-      if let next = document?.nextID {
-        NavigationLink(value: NovelRoute.id(next)) {
-          Label("下一篇", systemImage: "chevron.forward")
-            .labelStyle(.iconOnly)
-            .frame(minWidth: 48, minHeight: 48)
-        }
-      }
+  private var currentBlock: Int {
+    let index = position ?? library.readingState(for: source.key).position ?? 0
+    return blocks.indices.contains(index) ? index : 0
+  }
+
+  private var bookmarkButton: some View {
+    let marked = library.readingState(for: source.key).bookmarks.contains(currentBlock)
+    return Button {
+      library.toggleBookmark(at: currentBlock, for: source.key)
+    } label: {
+      Label(marked ? "移除当前位置书签" : "添加当前位置书签", systemImage: marked ? "bookmark.fill" : "bookmark")
+        .labelStyle(.iconOnly)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
     }
+    .accessibilityAddTraits(marked ? .isSelected : [])
+    .accessibilityIdentifier("reader.bookmark")
+  }
+
+  private var readingFooter: some View {
+    ViewThatFits(in: .horizontal) {
+      readingBar.labelStyle(.titleAndIcon)
+      readingBar.labelStyle(.iconOnly)
+    }
+    .buttonStyle(.plain)
     .foregroundStyle(theme.foreground)
     .tint(theme.foreground)
-    .frame(maxWidth: 720, minHeight: 40)
-    .padding(.horizontal, 20)
+    .frame(maxWidth: 720, minHeight: 48)
+    .padding(.horizontal, 12)
     .frame(maxWidth: .infinity)
     .background(theme.background)
     .overlay(alignment: .top) {
@@ -325,17 +324,58 @@ struct NovelReaderView: View {
     }
   }
 
+  private var readingBar: some View {
+    HStack(spacing: 4) {
+      if let prior = document?.previousID {
+        NavigationLink(value: NovelRoute.id(prior)) {
+          Label("上一篇", systemImage: "chevron.backward")
+            .labelStyle(.iconOnly)
+            .frame(minWidth: 48, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+      }
+      Button {
+        seekPosition = Double(currentBlock)
+        panel = .contents
+      } label: {
+        Label("目录", systemImage: "list.bullet")
+          .fixedSize().frame(minWidth: 44, minHeight: 44)
+          .contentShape(Rectangle())
+      }
+      .accessibilityLabel("目录和书签").accessibilityIdentifier("reader.contents")
+      Spacer(minLength: 0)
+      Text(progress.formatted(.percent.precision(.fractionLength(0))))
+        .font(ShaftTheme.body(13, relativeTo: .footnote))
+        .monospacedDigit()
+        .foregroundStyle(theme == .system ? ShaftTheme.accent : theme.foreground)
+        .accessibilityLabel("阅读进度 \(progress.formatted(.percent))")
+        .accessibilityIdentifier("reader.progress")
+      Spacer(minLength: 0)
+      Button {
+        panel = .settings
+      } label: {
+        Label("排版", systemImage: "textformat.size")
+          .fixedSize().frame(minWidth: 44, minHeight: 44)
+          .contentShape(Rectangle())
+      }
+      .accessibilityLabel("阅读设置").accessibilityIdentifier("reader.settings")
+      if let next = document?.nextID {
+        NavigationLink(value: NovelRoute.id(next)) {
+          Label("下一篇", systemImage: "chevron.forward")
+            .labelStyle(.iconOnly)
+            .frame(minWidth: 48, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+      }
+    }
+    .font(.subheadline.weight(.medium))
+  }
+
   private func readerMenu(_ document: NovelDocument) -> some View {
-    let current = position ?? blocks.first?.id ?? 0
-    let marked = library.readingState(for: source.key).bookmarks.contains(current)
+    let current = currentBlock
     return Menu {
       if speech.state == .idle, speechPreparation == nil {
         Button("从当前位置朗读", systemImage: "speaker.wave.2") { startSpeech(at: current) }
-      }
-      Button {
-        library.toggleBookmark(at: current, for: source.key)
-      } label: {
-        Label(marked ? "移除当前位置书签" : "添加书签", systemImage: marked ? "bookmark.slash" : "bookmark")
       }
       if session.user != nil, let id = source.pixivID {
         let page = pixivPage(at: current)
@@ -347,18 +387,13 @@ struct NovelReaderView: View {
         .disabled(updatingMarker)
         if let serverPage {
           if let destination = pagePosition(serverPage) {
-            Button("跳到 Pixiv 书签 · 第 \(serverPage) 页") { jump(to: destination) }
+            Button("跳到 Pixiv 书签 · 第 \(serverPage) 页", systemImage: "arrow.turn.down.right") { jump(to: destination) }
           }
-          Button("移除 Pixiv 书签") {
+          Button("移除 Pixiv 书签", systemImage: "bookmark.slash") {
             Task { await updateMarker(nil, novelID: id) }
           }
           .disabled(updatingMarker)
         }
-      }
-      Button {
-        panel = .settings
-      } label: {
-        Label("阅读设置", systemImage: "textformat.size")
       }
       if case .online(let novel) = source, library.entry(forPixivID: novel.id) == nil {
         Button {
@@ -383,6 +418,7 @@ struct NovelReaderView: View {
     } label: {
       Label("阅读选项", systemImage: "ellipsis.circle")
     }
+    .accessibilityIdentifier("reader.more")
   }
 
   private var speechControls: some View {
@@ -515,17 +551,42 @@ struct NovelReaderView: View {
   }
 
   private var contentsPanel: some View {
-    NavigationStack {
+    let headings = blocks.filter { isHeading($0.content) }
+    let currentHeading = headings.last { $0.id <= currentBlock }?.id
+    return NavigationStack {
       List {
+        if blocks.count > 1 {
+          Section("阅读位置") {
+            let layout = typeSize.isAccessibilitySize
+              ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+              let destination = min(max(0, Int(seekPosition)), blocks.count - 1)
+              let percentage = fraction(at: destination).formatted(.percent.precision(.fractionLength(0)))
+              Slider(value: $seekPosition, in: 0...Double(blocks.count - 1), step: 1)
+                .accessibilityLabel("阅读进度").accessibilityValue(percentage)
+                .accessibilityIdentifier("reader.seek")
+              Button {
+                select(destination)
+              } label: {
+                Label("跳转 \(percentage)", systemImage: "arrow.forward.to.line")
+                  .monospacedDigit().fixedSize()
+                  .frame(minHeight: 44)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.borderless)
+              .accessibilityLabel("跳到 \(percentage)").accessibilityIdentifier("reader.seek.apply")
+            }
+          }
+        }
         Section("目录") {
-          Button("开篇") { select(blocks.first?.id) }
-          ForEach(blocks.filter { isHeading($0.content) }) { block in
-            Button(heading(block.content)) { select(block.id) }
+          contentsRow("开篇", current: currentHeading == nil) { select(blocks.first?.id) }
+          ForEach(headings) { block in
+            contentsRow(heading(block.content), current: currentHeading == block.id) { select(block.id) }
           }
         }
         if let serverPage, let marker = pagePosition(serverPage) {
           Section("Pixiv 书签") {
-            Button("第 \(serverPage) 页") { select(marker) }
+            Button("第 \(serverPage) 页", systemImage: "bookmark.circle") { select(marker) }
           }
         }
         Section("本地书签") {
@@ -535,7 +596,7 @@ struct NovelReaderView: View {
             Text("暂无书签").foregroundStyle(ShaftTheme.muted)
           }
           ForEach(bookmarks, id: \.self) { id in
-            Button(bookmarkTitle(id)) { select(id) }
+            Button(bookmarkTitle(id), systemImage: "bookmark.fill") { select(id) }
               .swipeActions {
                 Button("移除", role: .destructive) {
                   library.toggleBookmark(at: id, for: source.key)
@@ -548,6 +609,20 @@ struct NovelReaderView: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("完成") { panel = nil } }
     }
+  }
+
+  private func contentsRow(_ title: String, current: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack {
+        Text(title).foregroundStyle(.primary)
+        Spacer()
+        if current {
+          Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true)
+        }
+      }
+      .contentShape(Rectangle())
+    }
+    .accessibilityAddTraits(current ? .isSelected : [])
   }
 
   private var settingsPanel: some View {
@@ -607,7 +682,7 @@ struct NovelReaderView: View {
   }
 
   private var progress: Double {
-    fraction(at: position ?? 0)
+    fraction(at: currentBlock)
   }
 
   private func fraction(at id: Int) -> Double {

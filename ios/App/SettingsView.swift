@@ -7,6 +7,7 @@ struct SettingsView: View {
   @Environment(AppPreferences.self) private var preferences
   @Environment(DownloadStore.self) private var downloads
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.dynamicTypeSize) private var typeSize
   @AppStorage("recordBrowsingHistory.v1") private var recordHistory = true
   @State private var lockError: String?
 
@@ -14,35 +15,31 @@ struct SettingsView: View {
     @Bindable var preferences = preferences
     @Bindable var downloads = downloads
     Form {
-      Section("账号") {
-        NavigationLink("Pixiv 登录配置") { PixivLoginSettingsView() }
-      }
       Section("外观") {
-        Picker("界面", selection: $preferences.appearance) {
-          ForEach(AppAppearance.allCases) { appearance in
-            Text(appearance.rawValue).tag(appearance)
-          }
+        appearanceChoices
+        accentChoices
+        NavigationLink {
+          GalleryOptionsView()
+        } label: {
+          Label("作品布局", systemImage: "rectangle.3.group")
         }
-        Picker("主题色", selection: $preferences.accent) {
-          ForEach(AppAccent.allCases) { accent in
-            Label(accent.title, systemImage: "circle.fill")
-              .foregroundStyle(accent.color(in: scheme))
-              .tag(accent)
-          }
-        }
-        NavigationLink("作品布局") { GalleryOptionsView() }
         if UIDevice.current.userInterfaceIdiom == .pad {
           Toggle("横屏双栏浏览", isOn: $preferences.tabletTwoPane)
         }
       }
-      Section("网络") {
-        NavigationLink("连接与图片来源") { NetworkSettingsView() }
+      Section("账号") {
+        NavigationLink {
+          PixivLoginSettingsView()
+        } label: { Label("Pixiv 登录配置", systemImage: "key") }
       }
-      Section("下载") {
-        Toggle("仅通过 Wi-Fi 下载原图", isOn: $downloads.wifiOnly)
-      }
-      Section("数据") {
-        NavigationLink("备份与恢复") { BackupSettingsView() }
+      Section("网络与存储") {
+        NavigationLink {
+          NetworkSettingsView()
+        } label: { Label("连接与图片来源", systemImage: "network") }
+        Toggle(isOn: $downloads.wifiOnly) { Label("仅通过 Wi-Fi 下载原图", systemImage: "wifi") }
+        NavigationLink {
+          BackupSettingsView()
+        } label: { Label("备份与恢复", systemImage: "externaldrive") }
       }
       Section("内容") {
         Toggle("记录浏览历史与阅读统计", isOn: $recordHistory)
@@ -51,8 +48,12 @@ struct SettingsView: View {
           Text("隐藏 AI 作品").tag(ContentFilter.AIVisibility.exclude)
           Text("仅显示 AI 作品").tag(ContentFilter.AIVisibility.only)
         }
-        NavigationLink("屏蔽管理") { BlockedContentView() }
-        NavigationLink("同义词词典") { TagSynonymSettingsView() }
+        NavigationLink {
+          BlockedContentView()
+        } label: { Label("屏蔽管理", systemImage: "eye.slash") }
+        NavigationLink {
+          TagSynonymSettingsView()
+        } label: { Label("同义词词典", systemImage: "book.closed") }
       }
       Section {
         Toggle(
@@ -85,6 +86,84 @@ struct SettingsView: View {
       Text(lockError ?? "")
     }
   }
+
+  private var appearanceChoices: some View {
+    let columns = typeSize.isAccessibilitySize
+      ? [GridItem(.adaptive(minimum: 132))]
+      : Array(repeating: GridItem(.flexible()), count: 3)
+    return LazyVGrid(columns: columns, spacing: 8) {
+      ForEach(AppAppearance.allCases) { appearance in
+        let selected = preferences.appearance == appearance
+        Button {
+          preferences.appearance = appearance
+        } label: {
+          VStack(spacing: 6) {
+            Image(systemName: appearance.symbol).font(.title3)
+            Text(appearance.rawValue).font(.subheadline.weight(selected ? .semibold : .regular))
+              .multilineTextAlignment(.center)
+          }
+          .padding(.vertical, 9)
+          .frame(maxWidth: .infinity, minHeight: 56)
+          .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+          .background {
+            if selected { RoundedRectangle(cornerRadius: 12).fill(.tint.opacity(0.10)) }
+          }
+          .overlay {
+            RoundedRectangle(cornerRadius: 12)
+              .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(ShaftTheme.border), lineWidth: selected ? 2 : 1)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(appearance.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("settings.appearance.\(String(describing: appearance))")
+      }
+    }
+    .padding(.vertical, 4)
+  }
+
+  private var accentChoices: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack {
+        Text("主题色").font(.subheadline.weight(.semibold))
+        Spacer()
+        Text(preferences.accent.title).font(.subheadline).foregroundStyle(.secondary)
+      }
+      HStack(spacing: 6) {
+        ForEach(AppAccent.allCases) { accent in
+          let selected = accent == preferences.accent
+          Button { preferences.accent = accent } label: {
+            ZStack {
+              Capsule().fill(accent.color(in: scheme)).frame(height: 25)
+              if selected {
+                Image(systemName: "checkmark").font(.caption.bold())
+                  .foregroundStyle(accent.foreground(in: scheme))
+              }
+            }
+            .padding(.horizontal, 3)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(accent.title)
+          .accessibilityAddTraits(selected ? .isSelected : [])
+          .accessibilityIdentifier("settings.accent.\(String(describing: accent))")
+        }
+      }
+    }
+    .padding(.top, 4)
+  }
+}
+
+private extension AppAppearance {
+  var symbol: String {
+    switch self {
+    case .system: "circle.lefthalf.filled"
+    case .light: "sun.max.fill"
+    case .dark: "moon.stars.fill"
+    }
+  }
 }
 
 private struct BlockedContentView: View {
@@ -102,7 +181,8 @@ private struct BlockedContentView: View {
       Section("标签") {
         HStack {
           TextField("新增屏蔽标签", text: $tag).onSubmit(addTag)
-          Button("添加") { addTag() }.disabled(tag.trimmingCharacters(in: .whitespaces).isEmpty)
+          addButton("添加屏蔽标签", action: addTag)
+            .disabled(tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         ForEach(preferences.filter.tags.sorted(), id: \.self) { value in
           entry(value) { preferences.filter.unblockTag(value) }
@@ -113,7 +193,7 @@ private struct BlockedContentView: View {
           TextField("画师 ID 或 Pixiv 链接", text: $artist)
             .textInputAutocapitalization(.never)
             .onSubmit(addCreator)
-          Button("添加") { addCreator() }.disabled(artistID == nil)
+          addButton("添加屏蔽画师", action: addCreator).disabled(artistID == nil)
         }
         ForEach(preferences.filter.artists.sorted(), id: \.self) { id in
           entry("画师 \(id)") { preferences.filter.artists.remove(id) }
@@ -138,8 +218,8 @@ private struct BlockedContentView: View {
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Button("合并 JSON 备份") { importing = true }
-          Button("导出屏蔽列表") { export() }
+          Button("合并 JSON 备份", systemImage: "square.and.arrow.down") { importing = true }
+          Button("导出屏蔽列表", systemImage: "square.and.arrow.up") { export() }
         } label: {
           if importTask != nil {
             ProgressView().accessibilityLabel("正在导入屏蔽列表")
@@ -207,10 +287,20 @@ private struct BlockedContentView: View {
     HStack {
       Text(title)
       Spacer()
-      Button("解除屏蔽", action: remove)
-        .buttonStyle(.borderless)
-        .frame(minHeight: 44)
+      Button(action: remove) {
+        Image(systemName: "eye").frame(minWidth: 44, minHeight: 44)
+      }
+      .buttonStyle(.borderless)
+      .accessibilityLabel("解除屏蔽，\(title)")
     }
+  }
+
+  private func addButton(_ title: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: "plus.circle.fill").font(.title3).frame(minWidth: 44, minHeight: 44)
+    }
+    .buttonStyle(.borderless)
+    .accessibilityLabel(title)
   }
 
   private var artistID: Int64? {

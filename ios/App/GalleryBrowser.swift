@@ -21,59 +21,89 @@ struct GalleryOptionsButton: View {
       showing = true
     } label: {
       Label("作品布局", systemImage: "square.grid.2x2")
+        .labelStyle(.iconOnly)
+        .frame(minWidth: 44, minHeight: 44)
     }
     .accessibilityIdentifier("gallery.options")
-    .sheet(isPresented: $showing) {
-      NavigationStack {
-        GalleryOptionsView()
-          .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-              Button("完成") { showing = false }.accessibilityIdentifier("gallery.done")
-            }
+    .sheet(isPresented: $showing) { GalleryOptionsSheet() }
+  }
+}
+
+private struct GalleryOptionsSheet: View {
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      GalleryOptionsView()
+        .toolbar {
+          ToolbarItem(placement: .confirmationAction) {
+            Button("完成", systemImage: "checkmark") { dismiss() }
+              .labelStyle(.iconOnly)
+              .accessibilityIdentifier("gallery.done")
           }
-      }
-      .presentationDetents([.medium, .large])
-      .presentationDragIndicator(.visible)
+        }
     }
+    .presentationDetents([.medium, .large])
+    .presentationDragIndicator(.visible)
   }
 }
 
 struct GalleryOptionsView: View {
   @Environment(AppPreferences.self) private var preferences
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     @Bindable var preferences = preferences
-    List {
-      Section {
-        ForEach(GalleryLayout.allCases, id: \.self) { layout in
-          Button {
-            preferences.galleryLayout = layout
-          } label: {
-            HStack {
-              GalleryLayoutSample(layout: layout)
-                .frame(width: 48, height: 30).foregroundStyle(.tint)
-                .accessibilityHidden(true)
-              Text(layout.title).foregroundStyle(.primary)
-              Spacer()
-              if preferences.galleryLayout == layout {
-                Image(systemName: "checkmark").accessibilityHidden(true)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 20) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
+                                 count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
+          ForEach(GalleryLayout.allCases, id: \.self) { layout in
+            let selected = preferences.galleryLayout == layout
+            Button {
+              preferences.galleryLayout = layout
+            } label: {
+              VStack(alignment: .leading, spacing: 8) {
+                GalleryLayoutSample(layout: layout)
+                  .frame(height: 38).foregroundStyle(.tint)
+                  .accessibilityHidden(true)
+                HStack {
+                  Text(layout.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                  Spacer(minLength: 2)
+                  if selected {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint).accessibilityHidden(true)
+                  }
+                }
               }
+              .padding(12)
+              .background(selected ? AnyShapeStyle(.tint.opacity(0.09)) : AnyShapeStyle(ShaftTheme.surface),
+                          in: RoundedRectangle(cornerRadius: 14))
+              .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                  .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(ShaftTheme.border),
+                                lineWidth: selected ? 2 : 1)
+              }
+              .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(layout.title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("gallery.mode.\(layout.rawValue)")
           }
-          .accessibilityAddTraits(preferences.galleryLayout == layout ? [.isSelected] : [])
-          .accessibilityIdentifier("gallery.mode.\(layout.rawValue)")
+        }
+        if preferences.galleryLayout != .single {
+          VStack(alignment: .leading, spacing: 8) {
+            Text("手机每行列数").font(.headline)
+            Picker("手机每行列数", selection: $preferences.galleryColumns) {
+              ForEach(2...4, id: \.self) { count in Text("\(count) 列").tag(count) }
+            }
+            .pickerStyle(.segmented)
+          }
         }
       }
-      if preferences.galleryLayout != .single {
-        Section("手机每行列数") {
-          Picker("手机每行列数", selection: $preferences.galleryColumns) {
-            ForEach(2...4, id: \.self) { count in Text("\(count) 列").tag(count) }
-          }
-          .pickerStyle(.segmented)
-        }
-      }
+      .padding(20).frame(maxWidth: 540).frame(maxWidth: .infinity)
     }
+    .background(ShaftTheme.background)
     .navigationTitle("作品布局")
     .navigationBarTitleDisplayMode(.inline)
   }
@@ -112,6 +142,7 @@ struct ArtworkGrid: View {
   @Environment(\.openWorkInSplitPane) private var openWork
   @Environment(AppPreferences.self) private var preferences
   @Environment(LibraryStore.self) private var library
+  @Environment(DownloadStore.self) private var downloads
   @ScaledMetric(relativeTo: .caption) private var captionHeight = 54.0
   let artworks: [Artwork]
   var ownBookmarks = false
@@ -133,30 +164,24 @@ struct ArtworkGrid: View {
     .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { width = $0 }
     .fullScreenCover(item: $slideshow) { playlist in ArtworkSlideshow(playlist: playlist) }
     .sheet(item: $batch) { list in NavigationStack { BatchWorkSelectionView(list: list) } }
-    .sheet(isPresented: $choosingLayout) {
-      NavigationStack {
-        GalleryOptionsView().toolbar {
-          ToolbarItem(placement: .confirmationAction) { Button("完成") { choosingLayout = false } }
-        }
-      }
-      .presentationDetents([.medium, .large])
-    }
+    .sheet(isPresented: $choosingLayout) { GalleryOptionsSheet() }
   }
 
   @ViewBuilder
   private var gallery: some View {
     let layout: GalleryLayout = typeSize.isAccessibilitySize ? .single : preferences.galleryLayout
+    let downloaded = Set(downloads.downloads.lazy.filter { $0.status == .complete }.map(\.id))
     let count = GalleryLayout.columnCount(width: width, preferred: preferences.galleryColumns)
     let cardWidth = (width - Double(count - 1) * spacing) / Double(count)
     switch layout {
     case .single:
       LazyVStack(spacing: 16) {
-        ForEach(artworks) { artwork in card(artwork, ratio: artwork.galleryRatio, square: false) }
+        ForEach(artworks) { artwork in card(artwork, ratio: artwork.galleryRatio, square: false, downloaded: downloaded) }
       }
     case .grid:
       let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: spacing, alignment: .top), count: count)
       LazyVGrid(columns: columns, spacing: spacing) {
-        ForEach(artworks) { artwork in card(artwork, ratio: 1, square: true) }
+        ForEach(artworks) { artwork in card(artwork, ratio: 1, square: true, downloaded: downloaded) }
       }
     case .masonry:
       let columns = GalleryLayout.masonryColumns(
@@ -166,7 +191,7 @@ struct ArtworkGrid: View {
         ForEach(columns.indices, id: \.self) { column in
           LazyVStack(spacing: spacing) {
             ForEach(columns[column].map { artworks[$0] }) { artwork in
-              card(artwork, ratio: artwork.galleryRatio, square: false)
+              card(artwork, ratio: artwork.galleryRatio, square: false, downloaded: downloaded)
             }
           }
           .frame(width: cardWidth)
@@ -179,7 +204,7 @@ struct ArtworkGrid: View {
         ForEach(rows, id: \.indices.lowerBound) { row in
           HStack(alignment: .top, spacing: spacing) {
             ForEach(artworks[row.indices]) { artwork in
-              card(artwork, ratio: artwork.galleryRatio, square: false)
+              card(artwork, ratio: artwork.galleryRatio, square: false, downloaded: downloaded)
                 .frame(width: row.height * artwork.galleryRatio)
             }
           }
@@ -188,8 +213,8 @@ struct ArtworkGrid: View {
     }
   }
 
-  private func card(_ artwork: Artwork, ratio: Double, square: Bool) -> some View {
-    let label = ArtworkCard(artwork: artwork, ratio: ratio, square: square)
+  private func card(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>) -> some View {
+    let label = ArtworkCard(artwork: artwork, ratio: ratio, square: square, downloaded: downloaded.contains(artwork.id))
     return Group {
       if let openWork {
         Button { openWork(.artwork(artwork)) } label: { label }
@@ -225,6 +250,7 @@ private struct ArtworkCard: View {
   let artwork: Artwork
   let ratio: Double
   let square: Bool
+  let downloaded: Bool
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -233,7 +259,8 @@ private struct ArtworkCard: View {
         .overlay {
           PixivImage(
             url: square ? artwork.thumbnail : artwork.uncroppedThumbnail ?? artwork.thumbnail,
-            maxPixels: square ? 480 : 760, label: artwork.title, contentMode: .fill, cacheThumbnail: true)
+            maxPixels: square ? 480 : 760, label: artwork.title, contentMode: .fill,
+            cacheThumbnail: true, downloadedCoverID: downloaded ? artwork.id : nil)
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
