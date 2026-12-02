@@ -1,13 +1,15 @@
 import Foundation
 
 public enum ShaftAccountImportError: Equatable, LocalizedError {
-  case invalidAccount, tooLarge, accountMismatch
+  case invalidAccount, tooLarge, accountMismatch, shaftServiceToken, accountUnverified
 
   public var errorDescription: String? {
     switch self {
     case .invalidAccount: "没有找到有效的 Pixiv 刷新令牌。请选择旧版 Shaft 账号备份或粘贴刷新令牌。"
     case .tooLarge: "账号备份超过 128 MB。"
     case .accountMismatch: "Pixiv 返回的账号与备份中的账号不一致。"
+    case .shaftServiceToken: "这是 Shaft 的服务会话。请在「云端浏览记录」或「Shaft 广场」的连接设置中导入。"
+    case .accountUnverified: "令牌已刷新，但无法核对 Pixiv 账号。请通过 Pixiv 网页重新登录。"
     }
   }
 }
@@ -21,7 +23,11 @@ public struct ShaftAccountImport: Sendable {
     public let refreshToken: String
 
     public func verifiedUser(in response: PixivTokens) throws -> PixivTokens.User {
-      guard let verified = response.user, verified.id > 0 else { throw PixivError.unexpectedResponse }
+      try verifiedUser(response.user)
+    }
+
+    func verifiedUser(_ userFromPixiv: PixivTokens.User?) throws -> PixivTokens.User {
+      guard let verified = userFromPixiv, verified.id > 0 else { throw ShaftAccountImportError.accountUnverified }
       if let user, user.id != verified.id { throw ShaftAccountImportError.accountMismatch }
       return verified
     }
@@ -57,10 +63,12 @@ public struct ShaftAccountImport: Sendable {
       var seen: Set<Int64> = []
       let accounts = candidates.filter { $0.user.map { seen.insert($0.id).inserted } == true }
       if !accounts.isEmpty { return accounts }
+      if payload.record?.isShaftService == true { throw ShaftAccountImportError.shaftServiceToken }
       if let account = payload.record?.account { return [account] }
-    } else if allowingToken, data.count <= 4_096, let text = String(data: data, encoding: .utf8),
-      let account = Record(refreshToken: text, user: nil).account {
-      return [account]
+    } else if data.count <= 4_096, let text = String(data: data, encoding: .utf8) {
+      let supplied = Record(refreshToken: text, user: nil)
+      if supplied.isShaftService { throw ShaftAccountImportError.shaftServiceToken }
+      if allowingToken, let account = supplied.account { return [account] }
     }
     throw ShaftAccountImportError.invalidAccount
   }
@@ -87,19 +95,28 @@ public struct ShaftAccountImport: Sendable {
   private struct Record: Decodable {
     let refreshToken: String?
     let user: PixivTokens.User?
+    var accessToken: String? = nil
 
     private enum CodingKeys: String, CodingKey {
       case refreshToken = "refresh_token"
+      case accessToken = "access_token"
       case user
     }
 
     var account: Account? {
-      guard let token = refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+      guard !isShaftService, let token = refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines),
         !token.isEmpty, token.utf8.count <= 4_096,
         token.rangeOfCharacter(from: ShaftAccountImport.tokenAlphabet.inverted) == nil,
         user.map({ $0.id > 0 }) ?? true
       else { return nil }
       return Account(user: user, refreshToken: token)
+    }
+
+    var isShaftService: Bool {
+      [refreshToken, accessToken].compactMap { $0 }.contains { value in
+        let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.hasPrefix("ps_rt_") || token.hasPrefix("ps_at_")
+      }
     }
   }
 }

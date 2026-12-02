@@ -294,7 +294,12 @@ private struct ShaftMigrationView: View {
         }
       }
       if session.signingIn { ProgressView("正在验证 Pixiv 账号…") }
-      if !session.canSignIn, profile == nil {
+      if !accountFailures.isEmpty, session.canSignIn {
+        Button("通过 Pixiv 网页重新登录", systemImage: "safari") {
+          Task { await reauthorizeAccount() }
+        }
+      }
+      if (!session.canSignIn && profile == nil) || !accountFailures.isEmpty {
         NavigationLink("手动填写登录配置") { PixivLoginSettingsView(showMigrationLink: false) }
       }
     } header: {
@@ -326,6 +331,20 @@ private struct ShaftMigrationView: View {
       restoredAccounts = []
       accountFailures = [:]
       appliedBackup = false
+    }
+  }
+
+  @MainActor
+  private func reauthorizeAccount() async {
+    let previous = session.revision
+    await session.signIn()
+    if let error = session.errorMessage {
+      message = error
+    } else if session.revision != previous, let user = session.user {
+      for account in pendingAccounts where account.user?.id == user.id {
+        restoredAccounts.insert(account.id)
+        accountFailures[account.id] = nil
+      }
     }
   }
 
@@ -363,6 +382,8 @@ private struct ShaftMigrationView: View {
 
   private func report(_ error: any Error) {
     if let error = error as? ShaftBackupError, error != .invalidBackup {
+      message = error.errorDescription
+    } else if let error = error as? ShaftAccountImportError {
       message = error.errorDescription
     } else if error is CocoaError {
       message = "无法读取所选文件。请在「文件」中确认它已下载后重试。"

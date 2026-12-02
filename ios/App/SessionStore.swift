@@ -103,8 +103,10 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
 
   func restoreAccount(_ account: ShaftAccountImport.Account) async -> Bool {
     await beginSignIn(activate: user == nil) { profile in
-      let tokens = try await exchange(.refresh(account.refreshToken), using: profile)
-      return (tokens, try account.verifiedUser(in: tokens))
+      let stamp = access("", salt: profile.hashSalt)
+      let restored = try await client.restoreAccount(
+        account, configuration: profile.configuration, clientTime: stamp.clientTime, clientHash: stamp.clientHash)
+      return (restored.tokens, restored.user)
     }
   }
 

@@ -122,9 +122,14 @@ import Testing
       .refresh("revoked"), configuration: config,
       clientTime: "time", clientHash: "hash")
   }
-  await #expect(throws: PixivError.loginRejected) {
+  await #expect(throws: PixivError.oauthClientRejected) {
     try await client.exchange(
       .refresh("wrong-client"), configuration: config,
+      clientTime: "time", clientHash: "hash")
+  }
+  await #expect(throws: PixivError.refreshRejected) {
+    try await client.exchange(
+      .refresh("older-export"), configuration: config,
       clientTime: "time", clientHash: "hash")
   }
   let renewed = try await client.exchange(
@@ -132,6 +137,41 @@ import Testing
     clientTime: "time", clientHash: "hash")
   #expect(renewed.user == nil)
   #expect(renewed.refreshToken == "rotated")
+}
+
+@Test func restoresLegacyOAuthFromWrappedResponsesAndVerifiesTheAccount() async throws {
+  let config = try #require(PixivOAuthConfiguration(clientID: "example-id", clientSecret: "secret"))
+  let client = fixtureClient()
+  let wrapped = Data(#"{"refresh_token":"wrapped","user":{"id":0,"user_id":"42"}}"#.utf8)
+  let account = try #require(ShaftAccountImport.read(wrapped).first)
+  let restored = try await client.restoreAccount(
+    account, configuration: config, clientTime: "time", clientHash: "hash")
+  #expect(restored.tokens.refreshToken == "rotated-wrapped")
+  #expect(restored.tokens.expiresIn == 600)
+  #expect(restored.user.id == 42)
+
+  let missingUser = Data(#"{"refresh_token":"self-profile","user":{"id":42}}"#.utf8)
+  let profile = try #require(ShaftAccountImport.read(missingUser).first)
+  let resolved = try await client.restoreAccount(
+    profile, configuration: config, clientTime: "time", clientHash: "hash")
+  #expect(resolved.tokens.user == nil)
+  #expect(resolved.user.id == 42)
+  #expect(resolved.user.name == "Member")
+
+  let wrong = Data(#"{"refresh_token":"self-profile","user":{"id":43}}"#.utf8)
+  let wrongAccount = try #require(ShaftAccountImport.read(wrong).first)
+  await #expect(throws: ShaftAccountImportError.accountMismatch) {
+    try await client.restoreAccount(
+      wrongAccount, configuration: config, clientTime: "time", clientHash: "hash")
+  }
+}
+
+@Test func oauthRejectsContradictoryWrappedAndTopLevelCredentials() {
+  let data = Data(#"""
+    {"access_token":"first","refresh_token":"first-refresh",
+     "response":{"access_token":"other","refresh_token":"other-refresh","user":{"id":42}}}
+    """#.utf8)
+  #expect(throws: DecodingError.self) { try JSONDecoder().decode(PixivTokens.self, from: data) }
 }
 
 @Test func artworkSearchAcceptsPositiveIDsAndPixivLinks() {
@@ -244,6 +284,10 @@ private enum FixtureTransport {
       return (200, Data([1, 2, 3]))
     case ("app-api.pixiv.net", "/v1/user/bookmarks/illust") where signed:
       return (400, Data(#"{"error":{"message":"Error occurred at the OAuth process"}}"#.utf8))
+    case ("app-api.pixiv.net", "/v1/user/me/state")
+    where authorization == "Bearer verified-self" && request.httpMethod == "GET"
+      && request.value(forHTTPHeaderField: "X-Client-Time") == "time":
+      return success(#"{"profile":{"user_id":"42","name":"Member"}}"#)
     case ("app-api.pixiv.net", "/v2/illust/bookmark/add")
     where signed && request.httpMethod == "POST" && body == "illust_id=17&restrict=private":
       return success("{}")
@@ -262,10 +306,19 @@ private enum FixtureTransport {
         return success(#"{"access_token":"renewed","refresh_token":"rotated"}"#)
       }
       if body.contains("refresh_token=revoked") {
-        return (400, Data(#"{"message":"Invalid refresh token"}"#.utf8))
+        return (400, Data(#"{"message":"Refresh token revoked"}"#.utf8))
       }
       if body.contains("refresh_token=wrong-client") {
-        return (400, Data(#"{"message":"Invalid client"}"#.utf8))
+        return (401, Data(#"{"error":"invalid_client"}"#.utf8))
+      }
+      if body.contains("refresh_token=older-export") {
+        return (400, Data(#"{"errors":{"system":{"message":"Error Message: invalid_grant"}}}"#.utf8))
+      }
+      if body.contains("refresh_token=wrapped") {
+        return success(#"{"response":{"access_token":"new","refresh_token":"rotated-wrapped","expires_in":600,"user":{"id":"42"}}}"#)
+      }
+      if body.contains("refresh_token=self-profile") {
+        return success(#"{"response":{"access_token":"verified-self","refresh_token":"rotated-self"}}"#)
       }
       return nil
     default:

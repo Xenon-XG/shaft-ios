@@ -61,6 +61,16 @@ import Testing
   #expect(try ShaftMigrationFile.read(token, allowingToken: true).accounts.count == 1)
 }
 
+@Test func shaftServiceCredentialsCannotBeImportedAsPixivAccounts() {
+  let token = Data(" ps_rt_fixture_only ".utf8)
+  let session = Data(#"{"access_token":"ps_at_fixture_only","refresh_token":"ps_rt_fixture_only","uid":42}"#.utf8)
+  for source in [token, session] {
+    #expect(throws: ShaftAccountImportError.shaftServiceToken) {
+      try ShaftMigrationFile.read(source, allowingToken: true)
+    }
+  }
+}
+
 #if canImport(FoundationNetworking)
   import FoundationNetworking
 #endif

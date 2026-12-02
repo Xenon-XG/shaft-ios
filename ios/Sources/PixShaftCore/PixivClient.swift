@@ -9,6 +9,8 @@ public enum PixivError: LocalizedError, Equatable {
   case invalidURL
   case authenticationRequired
   case loginRejected
+  case oauthClientRejected
+  case refreshRejected
   case sessionExpired
   case forbidden
   case unavailable
@@ -21,6 +23,8 @@ public enum PixivError: LocalizedError, Equatable {
     case .invalidURL: "Pixiv 返回的链接无效。"
     case .authenticationRequired: "请登录 Pixiv 后重试。"
     case .loginRejected: "Pixiv 拒绝了登录请求，请检查配置或重新登录。"
+    case .oauthClientRejected: "Pixiv 拒绝了客户端配置。请核对原账号使用的客户端 ID、密钥和哈希盐。"
+    case .refreshRejected: "Pixiv 未接受这份刷新令牌。令牌可能已轮换、已失效，或来自另一套客户端配置。"
     case .sessionExpired: "Pixiv 登录已过期，请重新登录。"
     case .forbidden: "Pixiv 拒绝了该请求，请稍后重试或登录后再试。"
     case .unavailable: "该作品已不可用，或超出了当前的内容范围。"
@@ -182,15 +186,36 @@ public struct PixivClient: Sendable {
     request.setValue(clientTime, forHTTPHeaderField: "X-Client-Time")
     request.setValue(clientHash, forHTTPHeaderField: "X-Client-Hash")
     Self.setForm(parameters, on: &request)
-    do {
-      let payload: PixivTokens = try await decode(fetch(request))
-      guard !payload.accessToken.isEmpty, !payload.refreshToken.isEmpty,
-        payload.expiresIn > 0
-      else { throw PixivError.unexpectedResponse }
-      return payload
-    } catch PixivError.http(400), PixivError.authenticationRequired {
-      throw PixivError.loginRejected
+    let (data, response) = try await httpResponse(for: request)
+    guard (200..<300).contains(response.statusCode) else {
+      throw grant.rejection(status: response.statusCode, body: data)
     }
+    let payload: PixivTokens = try decode(data)
+    guard payload.expiresIn.isFinite, payload.expiresIn > 0 else {
+      throw PixivError.unexpectedResponse
+    }
+    return payload
+  }
+
+  public func restoreAccount(
+    _ account: ShaftAccountImport.Account, configuration: PixivOAuthConfiguration,
+    clientTime: String, clientHash: String
+  ) async throws -> (tokens: PixivTokens, user: PixivTokens.User) {
+    let tokens = try await exchange(
+      .refresh(account.refreshToken), configuration: configuration, clientTime: clientTime, clientHash: clientHash)
+    if tokens.user != nil { return (tokens, try account.verifiedUser(in: tokens)) }
+
+    struct SelfProfile: Decodable { let profile: PixivTokens.User }
+    let access = PixivAccess(token: tokens.accessToken, clientTime: clientTime, clientHash: clientHash)
+    let url = Self.url(Self.appHost, path: "/v1/user/me/state")
+    let profile: SelfProfile
+    do {
+      profile = try await decode(fetch(request(url, access: access)))
+    } catch {
+      try Task.checkCancellation()
+      throw ShaftAccountImportError.accountUnverified
+    }
+    return (tokens, try account.verifiedUser(profile.profile))
   }
 
   private func appFeed(_ feed: ArtworkFeed, signedIn: Bool) -> (String, [(String, String)]) {
@@ -316,13 +341,6 @@ public struct PixivClient: Sendable {
       throw PixivError.authenticationRequired
     case 403:
       throw PixivError.forbidden
-    case 400 where request.url?.host == Self.oauthHost:
-      // A rejected client configuration is different from a revoked user session.
-      let reason = String(decoding: data, as: UTF8.self)
-      if reason.localizedCaseInsensitiveContains("Invalid refresh token") {
-        throw PixivError.sessionExpired
-      }
-      throw PixivError.http(response.statusCode)
     case 400 where request.url?.host == Self.appHost:
       struct ErrorResponse: Decodable {
         struct Body: Decodable { let message: String? }

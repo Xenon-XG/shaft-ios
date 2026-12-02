@@ -72,6 +72,7 @@ JSON 文件可以使用以下字段，把示例值替换为你获准使用的对
 - 在「我的 → 导入与迁移 → 选择文件」选 `Shaft-Backup.json` 一次，点底部「恢复全部」。应用会恢复屏蔽、搜索、浏览历史、置顶画师、旧版「精华」和兼容的设置。旧版精华可在「我的 → Shaft 精华」查看，保留备份中的作品条目和来源入口。
 - 应用会逐个向 Pixiv 验证备份中的账号，再把可用会话加入当前客户端的账号管理。缺少能兑换原会话的 Pixiv OAuth 客户端配置时，应用会先恢复本机数据。补选配置文件后可以在原页面继续恢复账号。也可以单独选择账号 JSON，或展开「粘贴账号 JSON 或刷新令牌」。
 - 「登录 Pixiv」提供网页登录和注册。设置和账号页的「导入与迁移」均通往同一个选文件页面。
+- Android 5.0.x 的账号和 iOS 使用同一个 Pixiv OAuth 端点。旧版导出的账号数据库记录可能早于当前会话。如果 Pixiv 拒绝旧令牌，可以在恢复页选择「通过 Pixiv 网页重新登录」，继续使用已经合并的本机数据。带 `ps_at_` 或 `ps_rt_` 前缀的是 Shaft 服务凭据，可在云端浏览记录或 Shaft 广场的连接设置导入。[Android 刷新流程](https://github.com/CeuiLiSA/Pixiv-Shaft/blob/v5.0.24/app/src/main/java/ceui/pixiv/session/SessionManager.kt#L148) · [Android 备份导出](https://github.com/CeuiLiSA/Pixiv-Shaft/blob/v5.0.24/app/src/main/java/ceui/lisa/utils/BackupUtils.java#L77)
 - 常规数据备份不保存账号令牌。账号 JSON 和带 `userEntityList` 的旧备份含有登录凭据，应保存在自己控制的设备或存储中。
 
 进行本机构建时，也可以在 `ios/Local.xcconfig` 写入以下设置：

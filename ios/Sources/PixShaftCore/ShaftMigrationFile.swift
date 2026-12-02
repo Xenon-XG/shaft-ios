@@ -20,7 +20,14 @@ public struct ShaftMigrationFile: Sendable {
     } catch {
       backup = nil
     }
-    let accounts = (try? ShaftAccountImport.read(data, allowingToken: allowingToken)) ?? []
+    let accounts: [ShaftAccountImport.Account]
+    do {
+      accounts = try ShaftAccountImport.read(data, allowingToken: allowingToken)
+    } catch ShaftAccountImportError.shaftServiceToken where backup == nil {
+      throw ShaftAccountImportError.shaftServiceToken
+    } catch {
+      accounts = []
+    }
     let profile = try? PixivLoginProfile.importing(data)
     guard backup != nil || !accounts.isEmpty || profile != nil else {
       throw ShaftBackupError.invalidBackup
