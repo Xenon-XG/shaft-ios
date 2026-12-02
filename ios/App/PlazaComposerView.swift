@@ -16,9 +16,22 @@ struct PlazaComposerView: View {
   @State private var submitting = false
   @State private var attachments = PlazaAttachmentDraft(limit: 9)
   @State private var submission: Task<Void, Never>?
+  @State private var cachedArtwork: Artwork?
   @State private var showingPolicy = false
   @State private var confirmingDiscard = false
   @State private var failure: String?
+
+  init(connection: PlazaConnection, owner: Int64, scope: UUID, replyTo: Int64?, artwork: Artwork? = nil) {
+    self.connection = connection
+    self.owner = owner
+    self.scope = scope
+    self.replyTo = replyTo
+    if let artwork {
+      _referenceKind = State(initialValue: artwork.kind == .manga ? .manga : .illustration)
+      _referenceID = State(initialValue: String(artwork.id))
+      _cachedArtwork = State(initialValue: artwork.pages.isEmpty ? nil : artwork)
+    }
+  }
 
   private var active: Bool { session.user?.id == owner && connection.revision == scope }
   private var policyKey: String { "shaftPlazaPolicy.v1.\(owner).\(connection.address)" }
@@ -157,12 +170,32 @@ struct PlazaComposerView: View {
       do {
         let media = try await attachments.upload(using: client, isCurrent: { active })
         guard active else { throw CancellationError() }
+        let preview = await linkedArtwork(for: draft.reference, hasMedia: !media.isEmpty)
+        try Task.checkCancellation()
+        guard active else { throw CancellationError() }
         try await connection.publish(
-          draft, name: name, policy: ShaftPlaza.policyVersion, scope: scope, attachments: media)
+          draft, name: name, policy: ShaftPlaza.policyVersion, scope: scope,
+          attachments: media, linkedArtwork: preview)
         if active { dismiss() }
       } catch {
         if active, !Task.isCancelled { failure = error.localizedDescription }
       }
     }
   }
+  private func linkedArtwork(for reference: ShaftPlazaDraft.Reference?, hasMedia: Bool) async -> Artwork? {
+    guard !hasMedia, let reference, reference.kind == .illustration || reference.kind == .manga
+    else { return nil }
+    if let cachedArtwork, cachedArtwork.id == reference.id { return cachedArtwork }
+    do {
+      let artwork = try await session.request { access in
+        try await session.client.artwork(id: reference.id, access: access)
+      }
+      guard active else { return nil }
+      cachedArtwork = artwork
+      return artwork
+    } catch {
+      return nil
+    }
+  }
+
 }

@@ -224,3 +224,58 @@ private func plazaPost(id: Int64, author: Int64 = 3, replyTo: String = "null", l
     try await plaza.setReaction(true, post: 28, reaction: .emoji("../"))
   }
 }
+
+@Test func plazaDisplaysEmbeddedWorkPagesOnlyWhenSafeAndMatchingThePost() throws {
+  let base = String(plazaPost(id: 32).dropLast())
+  let extensionJSON = #"""
+    {"illust":{"id":4,"title":"Story","type":"manga","x_restrict":0,"illust_ai_type":2,
+      "image_urls":{"medium":"https://i.pximg.net/cover.jpg"},
+      "meta_pages":[{"image_urls":{"medium":"https://i.pximg.net/page1.jpg"}},
+                    {"image_urls":{"medium":"https://example.test/page2.jpg"}}]}}
+    """#
+  let comments = #"""
+    [{"id":8,"uid":21,"displayName":"Reply","text":"Hello"},
+     {"id":8,"uid":21,"displayName":"Duplicate","text":"Hello"},
+     {"id":-1,"uid":21,"displayName":"Invalid","text":"Hello"}]
+    """#
+  func post(_ metadata: String) throws -> ShaftPlazaPost {
+    try JSONDecoder().decode(
+      ShaftPlazaPost.self, from: Data((base + ",\"objectExtensions\":" + metadata + ",\"commentsPreview\":" + comments + "}").utf8))
+  }
+  let result = try post(extensionJSON)
+  #expect(result.linkedArtwork?.pages.map(\.image.absoluteString) == ["https://i.pximg.net/page1.jpg"])
+  #expect(result.linkedArtwork?.isAI == true)
+  #expect(result.replyPreviews.map(\.displayName) == ["Reply"])
+  #expect(try post(extensionJSON.replacingOccurrences(of: #""x_restrict":0"#, with: #""x_restrict":1"#)).linkedArtwork == nil)
+  #expect(try post(extensionJSON.replacingOccurrences(of: #""id":4"#, with: #""id":5"#)).linkedArtwork == nil)
+  #expect(try post(#"{"illust":{"image_urls":{}}}"#).linkedArtwork == nil)
+}
+
+@Test func plazaPublishingProjectsTheWorkWithoutAccountFieldsOrUntrustedPages() async throws {
+  let plaza = try plazaClient(PixivClient { request in
+    let data = try #require(request.httpBody)
+    let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let bundle = try #require(body["objectExtensions"] as? [String: Any])
+    let artwork = try #require(bundle["illust"] as? [String: Any])
+    let pages = try #require(artwork["meta_pages"] as? [[String: Any]])
+    #expect(artwork["id"] as? Int64 == 4)
+    #expect(artwork["type"] as? String == "manga")
+    #expect(artwork["x_restrict"] as? Int == 0)
+    #expect(artwork["caption"] == nil)
+    #expect(artwork["is_bookmarked"] == nil)
+    #expect(pages.count == 1)
+    return (Data(plazaPost(id: 32).utf8), try plazaResponse(#require(request.url)))
+  })
+  let first = try #require(URL(string: "https://i.pximg.net/manga.jpg"))
+  let other = try #require(URL(string: "https://invalid.example.test/other.jpg"))
+  let artwork = Artwork(
+    id: 4, title: "Story", creator: "Artist", thumbnail: first,
+    pages: [.init(image: first, original: nil, width: 200, height: 400),
+      .init(image: other, original: nil, width: nil, height: nil)],
+    pageCount: 2, caption: "Unused", tags: ["manga"], isBookmarked: true,
+    kind: .manga, creatorID: 9, series: nil, isAI: false)
+  let draft = ShaftPlazaDraft(
+    requestID: UUID(), title: "", text: "", replyTo: nil, reference: .init(kind: .manga, id: 4))
+  #expect(try await plaza.publish(
+    draft, displayName: "Shaft", acceptedPolicy: ShaftPlaza.policyVersion, linkedArtwork: artwork).id == 32)
+}

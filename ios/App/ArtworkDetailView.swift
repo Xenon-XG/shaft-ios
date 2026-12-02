@@ -7,6 +7,7 @@ struct ArtworkDetailView: View {
   @Environment(LibraryStore.self) private var library
   @Environment(HistoryStore.self) private var history
   @Environment(DownloadStore.self) private var downloads
+  @Environment(PlazaConnection.self) private var plaza
 
   let id: Int64
   let initial: Artwork?
@@ -21,6 +22,14 @@ struct ArtworkDetailView: View {
   @State private var retry = 0
   @State private var openingPage: OpenPage?
   @State private var animationArtwork: Artwork?
+  @State private var plazaShare: PlazaShare?
+
+  private struct PlazaShare: Identifiable {
+    let id = UUID()
+    let artwork: Artwork
+    let owner: Int64
+    let scope: UUID
+  }
 
   private struct OpenPage: Identifiable {
     let id: Int
@@ -39,6 +48,12 @@ struct ArtworkDetailView: View {
       VStack(alignment: .leading, spacing: 22) {
         if let item = artwork ?? initial {
           header(item)
+          if let owner = session.user?.id, plaza.owner == owner, plaza.client != nil {
+            Button("分享到广场", systemImage: "bubble.left.and.bubble.right") {
+              plazaShare = PlazaShare(artwork: item, owner: owner, scope: plaza.revision)
+            }
+            .frame(minHeight: 44)
+          }
           gallery(item)
           metadata(item)
         } else if error == nil {
@@ -78,6 +93,9 @@ struct ArtworkDetailView: View {
           WorkFilterMenu(work: .illustration(item.id), creator: item.creatorID, tags: item.tags)
         }
       }
+    }
+    .sheet(item: $plazaShare) { share in
+      PlazaComposerView(connection: plaza, owner: share.owner, scope: share.scope, replyTo: nil, artwork: share.artwork)
     }
     .fullScreenCover(item: $openingPage) { page in
       ArtworkViewer(

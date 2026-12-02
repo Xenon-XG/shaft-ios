@@ -23,6 +23,22 @@ public struct ShaftPlazaPost: Decodable, Identifiable, Sendable {
   public let liked: Bool
   public let images: [ShaftPlazaImage]
   private let reactions: [ShaftPlazaReaction]?
+  private let commentsPreview: [ShaftPlazaReplyPreview]?
+  private let objectExtensions: ShaftPlazaLinkedArtwork?
+
+  public var replyPreviews: [ShaftPlazaReplyPreview] {
+    var seen: Set<Int64> = []
+    return (commentsPreview ?? []).filter {
+      $0.id > 0 && $0.uid > 0 && !$0.text.isEmpty && seen.insert($0.id).inserted
+    }
+  }
+
+  public var linkedArtwork: Artwork? {
+    guard images.isEmpty, let artwork = objectExtensions?.illust?.artwork,
+      linkedWork == .artwork(artwork.id), artwork.kind?.rawValue == objectType
+    else { return nil }
+    return artwork
+  }
 
   public var postReactions: [ShaftPlazaReaction] {
     var seen: Set<ShaftPlazaReaction.Key> = []
@@ -331,7 +347,7 @@ extension ShaftPlaza {
 
   public func publish(
     _ draft: ShaftPlazaDraft, displayName: String, acceptedPolicy version: String,
-    attachments: [ShaftPlazaMedia] = []
+    attachments: [ShaftPlazaMedia] = [], linkedArtwork: Artwork? = nil
   ) async throws -> ShaftPlazaPost {
     guard draft.isValid(hasAttachments: !attachments.isEmpty), version == Self.policyVersion
     else { throw Failure.invalidRequest }
@@ -340,7 +356,7 @@ extension ShaftPlaza {
       displayName: displayName, mediaIds: try mediaIDs(attachments, limit: 9),
       objectId: draft.reference?.id, objectType: draft.reference?.kind.rawValue,
       replyTo: draft.replyTo, title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
-      policyVersion: version)
+      policyVersion: version, objectExtensions: ShaftPlazaLinkedArtwork(linkedArtwork, for: draft.reference))
     let data = try await session.request("POST", path: Self.posts, body: JSONEncoder().encode(request))
     let result = try ShaftServiceSession.decode(ShaftPlazaPost.self, from: data)
     guard result.valid, result.uid == session.accountID, result.replyTo == draft.replyTo
@@ -365,6 +381,7 @@ extension ShaftPlaza {
     let replyTo: Int64?
     let title: String
     let policyVersion: String
+    let objectExtensions: ShaftPlazaLinkedArtwork?
   }
 
   private struct Acknowledgement: Decodable {

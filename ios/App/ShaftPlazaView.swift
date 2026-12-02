@@ -138,10 +138,12 @@ final class PlazaConnection {
   }
 
   func publish(
-    _ draft: ShaftPlazaDraft, name: String, policy: String, scope: UUID, attachments: [ShaftPlazaMedia]
+    _ draft: ShaftPlazaDraft, name: String, policy: String, scope: UUID,
+    attachments: [ShaftPlazaMedia], linkedArtwork: Artwork?
   ) async throws {
     guard scope == revision, let client else { throw CancellationError() }
-    _ = try await client.publish(draft, displayName: name, acceptedPolicy: policy, attachments: attachments)
+    _ = try await client.publish(
+      draft, displayName: name, acceptedPolicy: policy, attachments: attachments, linkedArtwork: linkedArtwork)
     guard scope == revision else { throw CancellationError() }
     contentRevision += 1
   }
@@ -464,6 +466,7 @@ private struct PlazaPostFeed: View {
 
 private struct PlazaPostCard: View {
   @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
   let connection: PlazaConnection
   let owner: Int64
   let scope: UUID
@@ -532,7 +535,10 @@ private struct PlazaPostCard: View {
             Label("查看图片 \(index + 1)", systemImage: "photo")
           }
         }
+      } else if let artwork = item.linkedArtwork, preferences.filter.allows(artwork) {
+        linkedPages(artwork)
       }
+      if showsDetail { replyPreviews }
       if !interaction.reactions.isEmpty { reactions }
       HStack(spacing: 18) {
         Button {
@@ -635,6 +641,47 @@ private struct PlazaPostCard: View {
           failure = error.localizedDescription
         }
       }
+    }
+  }
+
+  private func linkedPages(_ artwork: Artwork) -> some View {
+    LazyVGrid(
+      columns: [GridItem(.adaptive(minimum: 96, maximum: 220), spacing: 6)], spacing: 6
+    ) {
+      ForEach(Array(artwork.pages.enumerated()), id: \.offset) { index, page in
+        NavigationLink(value: PixivWorkLink.artwork(artwork.id)) {
+          PixivImage(url: page.image, maxPixels: 440, label: "关联作品第 \(index + 1) 页", contentMode: .fill)
+            .frame(height: 104)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+      }
+    }
+  }
+
+  @ViewBuilder private var replyPreviews: some View {
+    let replies = item.replyPreviews.filter { !connection.blockedIDs.contains($0.uid) && !connection.deletedIDs.contains($0.id) }
+    if !replies.isEmpty {
+      NavigationLink {
+        PlazaPostFeed(connection: connection, owner: owner, scope: scope, query: .replies(item.id), postID: item.id)
+      } label: {
+        VStack(alignment: .leading, spacing: 5) {
+          ForEach(replies.prefix(3)) { reply in
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Text(verbatim: reply.displayName.isEmpty ? "Pixiv \(reply.uid)" : reply.displayName)
+                .fontWeight(.semibold)
+              Text(verbatim: reply.text).foregroundStyle(.secondary)
+            }
+            .font(.footnote)
+            .lineLimit(2)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 8))
+      }
+      .buttonStyle(.plain)
     }
   }
 
