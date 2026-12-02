@@ -69,6 +69,10 @@ jobs:
           xcrun simctl install "$device" "$app"
           container=$(xcrun simctl get_app_container "$device" org.pixshaft.ios data)
           python3 ios/UITests/prepare-library.py "$container"
+          files_group=$(xcrun simctl get_app_container "$device" com.apple.DocumentsApp group.com.apple.FileProvider.LocalStorage)
+          test -d "$files_group"
+          mkdir -p "$files_group/File Provider Storage"
+          cp ios/UITests/Fixtures/ShaftLogin-Example.json "$files_group/File Provider Storage/"
           xcrun simctl privacy "$device" grant photos-add org.pixshaft.ios
           xcrun simctl status_bar "$device" override --time '9:41'
           launch=$(xcrun simctl launch --terminate-running-process "$device" org.pixshaft.ios)
@@ -80,6 +84,7 @@ jobs:
         timeout-minutes: 24
         env:
           TEST_RUNNER_EXPECT_LOCAL_BOOK: "1"
+          TEST_RUNNER_EXPECT_LOGIN_FIXTURE: "1"
         run: |
           port_file="$RUNNER_TEMP/widget-handoff-port"
           python3 ios/UITests/widget-handoff.py "$PIXSHAFT_SIMULATOR" "$port_file" &

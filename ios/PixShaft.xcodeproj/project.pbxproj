@@ -19,7 +19,7 @@
             productReference = 0F26912096F52F90983908B7; productType = "com.apple.product-type.app-extension"; };
 		DC7353A519AE45B3BEADD185 = { isa = XCConfigurationList; buildConfigurations = (5AC18BA3D697992F61864932, 0EB19270F79937063A93838A, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		0EB19270F79937063A93838A = { isa = XCBuildConfiguration; buildSettings = {
-                APPLICATION_EXTENSION_API_ONLY = YES; CURRENT_PROJECT_VERSION = 3;
+                APPLICATION_EXTENSION_API_ONLY = YES; CURRENT_PROJECT_VERSION = 4;
                 INFOPLIST_FILE = Widgets/Info.plist;
                 LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
                 MARKETING_VERSION = 0.1.0; PRODUCT_BUNDLE_IDENTIFIER = org.pixshaft.ios.widgets;
@@ -27,7 +27,7 @@
                 TARGETED_DEVICE_FAMILY = "1,2";
             }; name = Release; };
 		5AC18BA3D697992F61864932 = { isa = XCBuildConfiguration; buildSettings = {
-                APPLICATION_EXTENSION_API_ONLY = YES; CURRENT_PROJECT_VERSION = 3;
+                APPLICATION_EXTENSION_API_ONLY = YES; CURRENT_PROJECT_VERSION = 4;
                 INFOPLIST_FILE = Widgets/Info.plist;
                 LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
                 MARKETING_VERSION = 0.1.0; PRODUCT_BUNDLE_IDENTIFIER = org.pixshaft.ios.widgets;
@@ -249,7 +249,7 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 3;
+                CURRENT_PROJECT_VERSION = 4;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = App/Info.plist;
                 LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
@@ -267,7 +267,7 @@
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 3;
+                CURRENT_PROJECT_VERSION = 4;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = App/Info.plist;
                 LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";

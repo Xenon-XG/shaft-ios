@@ -95,6 +95,55 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testLoginConfigurationImportsFileAndPreservesDraftOnCancel() throws {
+    guard ProcessInfo.processInfo.environment["EXPECT_LOGIN_FIXTURE"] == "1" else {
+      throw XCTSkip("This test requires ShaftLogin-Example.json in the simulator’s On My iPhone location.")
+    }
+    let app = launch()
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["library.account"].tap()
+    let importer = app.buttons["loginConfig.import"]
+    let save = app.buttons["loginConfig.save"]
+    XCTAssertTrue(importer.waitForExistence(timeout: 8))
+    XCTAssertFalse(save.isEnabled)
+    importer.tap()
+
+    let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消"])).firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+    let elements = app.descendants(matching: .any)
+    let file = elements.matching(NSPredicate(format: "label BEGINSWITH %@", "ShaftLogin-Example")).firstMatch
+    let local = elements.matching(NSPredicate(
+      format: "label CONTAINS[c] 'On My iPhone' OR label CONTAINS '我的 iPhone' OR label CONTAINS '我的iPhone'"
+    )).firstMatch
+    let browse = app.buttons.matching(NSPredicate(format: "label IN %@", ["Browse", "浏览", "瀏覽"])).firstMatch
+    // Files may open on Recents, in a folder, or on its list of storage locations.
+    for _ in 0..<2 {
+      if file.exists || local.exists { break }
+      guard browse.exists && browse.isHittable else { break }
+      browse.tap()
+    }
+    if !file.exists && local.waitForExistence(timeout: 5) { local.tap() }
+    XCTAssertTrue(file.waitForExistence(timeout: 8), "Files must list the synthetic JSON on the device.")
+    file.tap()
+    let clientID = app.textFields["loginConfig.clientID"]
+    let filled = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value == %@", "fixture-only-client"), object: clientID)
+    XCTAssertEqual(XCTWaiter.wait(for: [filled], timeout: 8), .completed)
+    XCTAssertTrue(app.secureTextFields["loginConfig.secret"].exists)
+    XCTAssertTrue(app.secureTextFields["loginConfig.salt"].exists)
+    XCTAssertTrue(save.isEnabled)
+    XCTAssertFalse(app.buttons["移除本机配置"].exists)
+
+    importer.tap()
+    XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+    cancel.tap()
+    XCTAssertTrue(clientID.waitForExistence(timeout: 8))
+    XCTAssertEqual(clientID.value as? String, "fixture-only-client")
+    XCTAssertTrue(save.isEnabled)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+  }
+
+  @MainActor
   func testOfflineArtworkDetailAndViewer() throws {
     let app = launch()
     app.tabBars.buttons["我的"].tap()

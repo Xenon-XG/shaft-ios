@@ -40,6 +40,7 @@ public struct PixivLoginProfile: Codable, Sendable {
   public let configuration: PixivOAuthConfiguration
   public let hashSalt: String
   public var clientID: String { configuration.clientID }
+  public var clientSecret: String { configuration.clientSecret }
 
   public init?(clientID: String, clientSecret: String, hashSalt: String) {
     let values = [clientID, clientSecret, hashSalt].map {

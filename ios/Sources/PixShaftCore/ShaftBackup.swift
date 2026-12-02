@@ -31,7 +31,7 @@ public enum ShaftBackupError: Equatable, LocalizedError {
 
   public var errorDescription: String? {
     switch self {
-    case .invalidBackup: "无法读取这份 Shaft 备份。"
+    case .invalidBackup: "无法读取这份备份。请选择 Shaft 导出的 JSON 或 gzip 备份。"
     case .unsupportedVersion: "这份备份需要更新版本的 PixShaft。"
     case .tooLarge: "备份文件超过 128 MB。"
     }
@@ -85,6 +85,28 @@ public struct ShaftBackup: Sendable {
     let data = try encoder.encode(Native(self))
     guard data.count <= GzipBackup.maximumSize else { throw ShaftBackupError.tooLarge }
     return compressed ? try GzipBackup.encode(data) : data
+  }
+
+  public static func read(from file: URL) throws -> ShaftBackup {
+    let values = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+    if values.isRegularFile == false { throw ShaftBackupError.invalidBackup }
+    if let size = values.fileSize, size > GzipBackup.maximumSize { throw ShaftBackupError.tooLarge }
+    let handle = try FileHandle(forReadingFrom: file)
+    defer { try? handle.close() }
+    var contents = Data()
+    while let chunk = try handle.read(upToCount: 256 * 1_024), !chunk.isEmpty {
+      try Task.checkCancellation()
+      guard contents.count <= GzipBackup.maximumSize - chunk.count else {
+        throw ShaftBackupError.tooLarge
+      }
+      contents.append(chunk)
+    }
+    try Task.checkCancellation()
+    do {
+      return try read(contents)
+    } catch is DecodingError {
+      throw ShaftBackupError.invalidBackup
+    }
   }
 
   public static func read(_ source: Data) throws -> ShaftBackup {

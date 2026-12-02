@@ -55,7 +55,17 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 
 ## 可选的 Pixiv 登录配置
 
-未配置时应用以访客模式运行。工作流产物支持从「设置 → Pixiv 登录配置」录入获准用于 Pixiv 移动 OAuth 的客户端 ID、密钥及哈希盐。本机配置保存在当前设备的钥匙串。切换客户端 ID 会切换账号列表，恢复相同的 ID 后可重新访问原先保存的会话。
+未配置时应用以访客模式运行。在「我的 → 配置登录」或「设置 → Pixiv 登录配置」点「从文件导入」，可以从 iPhone 的「文件」选择 JSON 或 `.xcconfig`。也可以手动填写获准用于 Pixiv 移动 OAuth 的客户端 ID、密钥和哈希盐。核对后点「保存本机配置」，应用才会写入设备钥匙串。切换客户端 ID 会切换账号列表，恢复相同的 ID 后可重新访问原先保存的会话。
+
+JSON 文件可以使用以下字段，把示例值替换为你获准使用的对应值。登录配置和「备份与恢复」中的 Shaft 数据备份各有导入入口。
+
+```json
+{
+  "client_id": "你的客户端 ID",
+  "client_secret": "你的客户端密钥",
+  "hash_salt": "你的客户端哈希盐"
+}
+```
 
 进行本机构建时，也可以在 `ios/Local.xcconfig` 写入以下设置：
 

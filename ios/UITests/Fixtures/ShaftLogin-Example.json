@@ -1,0 +1,5 @@
+{
+  "clientID": "fixture-only-client",
+  "clientSecret": "fixture-only-secret",
+  "hashSalt": "fixture-only-salt"
+}

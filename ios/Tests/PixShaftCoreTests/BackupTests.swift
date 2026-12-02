@@ -59,6 +59,36 @@ import Testing
   #expect(!exported.contains("test-refresh-token"))
 }
 
+@Test func localBackupImportRecognizesContentsRegardlessOfFilename() throws {
+  let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let android = Data(#"{"searchEntityList":[{"keyword":"云","searchType":0}]}"#.utf8)
+  let plain = directory.appendingPathComponent("分享的备份.txt")
+  let gzip = directory.appendingPathComponent("没有扩展名")
+  try android.write(to: plain)
+  try GzipBackup.encode(android).write(to: gzip)
+  for file in [plain, gzip] {
+    #expect(try ShaftBackup.read(from: file).searches?["artwork"]?.first?.text == "云")
+  }
+
+  let mislabeled = directory.appendingPathComponent("Shaft-Backup.json")
+  try Data("ordinary text".utf8).write(to: mislabeled)
+  #expect(throws: ShaftBackupError.invalidBackup) { try ShaftBackup.read(from: mislabeled) }
+  try Data(#"{"pixShaftVersion":100}"#.utf8).write(to: mislabeled)
+  #expect(throws: ShaftBackupError.unsupportedVersion) { try ShaftBackup.read(from: mislabeled) }
+}
+
+@Test func localBackupImportRejectsOversizedFiles() throws {
+  let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try Data().write(to: file)
+  defer { try? FileManager.default.removeItem(at: file) }
+  let handle = try FileHandle(forWritingTo: file)
+  defer { try? handle.close() }
+  try handle.truncate(atOffset: UInt64(GzipBackup.maximumSize) + 1)
+  #expect(throws: ShaftBackupError.tooLarge) { try ShaftBackup.read(from: file) }
+}
+
 @Test func backupEncodingSortsSetsForStableComparisonAcrossRuns() throws {
   var filter = ContentFilter()
   filter.artists = [24, 3, 12]

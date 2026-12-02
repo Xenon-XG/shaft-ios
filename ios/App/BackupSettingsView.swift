@@ -46,7 +46,7 @@ struct BackupSettingsView: View {
       } header: {
         Text("本地备份")
       } footer: {
-        Text("备份包含外观、屏蔽、置顶画师和搜索记录。浏览记录可选。")
+        Text("备份包含外观、屏蔽、置顶画师和搜索记录。浏览记录可选。导入支持 Shaft 的 JSON 和 gzip 备份，文件改名后也可选择。")
       }
       Section("WebDAV 连接") {
         TextField("HTTPS 地址", text: $endpoint)
@@ -118,12 +118,12 @@ struct BackupSettingsView: View {
     }
     .onChange(of: connection?.location) { _, _ in files = nil }
     .onDisappear { activity?.cancel() }
-    .fileImporter(
-      isPresented: $importing, allowedContentTypes: [.json, UTType(filenameExtension: "gz") ?? .data]
-    ) { result in
+    .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
       switch result {
       case .success(let url): importBackup(at: url)
-      case .failure(let error): feedback = error.localizedDescription
+      case .failure(let error):
+        if (error as? CocoaError)?.code == .userCancelled { return }
+        feedback = error.localizedDescription
       }
     }
     .fileExporter(
@@ -203,11 +203,14 @@ struct BackupSettingsView: View {
 
   private func importBackup(at url: URL) {
     run {
-      let backup = try await Task.detached(priority: .utility) {
+      let reader = Task.detached(priority: .utility) {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        return try ShaftBackup.read(Data(contentsOf: url, options: .mappedIfSafe))
-      }.value
+        return try ShaftBackup.read(from: url)
+      }
+      let backup = try await withTaskCancellationHandler {
+        try await reader.value
+      } onCancel: { reader.cancel() }
       try Task.checkCancellation()
       pendingRestore = backup
     }

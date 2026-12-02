@@ -1,5 +1,6 @@
 import PixShaftCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AccountsView: View {
   @Environment(SessionStore.self) private var session
@@ -85,6 +86,8 @@ struct PixivLoginSettingsView: View {
   @State private var salt = ""
   @State private var feedback: String?
   @State private var confirmingRemoval = false
+  @State private var choosingFile = false
+  @State private var selectedFile: URL?
 
   private var draft: PixivLoginProfile? {
     PixivLoginProfile(clientID: clientID, clientSecret: secret, hashSalt: salt)
@@ -105,26 +108,60 @@ struct PixivLoginSettingsView: View {
         }
       }
       Section {
+        Button("从文件导入", systemImage: "folder") { choosingFile = true }
+          .accessibilityIdentifier("loginConfig.import")
+        if selectedFile != nil { ProgressView("正在读取配置…") }
         TextField("客户端 ID", text: $clientID)
+          .accessibilityIdentifier("loginConfig.clientID")
         SecureField("客户端密钥", text: $secret)
+          .accessibilityIdentifier("loginConfig.secret")
         SecureField("客户端哈希盐", text: $salt)
+          .accessibilityIdentifier("loginConfig.salt")
         Button("保存本机配置") {
           if let draft { save(draft) }
         }
         .disabled(draft == nil)
+        .accessibilityIdentifier("loginConfig.save")
         if session.loginSource == .device {
           Button("移除本机配置", role: .destructive) { confirmingRemoval = true }
         }
       } header: {
         Text("本机客户端配置")
       } footer: {
-        Text("填写获准用于 Pixiv 移动 OAuth 的配置。配置保存在此设备的钥匙串，已登录账号按客户端 ID 保存。")
+        Text("可从 JSON 或 .xcconfig 文件填入这三项，也可手动填写。点「保存本机配置」后写入本机钥匙串，已登录账号按客户端 ID 保存。")
       }
       .textInputAutocapitalization(.never)
       .autocorrectionDisabled()
     }
-    .disabled(session.signingIn)
+    .disabled(session.signingIn || selectedFile != nil)
     .navigationTitle("Pixiv 登录配置")
+    .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.data]) { result in
+      switch result {
+      case .success(let url):
+        selectedFile = url
+      case .failure(let error):
+        if (error as? CocoaError)?.code == .userCancelled { return }
+        feedback = "无法打开所选文件。请在「文件」中确认它已下载后重试。"
+      }
+    }
+    .task(id: selectedFile) {
+      guard let url = selectedFile else { return }
+      defer { selectedFile = nil }
+      do {
+        let data = try await Task.detached(priority: .userInitiated) {
+          try readLoginFile(url)
+        }.value
+        try Task.checkCancellation()
+        let profile = try PixivLoginProfile.importing(data)
+        clientID = profile.clientID
+        secret = profile.clientSecret
+        salt = profile.hashSalt
+      } catch {
+        guard !Task.isCancelled else { return }
+        feedback = (error as? PixivLoginProfileImportError)?.errorDescription
+          ?? "无法读取所选文件。请在「文件」中确认它已下载后重试。"
+      }
+    }
     .confirmationDialog("移除本机登录配置？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
       Button("移除", role: .destructive) { save(nil) }
     } message: {
@@ -149,4 +186,26 @@ struct PixivLoginSettingsView: View {
       feedback = error.localizedDescription
     }
   }
+}
+
+private func readLoginFile(_ url: URL) throws -> Data {
+  let scoped = url.startAccessingSecurityScopedResource()
+  defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+  var failure: NSError?
+  var result: Result<Data, Error>?
+  NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &failure) { file in
+    result = Result {
+      let handle = try FileHandle(forReadingFrom: file)
+      defer { try? handle.close() }
+      let limit = PixivLoginProfile.maximumImportBytes + 1
+      var bytes = Data()
+      while bytes.count < limit, let chunk = try handle.read(upToCount: limit - bytes.count), !chunk.isEmpty {
+        bytes.append(chunk)
+      }
+      return bytes
+    }
+  }
+  if let failure { throw failure }
+  guard let result else { throw CocoaError(.fileReadUnknown) }
+  return try result.get()
 }
