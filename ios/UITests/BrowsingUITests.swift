@@ -131,34 +131,38 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
-  func testWidgetLinksOpenTheRequestedFeed() throws {
+  func testWidgetLinksOpenTheRequestedFeed() async throws {
     let app = launch()
     app.terminate()
-    try openWidgetFeed("rankings", in: app)
-    XCTAssertTrue(app.navigationBars["排行榜"].waitForExistence(timeout: 20))
-    try openWidgetFeed("recommendations", in: app)
-    XCTAssertTrue(app.buttons["discover.rankings"].waitForExistence(timeout: 20))
+    try await openWidgetFeed("rankings", in: app, destination: app.navigationBars["排行榜"])
+    try await openWidgetFeed("recommendations", in: app, destination: app.buttons["discover.rankings"])
   }
 
   @MainActor
-  private func openWidgetFeed(_ feed: String, in app: XCUIApplication) throws {
-    let url = try XCTUnwrap(URL(string: "pixshaft://browse/\(feed)"))
-    if ProcessInfo.processInfo.environment["WIDGET_SYSTEM_HANDOFF"] == "1" {
-      try FileManager.default.createDirectory(at: .documentsDirectory, withIntermediateDirectories: true)
-      let request = URL.documentsDirectory.appending(path: "widget-\(feed).request")
-      try Data().write(to: request, options: .atomic)
+  private func openWidgetFeed(_ feed: String, in app: XCUIApplication, destination: XCUIElement) async throws {
+    if let port = ProcessInfo.processInfo.environment["WIDGET_HANDOFF_PORT"] {
+      let service = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/\(feed)"))
+      var request = URLRequest(url: service, timeoutInterval: 25)
+      request.httpMethod = "POST"
+      let (_, response) = try await URLSession.shared.data(for: request)
+      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "CoreSimulator must accept the widget URL")
     } else {
-      app.open(url)
+      app.open(try XCTUnwrap(URL(string: "pixshaft://browse/\(feed)")))
     }
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     let labels = NSPredicate(format: "label IN %@", ["Open", "打开", "開啟"])
-    let confirmation = springboard.alerts.buttons.matching(labels).firstMatch
-    if confirmation.waitForExistence(timeout: 8) {
-      confirmation.tap()
-    } else if app.state == .runningForeground {
-      let inApp = app.alerts.buttons.matching(labels).firstMatch
-      if inApp.exists { inApp.tap() }
-    }
+    let systemOpen = springboard.buttons.matching(labels).firstMatch
+    let appOpen = app.alerts.buttons.matching(labels).firstMatch
+    let deadline = Date.now.addingTimeInterval(35)
+    repeat {
+      if systemOpen.exists { systemOpen.tap() }
+      if app.state == .runningForeground {
+        if appOpen.exists { appOpen.tap() }
+        if destination.exists { return }
+      }
+      try await Task.sleep(for: .milliseconds(400))
+    } while Date.now < deadline
+    XCTFail("The system opened \(feed) but the requested PixShaft screen did not appear")
   }
 
   @MainActor
