@@ -3,64 +3,73 @@ import SwiftUI
 
 struct DiscoverView: View {
   @Environment(SessionStore.self) private var session
+  let openRankings: () -> Void
   @State private var section = DiscoverSection.recommendations
 
   private enum DiscoverSection: String, CaseIterable {
     case recommendations = "推荐"
     case latestArt = "最新插画"
     case latestManga = "最新漫画"
-    case shaft = "Shaft"
 
-    var feed: ArtworkFeed? {
+    var feed: ArtworkFeed {
       switch self {
       case .recommendations: .recommendations
       case .latestArt: .latest(.illustration)
       case .latestManga: .latest(.manga)
-      case .shaft: nil
       }
     }
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      Picker("发现分类", selection: $section) {
-        ForEach(DiscoverSection.allCases, id: \.self) { section in
-          Text(section.rawValue).tag(section)
-        }
-      }
-      .pickerStyle(.segmented)
-      .frame(minHeight: 48)
-      .padding(.horizontal, 20)
-      .frame(maxWidth: 720)
-      if let feed = section.feed {
-        if session.user == nil && section != .recommendations {
-          ShaftStatus(title: "登录后浏览最新投稿", icon: "person.crop.circle")
-            .frame(maxHeight: .infinity)
-        } else {
-          ArtworkFeedView(feed: feed, emptyMessage: "暂时没有作品。")
-        }
+    Group {
+      if session.user != nil || section == .recommendations {
+        ArtworkFeedView(feed: section.feed, emptyMessage: "暂时没有作品。") { header }
       } else {
-        ShaftDiscoveryView()
+        ScrollView {
+          VStack(alignment: .leading, spacing: 16) {
+            header
+            ShaftStatus(title: "登录后浏览最新投稿", icon: "person.crop.circle")
+            NavigationLink { PixivLoginSettingsView() } label: {
+              BrowseRow(title: "Pixiv 登录配置", symbol: "person.badge.key")
+            }
+            .buttonStyle(.plain)
+          }
+          .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 720)
+          .frame(maxWidth: .infinity)
+        }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(ShaftTheme.background)
     .navigationTitle("发现")
-    .toolbar {
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        NavigationLink {
-          DiscoveryViews()
-        } label: {
-          Label("热门与特辑", systemImage: "sparkle.magnifyingglass")
-        }
-        NavigationLink {
-          FollowingWorksView()
-        } label: {
-          Label("关注动态", systemImage: "person.2")
-        }
+    .toolbar { ToolbarItem(placement: .topBarTrailing) { GalleryOptionsButton() } }
+  }
+
+  private var header: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      RanksCover(open: openRankings)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) { discoveryLinks }
+        VStack(spacing: 6) { discoveryLinks }
       }
+      BrowseSections(title: "发现分类", values: DiscoverSection.allCases, selection: $section) { $0.rawValue }
     }
   }
+
+  @ViewBuilder
+  private var discoveryLinks: some View {
+    NavigationLink { DiscoveryViews() } label: { shortcut("热门与特辑", "sparkles") }
+    NavigationLink { FollowingWorksView() } label: { shortcut("关注动态", "person.2") }
+    NavigationLink { ShaftDiscoveryView().navigationTitle("Shaft 发现") } label: { shortcut("Shaft 发现", "safari") }
+  }
+
+  private func shortcut(_ title: String, _ symbol: String) -> some View {
+    Label(title, systemImage: symbol)
+      .font(.subheadline.weight(.medium)).fixedSize()
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+  }
+
 }
 
 struct RankingsView: View {
@@ -70,14 +79,14 @@ struct RankingsView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      Picker("排行类别", selection: $category) {
-        Text("插画").tag(ArtworkCategory.illustration)
-        Text("漫画").tag(ArtworkCategory.manga)
+      HStack {
+        BrowseSections(title: "排行类别", values: ArtworkCategory.allCases, selection: $category) {
+          $0 == .illustration ? "插画" : "漫画"
+        }
+        Spacer()
+        GalleryOptionsButton()
       }
-      .pickerStyle(.segmented)
-      .frame(minHeight: 48)
-      .padding(.horizontal, 20)
-      .frame(maxWidth: 720)
+      .padding(.horizontal, 20).frame(maxWidth: 720)
       RankingControls(mode: $mode, date: $day)
       ArtworkFeedView(
         feed: .ranking(mode, category: category, date: day.map(rankingDay)),
@@ -103,29 +112,9 @@ struct RankingControls: View {
   @State private var choosingDate = false
 
   var body: some View {
-    VStack(spacing: 0) {
-      Picker("排行周期", selection: $mode) {
-        Text("日榜").tag(Ranking.daily)
-        Text("周榜").tag(Ranking.weekly)
-        Text("月榜").tag(Ranking.monthly)
-      }
-      .pickerStyle(.segmented)
-      .frame(minHeight: 48)
-      HStack {
-        Button {
-          choosingDate = true
-        } label: {
-          Label(
-            date?.formatted(date: .abbreviated, time: .omitted) ?? "选择日期", systemImage: "calendar"
-          )
-          .frame(minHeight: 48)
-        }
-        Spacer()
-        if date != nil {
-          Button("回到最新") { date = nil }
-            .frame(minHeight: 48)
-        }
-      }
+    ViewThatFits(in: .horizontal) {
+      HStack { periods; Spacer(minLength: 8); dateButton }
+      VStack(alignment: .leading, spacing: 0) { periods; dateButton }
     }
     .padding(.horizontal, 20)
     .frame(maxWidth: 720)
@@ -146,6 +135,35 @@ struct RankingControls: View {
       .presentationDetents([.medium, .large])
     }
   }
+
+  private var periods: some View {
+    Picker("排行周期", selection: $mode) {
+      Text("日榜").tag(Ranking.daily)
+      Text("周榜").tag(Ranking.weekly)
+      Text("月榜").tag(Ranking.monthly)
+    }
+    .pickerStyle(.segmented)
+    .frame(minWidth: 154, maxWidth: 350, minHeight: 44)
+  }
+
+  private var dateButton: some View {
+    HStack(spacing: 6) {
+      Button { choosingDate = true } label: {
+        Label(date?.formatted(.dateTime.month().day()) ?? "日期", systemImage: "calendar")
+          .fixedSize().frame(minHeight: 44)
+      }
+      .accessibilityLabel(date?.formatted(date: .complete, time: .omitted) ?? "选择榜单日期")
+      .accessibilityIdentifier("rankings.date")
+      if date != nil {
+        Button { date = nil } label: {
+          Image(systemName: "arrow.counterclockwise").frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("回到最新")
+      }
+    }
+    .font(.subheadline.weight(.medium))
+  }
+
 }
 
 func rankingDay(_ date: Date) -> String {
@@ -175,11 +193,7 @@ struct SearchView: View {
   var body: some View {
     Group {
       if keyword.isEmpty {
-        ShaftStatus(
-          title: "搜索作品", icon: "magnifyingglass",
-          message: "输入标签、关键词、作品 ID 或 Pixiv 作品链接。"
-        )
-        .frame(maxHeight: .infinity)
+        searchLanding
       } else {
         ArtworkFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的作品。")
       }
@@ -193,11 +207,7 @@ struct SearchView: View {
           text = query
           submit(query)
         }
-        NavigationLink {
-          ArtistSearchView()
-        } label: {
-          Label("搜索画师", systemImage: "person.crop.circle")
-        }
+        if !keyword.isEmpty { GalleryOptionsButton() }
       }
     }
     .modifier(
@@ -222,6 +232,40 @@ struct SearchView: View {
     .navigationDestination(item: $novelID) { id in NovelDetailView(id: id, initial: nil) }
   }
 
+  private var searchLanding: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        BrowseSectionTitle(title: "按类型查找")
+        BrowseLinks {
+          NavigationLink { ArtistSearchView() } label: {
+            BrowseRow(title: "搜索画师", symbol: "paintbrush", detail: "画师名或 Pixiv 主页链接")
+          }
+          .accessibilityIdentifier("search.artists")
+          Divider().padding(.leading, 54)
+          NavigationLink { NovelsView() } label: {
+            BrowseRow(title: "搜索小说", symbol: "book", detail: "标签、关键词或小说 ID")
+          }
+          .accessibilityIdentifier("search.novels")
+        }
+        let recent = history.entries(in: .artwork)
+        if !recent.isEmpty {
+          BrowseSectionTitle(title: "最近搜索").padding(.top, 8)
+          BrowseLinks {
+            ForEach(recent.prefix(6)) { entry in
+              Button {
+                text = entry.text
+                submit(entry.text)
+              } label: {
+                BrowseRow(title: entry.text, symbol: entry.pinned ? "pin" : "clock.arrow.circlepath")
+              }
+            }
+          }
+        }
+      }
+      .padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity)
+    }
+  }
+
   private func submit(_ query: String) {
     let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
     history.record(value, in: .artwork)
@@ -237,12 +281,21 @@ struct SearchView: View {
   }
 }
 
-struct ArtworkFeedView: View {
+struct ArtworkFeedView<Header: View>: View {
   @Environment(SessionStore.self) private var session
   @Environment(AppPreferences.self) private var preferences
   let feed: ArtworkFeed
   let emptyMessage: String
   var contentRevision: Int = 0
+  let header: () -> Header
+
+  init(feed: ArtworkFeed, emptyMessage: String, contentRevision: Int = 0,
+       @ViewBuilder header: @escaping () -> Header = { EmptyView() }) {
+    self.feed = feed
+    self.emptyMessage = emptyMessage
+    self.contentRevision = contentRevision
+    self.header = header
+  }
 
   private var ownBookmarks: Bool {
     if case .bookmarks(let owner, _, _) = feed { return session.user?.id == owner }
@@ -271,6 +324,7 @@ struct ArtworkFeedView: View {
           return cached.filter { filter.allows($0) }
         }
       },
+      header: header,
       loadPage: { feed, cursor, access in
         let page = try await session.client.feed(feed, cursor: cursor, access: access)
         if cursor == nil, let key, session.revision == revision, !Task.isCancelled {
@@ -284,7 +338,7 @@ struct ArtworkFeedView: View {
   }
 }
 
-struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: View>: View {
+struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: View, Header: View>: View {
   @Environment(SessionStore.self) private var session
   let feed: Source
   let emptyMessage: String
@@ -292,9 +346,27 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   var usesAccount = true
   var fallbackURL: URL?
   var snapshot: FeedModel<Source, Item>.SnapshotReader? = nil
+  let header: () -> Header
   let loadPage: FeedModel<Source, Item>.Loader
   @ViewBuilder let content: ([Item]) -> Content
   @State private var model = FeedModel<Source, Item>()
+
+  init(
+    feed: Source, emptyMessage: String, contentRevision: Int = 0, usesAccount: Bool = true,
+    fallbackURL: URL? = nil, snapshot: FeedModel<Source, Item>.SnapshotReader? = nil,
+    @ViewBuilder header: @escaping () -> Header = { EmptyView() },
+    loadPage: @escaping FeedModel<Source, Item>.Loader, @ViewBuilder content: @escaping ([Item]) -> Content
+  ) {
+    self.feed = feed
+    self.emptyMessage = emptyMessage
+    self.contentRevision = contentRevision
+    self.usesAccount = usesAccount
+    self.fallbackURL = fallbackURL
+    self.snapshot = snapshot
+    self.header = header
+    self.loadPage = loadPage
+    self.content = content
+  }
 
   private struct FeedIdentity: Hashable {
     let feed: Source
@@ -304,7 +376,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
 
   var body: some View {
     ScrollView {
-      VStack(spacing: 18) {
+      VStack(spacing: 12) {
+        header()
         if model.items.isEmpty {
           if model.isLoading {
             ProgressView("加载作品…")
@@ -365,114 +438,6 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     await model.load(
       feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
       usesAccount: usesAccount, using: loadPage)
-  }
-}
-
-struct ArtworkGrid: View {
-  @Environment(\.dynamicTypeSize) private var typeSize
-  @Environment(\.openWorkInSplitPane) private var openWork
-  @Environment(LibraryStore.self) private var library
-  let artworks: [Artwork]
-  var ownBookmarks = false
-  @State private var slideshow: ArtworkSlideshow.Playlist?
-  @State private var batch: BatchWorkList?
-
-  var body: some View {
-    let columns = [
-      GridItem(
-        .adaptive(minimum: typeSize.isAccessibilitySize ? 240 : 128),
-        spacing: 12, alignment: .top)
-    ]
-    LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
-      ForEach(artworks) { artwork in
-        card(for: artwork)
-          .buttonStyle(.plain)
-          .contextMenu {
-            let saved = library.contains(artwork.id)
-            Button {
-              library.toggle(artwork)
-            } label: {
-              Label(saved ? "移出稍后再看" : "稍后再看", systemImage: "clock")
-            }
-            Button {
-              batch = BatchWorkList(artworks: artworks, startingAt: artwork.id, ownBookmarks: ownBookmarks)
-            } label: {
-              Label("批量选择", systemImage: "checkmark.circle")
-            }
-            Menu {
-              Button("从此作品开始") {
-                slideshow = .init(artworks, startingAt: artwork.id, shuffled: false)
-              }
-              Button("随机放映") {
-                slideshow = .init(artworks, startingAt: artwork.id, shuffled: true)
-              }
-            } label: {
-              Label("幻灯片", systemImage: "play.rectangle")
-            }
-            ShareLink(item: artwork.pixivURL)
-          }
-          .accessibilityIdentifier("artwork-\(artwork.id)")
-      }
-    }
-    .fullScreenCover(item: $slideshow) { playlist in
-      ArtworkSlideshow(playlist: playlist)
-    }
-    .sheet(item: $batch) { list in
-      NavigationStack { BatchWorkSelectionView(list: list) }
-    }
-  }
-
-  @ViewBuilder
-  private func card(for artwork: Artwork) -> some View {
-    if let openWork {
-      Button {
-        openWork(.artwork(artwork))
-      } label: {
-        ArtworkCard(artwork: artwork)
-      }
-    } else {
-      NavigationLink(value: ArtworkRoute.artwork(artwork)) { ArtworkCard(artwork: artwork) }
-    }
-  }
-}
-
-private struct ArtworkCard: View {
-  let artwork: Artwork
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Color.clear
-        .aspectRatio(1, contentMode: .fit)
-        .overlay {
-          PixivImage(
-            url: artwork.thumbnail, maxPixels: 480,
-            label: artwork.title, contentMode: .fill)
-        }
-        .clipped()
-        .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 4) {
-        Text(artwork.title)
-          .font(ShaftTheme.title(15, relativeTo: .subheadline))
-          .lineLimit(2)
-        if !artwork.creator.isEmpty {
-          Text(artwork.creator)
-            .font(ShaftTheme.body(12, relativeTo: .caption))
-            .foregroundStyle(ShaftTheme.muted)
-            .lineLimit(1)
-        }
-      }
-      .padding(12)
-      .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .background(ShaftTheme.surface)
-    .clipShape(RoundedRectangle(cornerRadius: 22))
-    .overlay {
-      RoundedRectangle(cornerRadius: 22)
-        .strokeBorder(ShaftTheme.border)
-        .allowsHitTesting(false)
-    }
-    .contentShape(RoundedRectangle(cornerRadius: 22))
-    .accessibilityElement(children: .combine)
   }
 }
 

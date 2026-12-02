@@ -1,0 +1,158 @@
+import SwiftUI
+
+struct RanksCover: View {
+  let open: () -> Void
+
+  var body: some View {
+    Button(action: open) {
+      VStack(alignment: .leading, spacing: 6) {
+        Text("Pixiv").font(.headline)
+        Text("作品排行榜").font(.title.bold())
+        HStack(spacing: 6) {
+          Text("插画与漫画")
+          Image(systemName: "arrow.right").accessibilityHidden(true)
+        }
+        .font(.subheadline.weight(.medium))
+      }
+      .padding(20)
+      .frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
+      .foregroundStyle(.white)
+      .background {
+        GeometryReader { proxy in
+          Image("RankCover").resizable().scaledToFill()
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+            .clipped()
+            .overlay {
+              LinearGradient(
+                stops: [.init(color: Color(red: 0.07, green: 0.12, blue: 0.23).opacity(0.96), location: 0),
+                        .init(color: Color(red: 0.08, green: 0.15, blue: 0.25).opacity(0.78), location: 0.42),
+                        .init(color: .clear, location: 0.88)],
+                startPoint: .leading, endPoint: .trailing)
+            }
+        }
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 20))
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("打开作品排行榜")
+    .accessibilityIdentifier("discover.rankings")
+  }
+}
+
+struct BrowseSectionTitle: View {
+  let title: String
+
+  var body: some View {
+    Text(title).font(.title3.bold())
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityAddTraits(.isHeader)
+  }
+}
+
+struct BrowseTile: View {
+  let title: String
+  let symbol: String
+  var count: Int? = nil
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Image(systemName: symbol).font(.title3.weight(.medium)).foregroundStyle(.tint)
+          .accessibilityHidden(true)
+        Spacer()
+        if let count {
+          Text(count, format: .number).font(.subheadline.monospacedDigit())
+            .foregroundStyle(ShaftTheme.muted)
+        }
+      }
+      Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
+    .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 15))
+    .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(ShaftTheme.border).allowsHitTesting(false) }
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(title)
+    .accessibilityValue(count.map { String($0) } ?? "")
+  }
+}
+
+struct BrowseRow: View {
+  let title: String
+  let symbol: String
+  var detail: String? = nil
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Image(systemName: symbol).font(.body.weight(.medium))
+        .frame(width: 28).foregroundStyle(.tint).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
+        if let detail {
+          Text(detail).font(.subheadline).foregroundStyle(ShaftTheme.muted)
+        }
+      }
+      Spacer(minLength: 6)
+      Image(systemName: "chevron.right").font(.caption.bold())
+        .foregroundStyle(ShaftTheme.muted).accessibilityHidden(true)
+    }
+    .padding(.horizontal, 14).padding(.vertical, 8)
+    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
+  }
+}
+
+struct BrowseLinks<Content: View>: View {
+  @ViewBuilder var content: () -> Content
+
+  var body: some View {
+    VStack(spacing: 0, content: content)
+      .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+      .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(ShaftTheme.border).allowsHitTesting(false) }
+      .buttonStyle(.plain)
+  }
+}
+
+struct BrowseSections<Selection: Hashable>: View {
+  let title: String
+  let values: [Selection]
+  @Binding var selection: Selection
+  let label: (Selection) -> String
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      tabs
+      ScrollView(.horizontal) { tabs }.scrollIndicators(.hidden)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(title)
+  }
+
+  private var tabs: some View {
+    HStack(spacing: 5) {
+      ForEach(values, id: \.self) { value in
+        Button {
+          selection = value
+        } label: {
+          Text(label(value))
+            .font(.subheadline.weight(value == selection ? .bold : .medium))
+            .fixedSize()
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background {
+              if value == selection { Capsule().fill(.tint.opacity(0.13)) }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(value == selection ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+        .accessibilityAddTraits(value == selection ? [.isSelected] : [])
+      }
+    }
+  }
+}

@@ -168,6 +168,12 @@ struct BackupSettingsView: View {
         preferences.appearance = appearance
       }
       if let accent = AppAccent(rawValue: settings.accent) { preferences.accent = accent }
+      if let layout = settings.galleryLayout.flatMap(GalleryLayout.init(rawValue:)) {
+        preferences.galleryLayout = layout
+      }
+      if let columns = settings.galleryColumns, (2...4).contains(columns) {
+        preferences.galleryColumns = columns
+      }
       preferences.tabletTwoPane = settings.tabletTwoPane
       recordHistory = settings.recordHistory
     }

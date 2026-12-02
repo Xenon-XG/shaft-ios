@@ -16,6 +16,14 @@ public struct Artwork: Codable, Hashable, Identifiable, Sendable {
   public let isAI: Bool?
   public internal(set) var tagTranslations: [String: [String]]? = nil
 
+  public internal(set) var coverWidth: Int? = nil
+  public internal(set) var coverHeight: Int? = nil
+  public internal(set) var uncroppedThumbnail: URL? = nil
+
+  public var galleryRatio: Double {
+    GalleryLayout.imageRatio(width: coverWidth ?? pages.first?.width, height: coverHeight ?? pages.first?.height)
+  }
+
   public var pixivURL: URL {
     URL(string: "https://www.pixiv.net/artworks/\(id)")!
   }
@@ -200,7 +208,8 @@ struct AppArtwork: Decodable {
       kind: type.flatMap(ArtworkKind.init(rawValue:)),
       creatorID: user?.id?.value,
       series: series.flatMap { $0.id > 0 && !$0.title.isEmpty ? $0 : nil },
-      isAI: illust_ai_type.map { $0 == 2 }, tagTranslations: AppWorkTag.translations(tags))
+      isAI: illust_ai_type.map { $0 == 2 }, tagTranslations: AppWorkTag.translations(tags),
+      coverWidth: width, coverHeight: height, uncroppedThumbnail: image_urls?.medium?.pixivImage)
   }
 }
 
@@ -233,6 +242,8 @@ struct WebThumbnail: Decodable {
   let pageCount: Int?
   let xRestrict: Int?
   let isMasked: Bool?
+  let width: Int?
+  let height: Int?
 
   var artwork: Artwork? {
     guard let id = id.flatMap(Int64.init), id > 0, let title, !title.isEmpty,
@@ -242,7 +253,8 @@ struct WebThumbnail: Decodable {
       id: id, title: title, creator: userName ?? "", thumbnail: thumbnail,
       pages: [], pageCount: max(1, pageCount ?? 1),
       caption: "", tags: [], isBookmarked: false, kind: ArtworkKind(webType: illustType),
-      creatorID: userId?.value, series: nil, isAI: aiType.map { $0 == 2 })
+      creatorID: userId?.value, series: nil, isAI: aiType.map { $0 == 2 },
+      coverWidth: width, coverHeight: height)
   }
 }
 
@@ -255,6 +267,8 @@ struct WebRanking: Decodable {
     let illust_type: Int?
     let url: URL?
     let illust_page_count: String?
+    let width: Int?
+    let height: Int?
 
     var artwork: Artwork? {
       guard illust_id > 0, let thumbnail = url?.pixivImage else { return nil }
@@ -262,11 +276,11 @@ struct WebRanking: Decodable {
         id: illust_id, title: title, creator: user_name, thumbnail: thumbnail,
         pages: [], pageCount: illust_page_count.flatMap(Int.init) ?? 1,
         caption: "", tags: [], isBookmarked: false, kind: ArtworkKind(webType: illust_type),
-        creatorID: user_id?.value, series: nil, isAI: nil)
+        creatorID: user_id?.value, series: nil, isAI: nil, coverWidth: width, coverHeight: height)
     }
 
     enum CodingKeys: String, CodingKey {
-      case illust_id, title, user_name, user_id, illust_type, url, illust_page_count
+      case illust_id, title, user_name, user_id, illust_type, url, illust_page_count, width, height
     }
 
     init(from decoder: Decoder) throws {
@@ -277,6 +291,8 @@ struct WebRanking: Decodable {
       user_id = try container.decodeIfPresent(WireID.self, forKey: .user_id)
       illust_type = (try? container.decode(WireID.self, forKey: .illust_type))
         .flatMap { Int(exactly: $0.value) }
+      width = (try? container.decode(WireID.self, forKey: .width)).flatMap { Int(exactly: $0.value) }
+      height = (try? container.decode(WireID.self, forKey: .height)).flatMap { Int(exactly: $0.value) }
       url = try container.decodeIfPresent(URL.self, forKey: .url)
       illust_page_count =
         (try? container.decode(String.self, forKey: .illust_page_count))

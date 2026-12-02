@@ -49,6 +49,7 @@ jobs:
           device=$(xcrun simctl list devices available -j | jq -er --arg runtime "$runtime" '
             [.devices[$runtime][]? | select(.name == "iPhone 16") | .udid] | first
           ')
+          echo "PIXSHAFT_SIMULATOR=$device" >> "$GITHUB_ENV"
           echo "Booting iPhone 16 ($device) on iOS $version"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device"
@@ -59,3 +60,24 @@ jobs:
           pid=${launch##*: }
           sleep 5
           ps -p "$pid" -o command= | grep '/PixShaft.app/PixShaft'
+      - name: Test browsing and capture iPhone screens
+        timeout-minutes: 24
+        run: |
+          xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
+            -destination "platform=iOS Simulator,id=$PIXSHAFT_SIMULATOR" \
+            -derivedDataPath "$RUNNER_TEMP/PixShaftSimulator" -parallel-testing-enabled NO \
+            -resultBundlePath "$RUNNER_TEMP/PixShaftUI.xcresult" \
+            -only-testing:PixShaftUITests test
+      - name: Export UI test screenshots
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/PixShaftUI.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/PixShaftUI.xcresult" \
+              --output-path "$RUNNER_TEMP/PixShaftUIReview"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PixShaft-UI-review
+          path: ${{ runner.temp }}/PixShaftUIReview
+          if-no-files-found: warn

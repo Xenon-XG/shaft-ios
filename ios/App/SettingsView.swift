@@ -30,6 +30,7 @@ struct SettingsView: View {
               .tag(accent)
           }
         }
+        NavigationLink("作品布局") { GalleryOptionsView() }
         if UIDevice.current.userInterfaceIdiom == .pad {
           Toggle("横屏双栏浏览", isOn: $preferences.tabletTwoPane)
         }

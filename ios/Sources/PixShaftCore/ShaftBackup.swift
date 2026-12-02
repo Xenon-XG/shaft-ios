@@ -45,7 +45,15 @@ public struct ShaftBackup: Sendable {
     public let tabletTwoPane: Bool
     public let recordHistory: Bool
 
-    public init(appearance: String, accent: String, tabletTwoPane: Bool, recordHistory: Bool) {
+    public let galleryLayout: String?
+    public let galleryColumns: Int?
+
+    public init(
+      appearance: String, accent: String, tabletTwoPane: Bool, recordHistory: Bool,
+      galleryLayout: String? = nil, galleryColumns: Int? = nil
+    ) {
+      self.galleryLayout = galleryLayout
+      self.galleryColumns = galleryColumns
       self.appearance = appearance
       self.accent = accent
       self.tabletTwoPane = tabletTwoPane

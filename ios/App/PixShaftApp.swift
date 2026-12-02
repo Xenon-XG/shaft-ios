@@ -13,6 +13,7 @@ struct PixShaftApp: App {
   @State private var downloads = DownloadStore()
   @State private var plaza = PlazaConnection()
   @State private var synonyms = TagSynonymStore()
+  @State private var selectedTab = AppTab.discover
   @State private var link: PixivWorkLink?
 
   var body: some Scene {
@@ -23,16 +24,21 @@ struct PixShaftApp: App {
         if preferences.locked {
           AppLockScreen()
         } else {
-          TabView {
-            AppNavigation { DiscoverView() }
+          TabView(selection: $selectedTab) {
+            AppNavigation { DiscoverView { selectedTab = .rankings } }
+              .tag(AppTab.discover)
               .tabItem { Label("首页", systemImage: "square.grid.2x2") }
             AppNavigation { RankingsView() }
+              .tag(AppTab.rankings)
               .tabItem { Label("排行", systemImage: "chart.bar.xaxis") }
             AppNavigation { NovelsView() }
+              .tag(AppTab.novels)
               .tabItem { Label("小说", systemImage: "book.closed") }
             AppNavigation { SearchView() }
+              .tag(AppTab.search)
               .tabItem { Label("搜索", systemImage: "magnifyingglass") }
             AppNavigation { LibraryView() }
+              .tag(AppTab.library)
               .tabItem { Label("我的", systemImage: "person.crop.circle") }
           }
           .sheet(item: $link) { target in
@@ -97,6 +103,8 @@ struct PixShaftApp: App {
     }
   }
 }
+
+private enum AppTab: Hashable { case discover, rankings, novels, search, library }
 
 enum ArtworkRoute: Hashable {
   case artwork(Artwork)

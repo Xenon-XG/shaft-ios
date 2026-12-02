@@ -269,7 +269,7 @@ struct PixivSearchBar: ViewModifier {
     let query = Query(
       word: text.trimmingCharacters(in: .whitespacesAndNewlines), session: session.revision)
     content
-      .searchable(text: $text, isPresented: $searchPresented, prompt: Text(prompt))
+      .searchable(text: $text, isPresented: $searchPresented, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
       .searchSuggestions {
         if query == matchedRequest {
           ForEach(results.prefix(8)) { item in

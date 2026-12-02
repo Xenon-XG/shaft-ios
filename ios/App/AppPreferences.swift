@@ -76,6 +76,13 @@ final class AppPreferences {
     }
   }
 
+  var galleryLayout: GalleryLayout {
+    didSet { UserDefaults.standard.set(galleryLayout.rawValue, forKey: Keys.galleryLayout) }
+  }
+  var galleryColumns: Int {
+    didSet { UserDefaults.standard.set(galleryColumns, forKey: Keys.galleryColumns) }
+  }
+
   var tabletTwoPane: Bool {
     didSet { UserDefaults.standard.set(tabletTwoPane, forKey: Keys.tabletTwoPane) }
   }
@@ -106,6 +113,8 @@ final class AppPreferences {
     static let accent = "appAccent.v1"
     static let filter = "contentFilter.v1"
     static let lock = "appLock.v1"
+    static let galleryLayout = "galleryLayout.v1"
+    static let galleryColumns = "galleryColumns.v1"
     static let tabletTwoPane = "tabletTwoPane.v1"
     static let imageSource = "networkImageSource.v1"
     static let imageProxy = "networkImageProxy.v1"
@@ -120,6 +129,8 @@ final class AppPreferences {
       defaults.data(forKey: Keys.filter).flatMap {
         try? JSONDecoder().decode(ContentFilter.self, from: $0)
       } ?? ContentFilter()
+    galleryLayout = defaults.string(forKey: Keys.galleryLayout).flatMap(GalleryLayout.init(rawValue:)) ?? .masonry
+    galleryColumns = min(4, max(2, defaults.integer(forKey: Keys.galleryColumns)))
     tabletTwoPane = defaults.bool(forKey: Keys.tabletTwoPane)
     imageSource =
       defaults.string(forKey: Keys.imageSource).flatMap(AppImageSource.init(rawValue:)) ?? .official

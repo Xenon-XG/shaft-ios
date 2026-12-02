@@ -4,78 +4,67 @@ import SwiftUI
 struct LibraryView: View {
   @Environment(SessionStore.self) private var session
   @Environment(LibraryStore.self) private var library
+  @Environment(DownloadStore.self) private var downloads
+  @Environment(NovelLibraryStore.self) private var books
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var confirmSignOut = false
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 24) {
+      VStack(alignment: .leading, spacing: 18) {
         account
-        NavigationLink {
-          NovelShelfView()
-        } label: {
-          Label("本地书库", systemImage: "books.vertical")
-            .frame(minHeight: 48)
-        }
-        NavigationLink {
-          DownloadsView()
-        } label: {
-          Label("下载", systemImage: "arrow.down.circle")
-            .frame(minHeight: 48)
-        }
-        NavigationLink {
-          BrowsingHistoryView()
-        } label: {
-          Label("浏览记录", systemImage: "clock.arrow.circlepath")
-            .frame(minHeight: 48)
-        }
-        NavigationLink {
-          ReadingStatisticsView()
-        } label: {
-          Label("阅读统计", systemImage: "chart.bar")
-            .frame(minHeight: 48)
-        }
-        NavigationLink {
-          ShaftPlazaView()
-        } label: {
-          Label("Shaft 广场", systemImage: "bubble.left.and.bubble.right")
-            .frame(minHeight: 48)
-        }
-        NavigationLink {
-          PinnedContentView()
-        } label: {
-          Label("我置顶的内容", systemImage: "pin")
-            .frame(minHeight: 48)
-        }
-        Text("稍后再看")
-          .font(ShaftTheme.title(22, relativeTo: .title2))
-          .accessibilityAddTraits(.isHeader)
-        if library.artworks.isEmpty {
-          ShaftStatus(
-            title: "还没有保存的作品", icon: "clock",
-            message: "长按作品卡片，或在详情页点按「稍后再看」。")
-        } else {
-          NavigationLink {
-            BatchWorkSelectionView(list: BatchWorkList(artworks: library.artworks))
-          } label: {
-            Label("批量下载", systemImage: "square.and.arrow.down.on.square")
-              .frame(minHeight: 48)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 225 : 135), spacing: 10)], spacing: 10) {
+          NavigationLink { NovelShelfView() } label: {
+            BrowseTile(title: "本地书库", symbol: "books.vertical", count: books.entries.count)
           }
+          .accessibilityIdentifier("library.books")
+          NavigationLink { DownloadsView() } label: {
+            BrowseTile(title: "下载", symbol: "arrow.down.circle", count: downloads.downloads.count)
+          }
+          .accessibilityIdentifier("library.downloads")
+          NavigationLink { BrowsingHistoryView() } label: {
+            BrowseTile(title: "浏览记录", symbol: "clock.arrow.circlepath")
+          }
+          .accessibilityIdentifier("library.history")
+          NavigationLink { PinnedContentView() } label: {
+            BrowseTile(title: "我置顶的内容", symbol: "pin")
+          }
+        }
+        .buttonStyle(.plain)
+        HStack {
+          BrowseSectionTitle(title: "稍后再看")
+          if !library.artworks.isEmpty {
+            NavigationLink {
+              BatchWorkSelectionView(list: BatchWorkList(artworks: library.artworks))
+            } label: {
+              Text("批量下载").font(.subheadline).fixedSize().frame(minHeight: 44)
+            }
+          }
+        }
+        if library.artworks.isEmpty {
+          Label("长按作品卡片即可存到这里。", systemImage: "clock")
+            .font(.subheadline).foregroundStyle(ShaftTheme.muted)
+        } else {
           ArtworkGrid(artworks: library.artworks)
         }
+        BrowseSectionTitle(title: "更多")
+        BrowseLinks {
+          NavigationLink { ReadingStatisticsView() } label: {
+            BrowseRow(title: "阅读统计", symbol: "chart.bar")
+          }
+          Divider().padding(.leading, 54)
+          NavigationLink { ShaftPlazaView() } label: {
+            BrowseRow(title: "Shaft 广场", symbol: "bubble.left.and.bubble.right")
+          }
+        }
       }
-      .padding(20)
-      .frame(maxWidth: 720, alignment: .leading)
-      .frame(maxWidth: .infinity)
+      .padding(20).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
     }
     .background(ShaftTheme.background)
     .navigationTitle("我的")
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        NavigationLink {
-          SettingsView()
-        } label: {
-          Label("设置", systemImage: "gearshape")
-        }
+        NavigationLink { SettingsView() } label: { Label("设置", systemImage: "gearshape") }
       }
     }
     .confirmationDialog("退出 Pixiv 登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
@@ -86,85 +75,58 @@ struct LibraryView: View {
   }
 
   private var account: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Label(accountName, systemImage: "person.crop.circle")
-        .font(ShaftTheme.title(19, relativeTo: .headline))
-      if !session.accounts.isEmpty {
-        NavigationLink {
-          AccountsView()
-        } label: {
-          Label("账号管理", systemImage: "person.2.crop.square.stack")
-            .frame(minHeight: 48)
-        }
+    VStack(alignment: .leading, spacing: 10) {
+      ViewThatFits(in: .horizontal) {
+        HStack { identity; Spacer(minLength: 12); accountAction }
+        VStack(alignment: .leading, spacing: 2) { identity; accountAction }
       }
       if let user = session.user {
-        NavigationLink {
-          BookmarksView(userID: user.id)
-        } label: {
-          Label("Pixiv 收藏", systemImage: "bookmark")
-            .frame(minHeight: 48)
-        }
-        NavigationLink {
-          NovelMarkersView()
-        } label: {
-          Label("Pixiv 小说书签", systemImage: "bookmark.circle")
-            .frame(minHeight: 48)
-        }
-        NavigationLink {
-          WatchlistView()
-        } label: {
-          Label("追更", systemImage: "bell")
-            .frame(minHeight: 48)
-        }
-        NavigationLink {
-          FollowingWorksView()
-        } label: {
-          Label("关注动态", systemImage: "person.2")
-            .frame(minHeight: 48)
-        }
-        NavigationLink {
-          NotificationsView()
-        } label: {
-          Label("通知与公告", systemImage: "bell.badge")
-            .frame(minHeight: 48)
-        }
-        NavigationLink {
-          PendingChangesView()
-        } label: {
-          Label(
-            session.pendingChanges.isEmpty
-              ? "收藏与关注同步" : "收藏与关注同步（\(session.pendingChanges.count)）",
-            systemImage: "arrow.triangle.2.circlepath"
-          )
-          .frame(minHeight: 48)
-        }
-        Button("退出登录", role: .destructive) { confirmSignOut = true }
-          .frame(minHeight: 48)
-          .disabled(session.signingIn)
-      } else if session.signingIn {
-        ProgressView("正在登录…")
-      } else if session.canSignIn {
-        Button("登录 Pixiv") {
-          Task { await session.signIn() }
-        }
-        .buttonStyle(ShaftPrimaryButton())
-      } else {
-        NavigationLink {
-          PixivLoginSettingsView()
-        } label: {
-          Label("配置 Pixiv 登录", systemImage: "person.crop.circle.badge.plus")
-            .frame(minHeight: 48)
+        DisclosureGroup("账号与关注") {
+          VStack(alignment: .leading, spacing: 0) {
+            NavigationLink { BookmarksView(userID: user.id) } label: { BrowseRow(title: "Pixiv 收藏", symbol: "bookmark") }
+            NavigationLink { NovelMarkersView() } label: { BrowseRow(title: "Pixiv 小说书签", symbol: "bookmark.circle") }
+            NavigationLink { WatchlistView() } label: { BrowseRow(title: "追更", symbol: "bell") }
+            NavigationLink { FollowingWorksView() } label: { BrowseRow(title: "关注动态", symbol: "person.2") }
+            NavigationLink { NotificationsView() } label: { BrowseRow(title: "通知与公告", symbol: "bell.badge") }
+            NavigationLink { PendingChangesView() } label: {
+              BrowseRow(title: "收藏与关注同步", symbol: "arrow.triangle.2.circlepath",
+                        detail: session.pendingChanges.isEmpty ? nil : "待同步 \(session.pendingChanges.count) 项")
+            }
+            Button("退出登录", role: .destructive) { confirmSignOut = true }
+              .frame(minHeight: 44).disabled(session.signingIn)
+          }
+          .buttonStyle(.plain)
         }
       }
       if let error = session.errorMessage {
-        Text(error)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
+        Text(error).font(.subheadline).foregroundStyle(.secondary)
       }
     }
-    .padding(18)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 22))
+    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+    .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+  }
+
+  private var identity: some View {
+    HStack(spacing: 10) {
+      Image(systemName: session.user == nil ? "person" : "person.fill")
+        .font(.headline).foregroundStyle(.tint)
+        .frame(width: 42, height: 42).background(.tint.opacity(0.11), in: Circle())
+        .accessibilityHidden(true)
+      Text(accountName).font(.headline)
+    }
+  }
+
+  @ViewBuilder
+  private var accountAction: some View {
+    if !session.accounts.isEmpty {
+      NavigationLink("账号管理") { AccountsView() }.frame(minHeight: 44)
+    } else if session.signingIn {
+      ProgressView("正在登录…")
+    } else if session.canSignIn {
+      Button("登录 Pixiv") { Task { await session.signIn() } }.frame(minHeight: 44)
+    } else {
+      NavigationLink("配置登录") { PixivLoginSettingsView() }.frame(minHeight: 44)
+    }
   }
 
   private var accountName: String {
