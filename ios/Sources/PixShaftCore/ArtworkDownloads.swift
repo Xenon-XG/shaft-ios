@@ -26,12 +26,19 @@ public struct ArtworkDownload: Codable, Identifiable, Sendable {
   public let title: String
   public let creator: String
   public let caption: String?
-  let originals: [URL]
+  public let originals: [URL]
   public fileprivate(set) var status: Status
   public fileprivate(set) var completedPages: Int
   public fileprivate(set) var failure: String?
 
   public var pageCount: Int { originals.count }
+  public func pages(supplementing known: [ArtworkPage], expectedCount: Int) -> [ArtworkPage] {
+    guard expectedCount == originals.count, known.count < expectedCount else { return known }
+    let remaining = originals.dropFirst(known.count).map {
+      ArtworkPage(image: $0, original: $0, width: nil, height: nil)
+    }
+    return known + remaining
+  }
 
   public init(artwork: Artwork, pages: [ArtworkPage]) throws {
     let originals = pages.compactMap(\.original)

@@ -5,6 +5,8 @@ import sys
 from shutil import copyfile
 from pathlib import Path
 
+ARTWORK_ID = 7_000_000_000_001
+
 container = Path(sys.argv[1])
 book = container / "Library/Application Support/PixShaft/Novels/ui-reading-test"
 book.mkdir(parents=True, exist_ok=True)
@@ -16,33 +18,37 @@ book.mkdir(parents=True, exist_ok=True)
     "imageURLs": {}
 }, ensure_ascii=False), encoding="utf-8")
 
-# Local download of the same open-access print used by the app's ranking cover.
+# The two local pages show the app's open-access ranking cover and a crop of its wave.
 downloads = book.parent.parent / "Downloads"
-artwork = downloads / "70001"
+artwork = downloads / str(ARTWORK_ID)
 artwork.mkdir(parents=True, exist_ok=False)
-asset = Path(__file__).resolve().parents[1] / "App/Assets.xcassets/RankCover.imageset/cover.jpg"
-copyfile(asset, artwork / "pixiv-70001-p1.jpg")
+fixtures = Path(__file__).resolve().parent
+asset = fixtures.parent / "App/Assets.xcassets/RankCover.imageset/cover.jpg"
+copyfile(asset, artwork / f"pixiv-{ARTWORK_ID}-p1.jpg")
+copyfile(fixtures / "Fixtures/wave-detail.jpg", artwork / f"pixiv-{ARTWORK_ID}-p2.jpg")
+originals = [
+    "https://i.pximg.net/img-original/test-fixture.jpg",
+    "https://i.pximg.net/img-original/test-fixture-detail.jpg",
+]
 queue = downloads / "queue.json"
 records = json.loads(queue.read_text(encoding="utf-8")) if queue.exists() else []
-if any(record["id"] == 70001 for record in records):
+if any(record["id"] == ARTWORK_ID for record in records):
     raise SystemExit("The test artwork ID is already in this download queue")
 records.append({
-    "id": 70001, "title": "神奈川冲浪里", "creator": "葛饰北斋", "status": "complete",
-    "completedPages": 1, "originals": ["https://i.pximg.net/img-original/test-fixture.jpg"]
+    "id": ARTWORK_ID, "title": "神奈川冲浪里", "creator": "葛饰北斋", "status": "complete",
+    "completedPages": len(originals), "originals": originals
 })
 queue.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
 
-# Open the offline print through the ordinary read-later gallery as a guest.
+# Saved gallery cards can have a page count and cover before any page details are loaded.
 preferences = container / "Library/Preferences/org.pixshaft.ios.plist"
 preferences.parent.mkdir(parents=True, exist_ok=True)
 domain = plistlib.loads(preferences.read_bytes()) if preferences.exists() else {}
 saved = json.loads(domain.get("readLater.v1", b"[]"))
-original = records[-1]["originals"][0]
 saved.append({
-    "id": 70001, "title": "神奈川冲浪里", "creator": "葛饰北斋", "kind": "illust",
-    "thumbnail": original, "pageCount": 1, "caption": "", "tags": ["浮世绘"],
-    "isBookmarked": False,
-    "pages": [{"image": original, "original": original, "width": 600, "height": 403}]
+    "id": ARTWORK_ID, "title": "神奈川冲浪里", "creator": "葛饰北斋", "kind": "illust",
+    "thumbnail": originals[0], "pageCount": len(originals), "caption": "", "tags": ["浮世绘"],
+    "coverWidth": 600, "coverHeight": 403, "isBookmarked": False, "pages": []
 })
 domain["readLater.v1"] = json.dumps(saved, ensure_ascii=False).encode("utf-8")
 preferences.write_bytes(plistlib.dumps(domain, fmt=plistlib.FMT_BINARY))

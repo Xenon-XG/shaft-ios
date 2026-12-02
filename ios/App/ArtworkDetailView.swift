@@ -50,7 +50,7 @@ struct ArtworkDetailView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
-        if let item = artwork ?? initial {
+        if let item = displayedArtwork {
           gallery(item)
           header(item)
           actionBar(item)
@@ -59,12 +59,20 @@ struct ArtworkDetailView: View {
           ProgressView("加载作品…")
             .frame(maxWidth: .infinity, minHeight: 300)
         }
-        if let error {
+        if error != nil, localPages.artworkID == id, !visiblePages.isEmpty {
+          HStack {
+            Label("正在显示已下载的作品", systemImage: "checkmark.circle")
+              .font(.footnote).foregroundStyle(.secondary)
+            Spacer()
+            Button("刷新作品信息", systemImage: "arrow.clockwise") { retry += 1 }
+              .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+          }
+        } else if let error {
           ShaftStatus(
             title: "无法加载完整作品", icon: "wifi.exclamationmark",
             message: error
           ) { retry += 1 }
-          if artwork == nil, initial == nil, id > 0,
+          if displayedArtwork == nil, id > 0,
             let website = URL(string: "https://www.pixiv.net/artworks/\(id)")
           {
             Link(destination: website) {
@@ -82,7 +90,7 @@ struct ArtworkDetailView: View {
     .navigationTitle("作品")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      if let item = artwork ?? initial {
+      if let item = displayedArtwork {
         ToolbarItem(placement: .topBarTrailing) {
           ShareLink(item: item.pixivURL) {
             Label("分享作品", systemImage: "square.and.arrow.up")
@@ -134,8 +142,15 @@ struct ArtworkDetailView: View {
     .task(id: LoadKey(artwork: id, session: session.revision, retry: retry)) { await load() }
   }
 
+  private var displayedArtwork: Artwork? {
+    artwork ?? initial ?? library.artworks.first { $0.id == id }
+  }
+
   private var visiblePages: [ArtworkPage] {
-    pages.isEmpty ? ((artwork ?? initial)?.pages ?? []) : pages
+    if !pages.isEmpty { return pages }
+    guard let item = displayedArtwork else { return [] }
+    guard let download = localPages.download, download.id == item.id else { return item.pages }
+    return download.pages(supplementing: item.pages, expectedCount: item.pageCount)
   }
 
   private func header(_ item: Artwork) -> some View {
@@ -270,12 +285,12 @@ struct ArtworkDetailView: View {
       VStack(alignment: .leading, spacing: 8) {
         Button { openPage(index, for: item) } label: {
           Color.clear
-            .aspectRatio(max(0.85, ratio(page)), contentMode: .fit)
+            .aspectRatio(max(0.85, ratio(page, cover: index == 0 ? item : nil)), contentMode: .fit)
             .frame(maxHeight: 460)
             .frame(maxWidth: .infinity)
             .overlay {
               PixivImage(url: page.image, maxPixels: 1600, label: item.title,
-                         localFile: localPages.file(for: item.id, at: index))
+                         localFile: localPages.file(for: item.id, at: index, original: page.original))
             }
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .overlay(alignment: .bottomTrailing) {
@@ -302,7 +317,7 @@ struct ArtworkDetailView: View {
                   Button { previewPage = number } label: {
                     PixivImage(url: available[number].image, maxPixels: 180,
                                label: "", contentMode: .fill, cacheThumbnail: true,
-                               localFile: localPages.file(for: item.id, at: number))
+                               localFile: localPages.file(for: item.id, at: number, original: available[number].original))
                       .frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 9))
                       .overlay {
                         if number == index {
@@ -392,8 +407,9 @@ struct ArtworkDetailView: View {
     }
   }
 
-  private func ratio(_ page: ArtworkPage) -> CGFloat {
-    guard let width = page.width, let height = page.height, width > 0, height > 0
+  private func ratio(_ page: ArtworkPage, cover: Artwork?) -> CGFloat {
+    guard let width = page.width ?? cover?.coverWidth, let height = page.height ?? cover?.coverHeight,
+      width > 0, height > 0
     else { return 0.8 }
     return min(3, max(0.36, CGFloat(width) / CGFloat(height)))
   }
@@ -450,11 +466,13 @@ struct ArtworkDetailView: View {
 }
 
 private struct DownloadedPageFiles {
-  var artworkID: Int64?
+  var download: ArtworkDownload?
   var files: [URL] = []
+  var artworkID: Int64? { download?.id }
 
-  func file(for id: Int64, at page: Int) -> URL? {
-    guard id == artworkID, files.indices.contains(page) else { return nil }
+  func file(for id: Int64, at page: Int, original: URL?) -> URL? {
+    guard let download, id == download.id, files.indices.contains(page) else { return nil }
+    if let original, download.originals[page] != original { return nil }
     return files[page]
   }
 }
@@ -468,9 +486,13 @@ private struct LoadDownloadedPages: ViewModifier {
     let completed = downloads.downloads.first { $0.id == artworkID && $0.status == .complete }
     content.task(id: completed?.id) {
       guard let completed else { pages = DownloadedPageFiles(); return }
-      let files = (try? await downloads.files(for: completed.id)) ?? []
+      let files = try? await downloads.files(for: completed.id)
       guard !Task.isCancelled else { return }
-      pages = DownloadedPageFiles(artworkID: completed.id, files: files)
+      if let files, files.count == completed.pageCount {
+        pages = DownloadedPageFiles(download: completed, files: files)
+      } else {
+        pages = DownloadedPageFiles()
+      }
     }
   }
 }
@@ -591,7 +613,7 @@ private struct ArtworkViewer: View {
       switch tool {
       case .wallpaper(let url, let page): WallpaperView(artworkID: artworkID, pageIndex: page, url: url)
       case .editor(let url, let filename):
-        ArtworkEditorView(url: url, filename: filename, localFile: localPages.file(for: artworkID, at: selection))
+        ArtworkEditorView(url: url, filename: filename, localFile: localFile(at: selection))
       case .reverseSearch(let url): ReverseArtworkSearchView(url: url)
       case .upscale(let url, let filename): ArtworkUpscaleView(url: url, filename: filename)
       case .translate(let index):
@@ -792,6 +814,8 @@ private struct ArtworkViewer: View {
       .frame(minHeight: 44)
     }
     .buttonStyle(.plain)
+    .accessibilityAddTraits(selection == index ? [.isSelected] : [])
+    .accessibilityIdentifier("viewer.page.\(index)")
   }
 
   @ViewBuilder
@@ -799,7 +823,7 @@ private struct ArtworkViewer: View {
     let image = PixivImage(
       url: displayURL(page, at: index), maxPixels: zoom ? 3_200 : 2_000,
       label: "第 \(index + 1) 页", showsRetry: true, allowsZoom: zoom,
-      localFile: localPages.file(for: artworkID, at: index))
+      localFile: localFile(at: index))
     if isManga && mangaNightMode { image.colorInvert() } else { image }
   }
 
@@ -807,7 +831,7 @@ private struct ArtworkViewer: View {
     let index = selection
     let page = pages[index]
     return Menu {
-      if page.original != nil, localPages.file(for: artworkID, at: index) == nil {
+      if page.original != nil, localFile(at: index) == nil {
         Button(showingOriginals.contains(index) ? "显示预览图" : "显示原图", systemImage: "photo") {
           if !showingOriginals.insert(index).inserted { showingOriginals.remove(index) }
         }
@@ -835,6 +859,11 @@ private struct ArtworkViewer: View {
   private func displayURL(_ page: ArtworkPage, at index: Int) -> URL {
     if showingOriginals.contains(index), let original = page.original { return original }
     return page.image
+  }
+
+  private func localFile(at index: Int) -> URL? {
+    guard pages.indices.contains(index) else { return nil }
+    return localPages.file(for: artworkID, at: index, original: pages[index].original)
   }
 
   @ViewBuilder
@@ -892,22 +921,25 @@ private struct ArtworkViewer: View {
   private func startExport(_ original: URL, page: Int) {
     guard download == nil else { return }
     let sourceArtwork = artworkID
-    let local = localPages.file(for: sourceArtwork, at: page)
+    let local = localFile(at: page)
     download = Task {
       defer { download = nil }
       do {
         let data: Data
+        let fileURL: URL
         if let local, let saved = await Task.detached(priority: .userInitiated, operation: {
           try? Data(contentsOf: local, options: .mappedIfSafe)
         }).value {
           data = saved
+          fileURL = local
         } else {
           data = try await session.client.image(at: original, route: preferences.imageRoute)
+          fileURL = original
         }
         try Task.checkCancellation()
         export = OriginalExport(
           document: BinaryExportFile(data: data),
-          type: UTType(filenameExtension: original.pathExtension) ?? .data,
+          type: UTType(filenameExtension: fileURL.pathExtension) ?? .data,
           filename: "pixiv-\(sourceArtwork)-p\(page + 1)")
         isExporting = true
       } catch {

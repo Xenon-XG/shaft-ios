@@ -117,6 +117,21 @@ import ZIPFoundation
   }
 }
 
+@Test func downloadedOriginalsSupplementMissingPagesInOriginalOrder() throws {
+  let artwork = try artworkForDownload()
+  let download = try downloadPlan()
+  let offline = download.pages(supplementing: [], expectedCount: 2)
+  #expect(offline.map(\.image) == download.originals)
+  #expect(offline.compactMap(\.original) == download.originals)
+
+  let first = try #require(artwork.pages.first)
+  let preview = ArtworkPage(image: first.image, original: first.original, width: 600, height: 403)
+  let second = try #require(offline.last)
+  #expect(download.pages(supplementing: [preview], expectedCount: 2) == [preview, second])
+  #expect(download.pages(supplementing: artwork.pages, expectedCount: 2) == artwork.pages)
+  #expect(download.pages(supplementing: [preview], expectedCount: 3) == [preview])
+}
+
 private let testImage = Data([0xFF, 0xD8, 0xFF, 0xD9])
 
 private func downloadPlan() throws -> ArtworkDownload {

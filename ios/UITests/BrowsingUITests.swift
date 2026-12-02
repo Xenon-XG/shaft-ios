@@ -1,6 +1,8 @@
 import XCTest
 
 final class BrowsingUITests: XCTestCase {
+  private let offlineArtworkID: Int64 = 7_000_000_000_001
+
   override func setUpWithError() throws {
     continueAfterFailure = false
   }
@@ -99,7 +101,7 @@ final class BrowsingUITests: XCTestCase {
     let saved = app.buttons["library.savedWorks"]
     XCTAssertTrue(saved.waitForExistence(timeout: 8))
     saved.tap()
-    let artwork = app.buttons["artwork-70001"]
+    let artwork = app.buttons["artwork-\(offlineArtworkID)"]
     if !artwork.waitForExistence(timeout: 5) {
       if ProcessInfo.processInfo.environment["EXPECT_LOCAL_BOOK"] == "1" {
         XCTFail("Missing prepared read-later artwork")
@@ -113,25 +115,44 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(preview.waitForExistence(timeout: 8))
     let later = app.buttons["artwork.later"]
     XCTAssertEqual(later.value as? String, "已加入")
+    let firstThumbnail = app.buttons["artwork.thumbnail.0"]
+    let secondThumbnail = app.buttons["artwork.thumbnail.1"]
+    XCTAssertTrue(firstThumbnail.waitForExistence(timeout: 8))
+    XCTAssertTrue(firstThumbnail.isSelected)
     capture("09-artwork", app)
+    secondThumbnail.tap()
+    XCTAssertTrue(secondThumbnail.isSelected)
+    XCTAssertEqual(preview.label, "打开第 2 页大图")
     preview.tap()
+    let directory = app.buttons["viewer.pages"]
+    XCTAssertTrue(directory.waitForExistence(timeout: 8))
+    XCTAssertEqual(directory.value as? String, "第 2 页，共 2 页")
     let tools = app.buttons["viewer.tools"]
     XCTAssertTrue(tools.waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["viewer.export"].isHittable)
     capture("10-artwork-viewer", app)
+    directory.tap()
+    XCTAssertTrue(app.navigationBars["跳转到页码"].waitForExistence(timeout: 8))
+    app.buttons["viewer.page.0"].tap()
+    XCTAssertTrue(directory.waitForExistence(timeout: 8))
+    XCTAssertEqual(directory.value as? String, "第 1 页，共 2 页")
     tools.tap()
     app.buttons["制作壁纸"].tap()
     let wallpaper = app.navigationBars["制作壁纸"]
     XCTAssertTrue(wallpaper.waitForExistence(timeout: 8))
     wallpaper.buttons["关闭"].tap()
     app.buttons["viewer.close"].tap()
+    XCTAssertTrue(firstThumbnail.waitForExistence(timeout: 8))
+    XCTAssertTrue(firstThumbnail.isSelected)
+    XCTAssertEqual(preview.label, "打开第 1 页大图")
     app.buttons["artwork.download"].tap()
     XCTAssertTrue(app.navigationBars["下载"].waitForExistence(timeout: 8))
-    app.buttons["download.preview.70001"].tap()
+    let downloadPreview = app.buttons["download.preview.\(offlineArtworkID)"]
+    downloadPreview.tap()
     let close = app.buttons["download.preview.close"]
     XCTAssertTrue(close.waitForExistence(timeout: 8))
     close.tap()
-    XCTAssertTrue(app.buttons["download.preview.70001"].waitForExistence(timeout: 8))
+    XCTAssertTrue(downloadPreview.waitForExistence(timeout: 8))
   }
 
   @MainActor
@@ -182,7 +203,7 @@ final class BrowsingUITests: XCTestCase {
     let app = launch()
     app.tabBars.buttons["我的"].tap()
     app.buttons["library.downloads"].tap()
-    let wallpaper = app.buttons["download.wallpaper.70001"]
+    let wallpaper = app.buttons["download.wallpaper.\(offlineArtworkID)"]
     if !wallpaper.waitForExistence(timeout: 6) {
       if ProcessInfo.processInfo.environment["EXPECT_LOCAL_BOOK"] == "1" {
         XCTFail("Missing prepared simulator artwork")
