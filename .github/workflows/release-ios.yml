@@ -1,0 +1,97 @@
+name: Release iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful iOS workflow run ID from main
+        required: true
+        type: string
+      tag:
+        description: Release tag, for example v0.1.0-beta.1
+        required: true
+        type: string
+      notes:
+        description: Release notes in Markdown
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: ios-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN: ${{ inputs.build_run }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_NOTES: ${{ inputs.notes }}
+    steps:
+      - name: Verify the iOS workflow
+        shell: bash
+        run: |
+          [[ "$BUILD_RUN" =~ ^[1-9][0-9]*$ ]]
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.[1-9][0-9]*)?$ ]]
+          workflow_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml" --jq .id)
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" | jq -er --argjson id "$workflow_id" '
+            select(.workflow_id == $id and .event == "push" and .head_branch == "main" and .conclusion == "success")
+            | .head_sha
+          ')
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          printf 'BUILD_COMMIT=%s\n' "$commit" >> "$GITHUB_ENV"
+
+      - name: Package and verify the downloads
+        shell: bash
+        run: |
+          build="$RUNNER_TEMP/ios-build"
+          release="$RUNNER_TEMP/ios-release"
+          work="$RUNNER_TEMP/ios-payload"
+          mkdir -p "$build" "$release" "$work/Payload"
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name PixShaft-iOS-builds --dir "$build"
+          device="$build/PixShaft-device-unsigned.app.zip"
+          simulator="$build/PixShaft-simulator.app.zip"
+          unzip -tq "$device"
+          unzip -tq "$simulator"
+          unzip -q "$device" 'PixShaft.app/*' -d "$work/Payload"
+          version=${RELEASE_TAG#v}
+          python3 - "$work/Payload/PixShaft.app/Info.plist" "$simulator" "${version%%-*}" <<'PY'
+          import plistlib
+          import sys
+          from zipfile import ZipFile
+
+          with open(sys.argv[1], "rb") as file:
+              device = plistlib.load(file)
+          with ZipFile(sys.argv[2]) as archive:
+              simulator = plistlib.loads(archive.read("PixShaft.app/Info.plist"))
+          for app, platform in ((device, "iPhoneOS"), (simulator, "iPhoneSimulator")):
+              if app["CFBundleIdentifier"] != "org.pixshaft.ios" or platform not in app["CFBundleSupportedPlatforms"]:
+                  raise SystemExit(f"Unexpected bundle or platform: {platform}")
+              if app["CFBundleShortVersionString"] != sys.argv[3]:
+                  raise SystemExit(f"Release tag does not match {platform} bundle version")
+          PY
+          ipa="$release/PixShaft-$version-iOS-unsigned.ipa"
+          test -x "$work/Payload/PixShaft.app/PixShaft"
+          (cd "$work" && zip -qyr "$ipa" Payload)
+          unzip -tq "$ipa"
+          cp "$simulator" "$release/PixShaft-$version-Simulator.zip"
+          (cd "$release" && sha256sum ./*)
+
+      - name: Publish the GitHub release
+        shell: bash
+        run: |
+          notes="$RUNNER_TEMP/ios-release-notes.md"
+          printf '%s\n' "$RELEASE_NOTES" > "$notes"
+          options=()
+          if [[ "$RELEASE_TAG" == *-beta.* ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/ios-release/"* \
+            --repo "$GITHUB_REPOSITORY" --target "$BUILD_COMMIT" \
+            --title "PixShaft iOS ${RELEASE_TAG#v}" --notes-file "$notes" "${options[@]}"
