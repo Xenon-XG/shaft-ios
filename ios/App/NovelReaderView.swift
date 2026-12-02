@@ -718,6 +718,9 @@ struct NovelReaderView: View {
       try Task.checkCancellation()
       guard session.revision == revision else { return }
       guard !parsed.isEmpty else { throw PixivError.unexpectedResponse }
+      if UserDefaults.standard.object(forKey: "recordBrowsingHistory.v1") as? Bool ?? true {
+        library.recordOpening(source.key)
+      }
       document = loaded
       blocks = parsed
       if session.user != nil { serverPage = loaded.markerPage ?? startingServerPage }

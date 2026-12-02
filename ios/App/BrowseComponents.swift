@@ -156,3 +156,20 @@ struct BrowseSections<Selection: Hashable>: View {
     }
   }
 }
+
+struct PixivSignInAction: View {
+  @Environment(SessionStore.self) private var session
+
+  var body: some View {
+    if session.signingIn {
+      ProgressView("正在登录…")
+    } else if session.canSignIn {
+      Button("登录 Pixiv") { Task { await session.signIn() } }
+        .buttonStyle(ShaftPrimaryButton())
+    } else {
+      NavigationLink { PixivLoginSettingsView() } label: { Text("配置 Pixiv 登录") }
+        .buttonStyle(ShaftPrimaryButton())
+    }
+    if let error = session.errorMessage { Text(error).font(.footnote).foregroundStyle(.secondary) }
+  }
+}

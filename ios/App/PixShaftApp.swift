@@ -54,7 +54,12 @@ struct PixShaftApp: App {
         }
       }
       .onOpenURL { url in
-        if let target = PixivWorkLink(url: url) { link = target }
+        if let target = PixivWorkLink(url: url) {
+          link = target
+        } else if let source = WidgetArtworkSource(browseURL: url) {
+          link = nil
+          selectedTab = source == .rankings ? .rankings : .discover
+        }
       }
       .tint(preferences.accent.color(in: preferences.appearance.scheme ?? systemScheme))
       .preferredColorScheme(preferences.appearance.scheme)

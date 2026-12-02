@@ -29,10 +29,7 @@ struct DiscoverView: View {
           VStack(alignment: .leading, spacing: 16) {
             header
             ShaftStatus(title: "登录后浏览最新投稿", icon: "person.crop.circle")
-            NavigationLink { PixivLoginSettingsView() } label: {
-              BrowseRow(title: "Pixiv 登录配置", symbol: "person.badge.key")
-            }
-            .buttonStyle(.plain)
+            PixivSignInAction().frame(maxWidth: .infinity)
           }
           .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 720)
           .frame(maxWidth: .infinity)

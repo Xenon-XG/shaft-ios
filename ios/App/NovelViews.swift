@@ -13,6 +13,8 @@ enum NovelRoute: Hashable {
 struct NovelsView: View {
   @Environment(SessionStore.self) private var session
   @Environment(SearchLibrary.self) private var history
+  @Environment(NovelLibraryStore.self) private var books
+  @AppStorage("recordBrowsingHistory.v1") private var recordsHistory = true
   @State private var section: Section = .recommended
   @State private var ranking = Ranking.daily
   @State private var rankingDate: Date?
@@ -37,29 +39,26 @@ struct NovelsView: View {
     VStack(spacing: 0) {
       if !keyword.isEmpty {
         NovelFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的小说。")
+      } else if session.user == nil {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 18) {
+            readingShelf
+            BrowseSectionTitle(title: "Pixiv 小说")
+            VStack(alignment: .leading, spacing: 14) {
+              Text("搜索框可以直接查找公开小说。登录后还能浏览推荐、最新投稿和排行榜。")
+                .font(.subheadline).foregroundStyle(ShaftTheme.muted)
+              PixivSignInAction()
+            }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+          }
+          .padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity)
+        }
       } else {
-        Picker("小说来源", selection: $section) {
-          ForEach(Section.allCases, id: \.self) { section in
-            Text(section.rawValue).tag(section)
-          }
-        }
-        .pickerStyle(.segmented)
-        .frame(minHeight: 48)
-        .padding(.horizontal, 20)
-        .frame(maxWidth: 720)
-
-        if session.user == nil {
-          ShaftStatus(
-            title: "登录后浏览小说推荐、最新与排行", icon: "books.vertical",
-            message: "也可以搜索公开小说，或打开本地书库阅读 TXT。"
-          )
-          .frame(maxHeight: .infinity)
-        } else {
-          if section == .ranking {
-            RankingControls(mode: $ranking, date: $rankingDate)
-          }
-          NovelFeedView(feed: selectedFeed, emptyMessage: "这里暂时没有小说。")
-        }
+        BrowseSections(title: "小说来源", values: Section.allCases, selection: $section) { $0.rawValue }
+          .padding(.horizontal, 20).frame(maxWidth: 720)
+        if section == .ranking { RankingControls(mode: $ranking, date: $rankingDate) }
+        NovelFeedView(feed: selectedFeed, emptyMessage: "这里暂时没有小说。") { readingShelf }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -72,10 +71,8 @@ struct NovelsView: View {
           input = query
           submit(query)
         }
-        NavigationLink {
-          NovelShelfView()
-        } label: {
-          Label("本地书库", systemImage: "books.vertical")
+        if !keyword.isEmpty {
+          NavigationLink { NovelShelfView() } label: { Label("本地书库", systemImage: "books.vertical") }
         }
       }
     }
@@ -99,6 +96,32 @@ struct NovelsView: View {
     }
   }
 
+  private var readingShelf: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if recordsHistory, let book = books.recentBook {
+        BrowseSectionTitle(title: "继续阅读")
+        BrowseLinks {
+          NavigationLink(value: NovelRoute.stored(book)) {
+            BrowseRow(title: book.title, symbol: "book.pages", detail: book.creator.isEmpty ? nil : book.creator)
+          }
+          .accessibilityIdentifier("novels.resume")
+          Divider().padding(.leading, 54)
+          shelfLink
+        }
+      } else {
+        BrowseLinks { shelfLink }
+      }
+    }
+  }
+
+  private var shelfLink: some View {
+    NavigationLink { NovelShelfView() } label: {
+      BrowseRow(title: "本地书库", symbol: "books.vertical",
+                detail: books.entries.isEmpty ? "导入 TXT，离线阅读" : "\(books.entries.count) 本")
+    }
+    .accessibilityIdentifier("novels.books")
+  }
+
   private func submit(_ query: String) {
     let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
     history.record(value, in: .novel)
@@ -118,12 +141,22 @@ struct NovelsView: View {
   }
 }
 
-struct NovelFeedView: View {
+struct NovelFeedView<Header: View>: View {
   @Environment(SessionStore.self) private var session
   @Environment(AppPreferences.self) private var preferences
   let feed: NovelFeed
   let emptyMessage: String
   var contentRevision = 0
+  let header: () -> Header
+
+  init(feed: NovelFeed, emptyMessage: String, contentRevision: Int = 0,
+       @ViewBuilder header: @escaping () -> Header = { EmptyView() }) {
+    self.feed = feed
+    self.emptyMessage = emptyMessage
+    self.contentRevision = contentRevision
+    self.header = header
+  }
+
 
   private var ownBookmarks: Bool {
     if case .bookmarks(let owner, _, _) = feed { return session.user?.id == owner }
@@ -152,6 +185,7 @@ struct NovelFeedView: View {
           return cached.filter { filter.allows($0) }
         }
       },
+      header: header,
       loadPage: { feed, cursor, access in
         let page = try await session.client.novels(feed, cursor: cursor, access: access)
         if cursor == nil, let key, session.revision == revision, !Task.isCancelled {
@@ -540,6 +574,7 @@ struct NovelShelfView: View {
           }
           .padding(.vertical, 6)
         }
+        .accessibilityIdentifier("shelf.\(entry.id)")
         .swipeActions {
           Button(role: .destructive) {
             deleting = entry

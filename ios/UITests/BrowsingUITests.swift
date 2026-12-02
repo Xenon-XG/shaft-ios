@@ -66,6 +66,34 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testResumeLocalNovelAfterRelaunch() throws {
+    let app = launch()
+    app.tabBars.buttons["小说"].tap()
+    app.buttons["novels.books"].tap()
+    let book = app.buttons.containing(.staticText, identifier: "海边手记").firstMatch
+    let seeded = app.descendants(matching: .any)["shelf.ui-reading-test"].firstMatch
+    if !seeded.waitForExistence(timeout: 5), !book.exists {
+      if ProcessInfo.processInfo.environment["EXPECT_LOCAL_BOOK"] == "1" {
+        XCTFail("Missing prepared simulator book")
+      } else {
+        throw XCTSkip("Run prepare-book.py on the simulator app container to exercise offline reading.")
+      }
+      return
+    }
+    (seeded.exists ? seeded : book).tap()
+    XCTAssertTrue(app.navigationBars["海边手记"].waitForExistence(timeout: 8))
+    app.swipeUp()
+    app.terminate()
+    app.launch()
+    app.tabBars.buttons["小说"].tap()
+    let resume = app.buttons["novels.resume"]
+    XCTAssertTrue(resume.waitForExistence(timeout: 8))
+    capture("07-novels-resume", app)
+    resume.tap()
+    XCTAssertTrue(app.navigationBars["海边手记"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
   private func launch(_ arguments: [String] = []) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + arguments

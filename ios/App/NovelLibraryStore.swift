@@ -18,6 +18,7 @@ struct NovelShelfEntry: Codable, Identifiable, Hashable {
 
 struct NovelReadingState: Codable {
   var position: Int?
+  var lastOpened: Date?
   var bookmarks: [Int] = []
 }
 
@@ -206,6 +207,19 @@ final class NovelLibraryStore {
 
   func readingState(for id: String) -> NovelReadingState {
     readingStates[id] ?? NovelReadingState()
+  }
+
+  var recentBook: NovelShelfEntry? {
+    entries.compactMap { book -> (NovelShelfEntry, Date)? in
+      guard let date = readingStates[book.id]?.lastOpened else { return nil }
+      return (book, date)
+    }.max { $0.1 < $1.1 }?.0
+  }
+
+  func recordOpening(_ id: String) {
+    guard entries.contains(where: { $0.id == id }) else { return }
+    readingStates[id, default: NovelReadingState()].lastOpened = .now
+    saveReadingStates()
   }
 
   func savePosition(_ position: Int, for id: String) {
