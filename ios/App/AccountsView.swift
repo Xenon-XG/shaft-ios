@@ -45,12 +45,7 @@ struct AccountsView: View {
             Task { await session.signIn(creatingAccount: true) }
           }
           .disabled(!session.canSignIn)
-          NavigationLink {
-            ShaftAccountImportView()
-          } label: {
-            Label("从旧版 Shaft 导入账号", systemImage: "square.and.arrow.down")
-          }
-          .accessibilityIdentifier("accounts.import")
+          MigrationLink()
         }
       } header: {
         Text(session.accounts.isEmpty ? "登录方式" : "添加账号")
@@ -76,7 +71,7 @@ struct AccountsView: View {
     }
     .scrollContentBackground(.hidden)
     .background(ShaftTheme.background)
-    .navigationTitle(session.accounts.isEmpty ? "登录或导入" : "账号管理")
+    .navigationTitle(session.accounts.isEmpty ? "登录 Pixiv" : "账号管理")
     .confirmationDialog(
       "移除此账号？",
       isPresented: Binding(
@@ -94,102 +89,236 @@ struct AccountsView: View {
   }
 }
 
-private struct ShaftAccountImportView: View {
+struct MigrationLink: View {
+  var prominent = false
+
+  var body: some View {
+    NavigationLink {
+      ShaftMigrationView()
+    } label: {
+      if prominent {
+        BrowseRow(title: "导入与迁移", symbol: "square.and.arrow.down",
+                  detail: "Shaft 备份、旧账号和登录配置")
+          .padding(.horizontal, 12)
+          .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 14))
+      } else {
+        Label("导入与迁移", systemImage: "square.and.arrow.down")
+      }
+    }
+    .accessibilityIdentifier("migration.open")
+  }
+}
+
+private struct ShaftMigrationView: View {
   @Environment(SessionStore.self) private var session
-  @Environment(\.dismiss) private var dismiss
+  @Environment(WebDAVAutomaticBackup.self) private var backups
   @State private var choosingFile = false
-  @State private var fileToRead: URL?
-  @State private var token = ""
+  @State private var selectedFile: URL?
+  @State private var backup: ShaftBackup?
   @State private var accounts: [ShaftAccountImport.Account] = []
-  @State private var failure: String?
+  @State private var profile: PixivLoginProfile?
+  @State private var filename: String?
+  @State private var token = ""
+  @State private var message: String?
+  @State private var confirmingMerge = false
+  @State private var applyingBackup = false
+  @State private var appliedBackup = false
+  @State private var savedConfiguration = false
+  @State private var restoredAccounts: Set<UUID> = []
 
   var body: some View {
     Form {
       Section {
-        Button("从文件选择", systemImage: "folder") { choosingFile = true }
-          .accessibilityIdentifier("accountImport.file")
-        PasteButton(payloadType: String.self) { values in
-          if let value = values.first { load { try ShaftAccountImport.read(Data(value.utf8)) } }
-        }
-        SecureField("刷新令牌", text: $token)
-          .textInputAutocapitalization(.never).autocorrectionDisabled()
-        Button("载入刷新令牌", systemImage: "key") {
-          load { try ShaftAccountImport.read(Data(token.utf8)) }
-          token = ""
-        }
-        .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        if fileToRead != nil { ProgressView("正在读取账号备份…") }
-      } header: {
-        Text("旧版 Shaft 账号")
+        Button("选择文件", systemImage: "folder") { choosingFile = true }
+          .accessibilityIdentifier("migration.choose")
+        if selectedFile != nil { ProgressView("正在读取文件…") }
+        if let filename { LabeledContent("最近选择", value: filename) }
       } footer: {
-        Text("选择 Shaft-Backup.json、单个账号 JSON，或粘贴刷新令牌。点选下方账号后，应用会向 Pixiv 验证并保存已验证的会话。")
+        Text("支持 Shaft 备份、账号 JSON 和 Pixiv 登录配置。选好文件后，可以查看并确认恢复哪些内容。")
       }
-      if !accounts.isEmpty {
-        Section("选择要恢复的账号") {
-          ForEach(accounts) { account in
-            Button {
-              Task {
-                if await session.signIn(with: account) { dismiss() }
-              }
-            } label: {
-              Label {
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(account.user.flatMap { $0.name.isEmpty ? nil : $0.name } ?? "Pixiv 账号")
-                  if let user = account.user { Text("ID \(user.id)").font(.caption).foregroundStyle(.secondary) }
-                }
-              } icon: { Image(systemName: "person.crop.circle") }
-            }
-            .disabled(!session.canSignIn)
+
+      if let backup { backupSection(backup) }
+      if let profile { loginConfiguration(profile) }
+      if !accounts.isEmpty { accountSection(accounts) }
+      Section {
+        DisclosureGroup("粘贴账号 JSON 或刷新令牌") {
+          PasteButton(payloadType: String.self) { values in
+            if let value = values.first { previewClipboard(value) }
           }
+          SecureField("刷新令牌", text: $token)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+          Button("读取令牌", systemImage: "key") {
+            previewClipboard(token)
+            token = ""
+          }
+          .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-      }
-      if !session.canSignIn {
-        NavigationLink("Pixiv 登录配置") { PixivLoginSettingsView() }
-      }
-      if session.signingIn { ProgressView("正在验证 Pixiv 账号…") }
-      if let message = failure ?? session.errorMessage {
-        Text(message).font(.footnote).foregroundStyle(.secondary)
       }
     }
-    .disabled(session.signingIn || fileToRead != nil)
-    .navigationTitle("导入旧账号")
+    .disabled(selectedFile != nil || session.signingIn || applyingBackup)
+    .navigationTitle("导入与迁移")
     .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.data]) { result in
       switch result {
-      case .success(let url): fileToRead = url
+      case .success(let url):
+        selectedFile = url
       case .failure(let error):
-        if (error as? CocoaError)?.code == .userCancelled { return }
-        failure = "无法打开所选账号备份。"
+        if (error as? CocoaError)?.code != .userCancelled { message = "无法打开所选文件。" }
       }
     }
-    .task(id: fileToRead) {
-      guard let url = fileToRead else { return }
-      defer { fileToRead = nil }
+    .task(id: selectedFile) {
+      guard let file = selectedFile else { return }
+      defer { selectedFile = nil }
       let reader = Task.detached(priority: .userInitiated) {
-        try readSelectedDocument(url, using: ShaftAccountImport.read(from:))
+        try readSelectedDocument(file, using: ShaftMigrationFile.read(from:))
       }
       do {
-        let imported = try await withTaskCancellationHandler {
+        let result = try await withTaskCancellationHandler {
           try await reader.value
         } onCancel: { reader.cancel() }
         try Task.checkCancellation()
-        load { imported }
+        show(result, name: file.lastPathComponent)
       } catch {
-        if !Task.isCancelled { showImportError(error) }
+        if !Task.isCancelled { report(error) }
+      }
+    }
+    .confirmationDialog("合并这份备份？", isPresented: $confirmingMerge, titleVisibility: .visible) {
+      if let backup {
+        Button("合并") {
+          applyingBackup = true
+          Task {
+            defer { applyingBackup = false }
+            do {
+              try await backups.restore(backup)
+              appliedBackup = true
+            } catch {
+              message = error.localizedDescription
+            }
+          }
+        }
+      }
+    } message: {
+      Text("记录会合并到本机。文件中的外观、筛选等设置会应用到当前设备。")
+    }
+    .alert("导入与迁移", isPresented: Binding(
+      get: { message != nil }, set: { if !$0 { message = nil } }
+    )) {
+      Button("好", role: .cancel) { message = nil }
+    } message: { Text(message ?? "") }
+  }
+
+  private func backupSection(_ backup: ShaftBackup) -> some View {
+    Section("本机数据") {
+      if backup.preferences != nil { Label("外观与浏览设置", systemImage: "gearshape") }
+      if let filter = backup.contentFilter {
+        let count = filter.tags.count + filter.artists.count + filter.artworks.count + filter.novels.count
+        if count > 0 { LabeledContent("屏蔽项", value: "\(count)") }
+      }
+      if let history = backup.history, !history.isEmpty { LabeledContent("浏览记录", value: "\(history.count)") }
+      if let searches = backup.searches, !searches.isEmpty {
+        LabeledContent("搜索记录", value: "\(searches.values.reduce(0) { $0 + $1.count })")
+      }
+      if let pinned = backup.pinnedArtists, !pinned.isEmpty { LabeledContent("置顶画师", value: "\(pinned.count)") }
+      if let saved = backup.savedCollections, !saved.isEmpty { LabeledContent("Shaft 精华", value: "\(saved.count)") }
+      if appliedBackup {
+        Label("数据已合并", systemImage: "checkmark.circle")
+      } else if applyingBackup {
+        ProgressView("正在合并…")
+      } else {
+        Button("合并到本机", systemImage: "tray.and.arrow.down") { confirmingMerge = true }
+          .accessibilityIdentifier("migration.merge")
       }
     }
   }
 
-  private func load(_ operation: () throws -> [ShaftAccountImport.Account]) {
-    do {
-      accounts = try operation()
-      failure = nil
-    } catch {
-      showImportError(error)
+  private func loginConfiguration(_ profile: PixivLoginProfile) -> some View {
+    Section {
+      LabeledContent("客户端 ID", value: profile.clientID)
+        .accessibilityIdentifier("migration.clientID")
+      if savedConfiguration {
+        Label("登录配置已保存", systemImage: "checkmark.circle")
+      } else {
+        Button("保存登录配置", systemImage: "key") {
+          do {
+            try session.setDeviceLoginProfile(profile)
+            savedConfiguration = true
+          } catch {
+            message = error.localizedDescription
+          }
+        }
+        .accessibilityIdentifier("migration.saveConfiguration")
+      }
+    } header: {
+      Text("Pixiv 登录配置")
+    } footer: {
+      Text("保存后会使用此客户端及对应账号。密钥和哈希盐写入设备钥匙串。")
     }
   }
 
-  private func showImportError(_ error: any Error) {
-    failure = (error as? ShaftAccountImportError)?.errorDescription ?? "无法读取这份旧版 Shaft 账号备份。"
+  private func accountSection(_ accounts: [ShaftAccountImport.Account]) -> some View {
+    Section {
+      ForEach(accounts) { account in
+        let name = account.user.flatMap { $0.name.isEmpty ? nil : $0.name } ?? "Pixiv 账号"
+        let details = account.user.map { "ID \($0.id)" }
+        if restoredAccounts.contains(account.id) {
+          Label("\(name) 已恢复", systemImage: "checkmark.circle")
+        } else {
+          Button {
+            Task {
+              if await session.signIn(with: account) {
+                restoredAccounts.insert(account.id)
+              } else if let error = session.errorMessage {
+                message = error
+              }
+            }
+          } label: {
+            BrowseRow(title: name, symbol: "person.crop.circle", detail: details)
+          }
+          .disabled(!session.canSignIn)
+        }
+      }
+      if session.signingIn { ProgressView("正在验证 Pixiv 账号…") }
+      if !session.canSignIn, profile == nil {
+        NavigationLink("填写 Pixiv 登录配置") { PixivLoginSettingsView(showMigrationLink: false) }
+      }
+    } header: {
+      Text("可恢复的 Pixiv 账号")
+    } footer: {
+      Text(session.canSignIn
+           ? "选择账号后，应用会向 Pixiv 验证刷新令牌。"
+           : "合并本机数据可以立即进行。恢复账号需要对应的 Pixiv 登录配置。")
+    }
+  }
+
+  private func previewClipboard(_ value: String) {
+    do {
+      show(try ShaftMigrationFile.read(Data(value.utf8), allowingToken: true), name: nil)
+    } catch {
+      report(error)
+    }
+  }
+
+  private func show(_ result: ShaftMigrationFile, name: String?) {
+    filename = name
+    if let incoming = result.loginProfile {
+      profile = incoming
+      savedConfiguration = false
+    }
+    if result.backup != nil || !result.accounts.isEmpty {
+      backup = result.backup
+      accounts = result.accounts
+      restoredAccounts = []
+      appliedBackup = false
+    }
+  }
+
+  private func report(_ error: any Error) {
+    if let error = error as? ShaftBackupError, error != .invalidBackup {
+      message = error.errorDescription
+    } else if error is CocoaError {
+      message = "无法读取所选文件。请在「文件」中确认它已下载后重试。"
+    } else {
+      message = "无法识别文件内容。请选择 Shaft 备份、含刷新令牌的账号 JSON 或 Pixiv 登录配置。"
+    }
   }
 }
 
@@ -200,8 +329,11 @@ struct PixivLoginSettingsView: View {
   @State private var salt = ""
   @State private var feedback: String?
   @State private var confirmingRemoval = false
-  @State private var choosingFile = false
-  @State private var selectedFile: URL?
+  private let showMigrationLink: Bool
+
+  init(showMigrationLink: Bool = true) {
+    self.showMigrationLink = showMigrationLink
+  }
 
   private var draft: PixivLoginProfile? {
     PixivLoginProfile(clientID: clientID, clientSecret: secret, hashSalt: salt)
@@ -222,9 +354,7 @@ struct PixivLoginSettingsView: View {
         }
       }
       Section {
-        Button("从文件导入", systemImage: "folder") { choosingFile = true }
-          .accessibilityIdentifier("loginConfig.import")
-        if selectedFile != nil { ProgressView("正在读取配置…") }
+        if showMigrationLink { MigrationLink() }
         TextField("客户端 ID", text: $clientID)
           .accessibilityIdentifier("loginConfig.clientID")
         SecureField("客户端密钥", text: $secret)
@@ -242,40 +372,13 @@ struct PixivLoginSettingsView: View {
       } header: {
         Text("本机客户端配置")
       } footer: {
-        Text("可从 JSON 或 .xcconfig 文件填入这三项，也可手动填写。点「保存本机配置」后写入本机钥匙串，已登录账号按客户端 ID 保存。")
+        Text("如需选文件，请使用「导入与迁移」。点「保存本机配置」后写入本机钥匙串，已登录账号按客户端 ID 保存。")
       }
       .textInputAutocapitalization(.never)
       .autocorrectionDisabled()
     }
-    .disabled(session.signingIn || selectedFile != nil)
+    .disabled(session.signingIn)
     .navigationTitle("Pixiv 登录配置")
-    .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.data]) { result in
-      switch result {
-      case .success(let url):
-        selectedFile = url
-      case .failure(let error):
-        if (error as? CocoaError)?.code == .userCancelled { return }
-        feedback = "无法打开所选文件。请在「文件」中确认它已下载后重试。"
-      }
-    }
-    .task(id: selectedFile) {
-      guard let url = selectedFile else { return }
-      defer { selectedFile = nil }
-      do {
-        let data = try await Task.detached(priority: .userInitiated) {
-          try readLoginFile(url)
-        }.value
-        try Task.checkCancellation()
-        let profile = try PixivLoginProfile.importing(data)
-        clientID = profile.clientID
-        secret = profile.clientSecret
-        salt = profile.hashSalt
-      } catch {
-        guard !Task.isCancelled else { return }
-        feedback = (error as? PixivLoginProfileImportError)?.errorDescription
-          ?? "无法读取所选文件。请在「文件」中确认它已下载后重试。"
-      }
-    }
     .confirmationDialog("移除本机登录配置？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
       Button("移除", role: .destructive) { save(nil) }
     } message: {
@@ -313,17 +416,4 @@ func readSelectedDocument<Value>(_ url: URL, using read: (URL) throws -> Value) 
   if let failure { throw failure }
   guard let result else { throw CocoaError(.fileReadUnknown) }
   return try result.get()
-}
-
-private func readLoginFile(_ url: URL) throws -> Data {
-  try readSelectedDocument(url) { file in
-    let handle = try FileHandle(forReadingFrom: file)
-    defer { try? handle.close() }
-    let limit = PixivLoginProfile.maximumImportBytes + 1
-    var bytes = Data()
-    while bytes.count < limit, let chunk = try handle.read(upToCount: limit - bytes.count), !chunk.isEmpty {
-      bytes.append(chunk)
-    }
-    return bytes
-  }
 }

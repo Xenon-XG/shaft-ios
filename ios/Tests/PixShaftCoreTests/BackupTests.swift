@@ -31,6 +31,10 @@ import Testing
   let account = try #require(ShaftAccountImport.read(GzipBackup.encode(backup)).first)
   #expect(account.user?.id == 42)
   #expect(account.refreshToken == "test-only-refresh")
+  let migration = try ShaftMigrationFile.read(GzipBackup.encode(backup))
+  #expect(migration.backup?.savedCollections?.first?.id == collection.id)
+  #expect(migration.accounts.first?.user?.id == 42)
+  #expect(migration.loginProfile == nil)
   let response = Data(#"{"access_token":"fixture-access","refresh_token":"fixture-rotated","user":{"id":42}}"#.utf8)
   #expect(try account.verifiedUser(in: JSONDecoder().decode(PixivTokens.self, from: response)).id == 42)
   let wrongResponse = Data(#"{"access_token":"fixture-access","refresh_token":"fixture-rotated","user":{"id":43}}"#.utf8)
@@ -48,6 +52,13 @@ import Testing
   let configuration = Data(#"{"client_id":"id","client_secret":"test-secret","hash_salt":"salt"}"#.utf8)
   #expect(throws: ShaftAccountImportError.invalidAccount) { try ShaftAccountImport.read(configuration) }
   #expect(throws: ShaftAccountImportError.invalidAccount) { try ShaftAccountImport.read(Data("[123]".utf8)) }
+  let configImport = try ShaftMigrationFile.read(configuration)
+  #expect(configImport.backup == nil)
+  #expect(configImport.accounts.isEmpty)
+  #expect(configImport.loginProfile?.clientID == "id")
+  let token = Data("test-token".utf8)
+  #expect(throws: ShaftBackupError.invalidBackup) { try ShaftMigrationFile.read(token) }
+  #expect(try ShaftMigrationFile.read(token, allowingToken: true).accounts.count == 1)
 }
 
 #if canImport(FoundationNetworking)

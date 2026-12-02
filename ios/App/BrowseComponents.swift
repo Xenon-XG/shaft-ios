@@ -221,7 +221,7 @@ struct PixivSignInAction: View {
       ProgressView("正在登录…")
     } else {
       NavigationLink { AccountsView() } label: {
-        Label(session.accounts.isEmpty ? "登录或导入 Pixiv 账号" : "选择已有账号", systemImage: "person.crop.circle")
+        Label(session.accounts.isEmpty ? "登录 Pixiv" : "选择已有账号", systemImage: "person.crop.circle")
       }
       .buttonStyle(ShaftPrimaryButton())
     }

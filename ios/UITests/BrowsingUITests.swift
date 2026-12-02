@@ -95,53 +95,42 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
-  func testLoginConfigurationImportsFileAndPreservesDraftOnCancel() throws {
+  func testMigrationRecognizesLegacyBackupAndLoginConfigurationInOnePlace() throws {
     guard ProcessInfo.processInfo.environment["EXPECT_LOGIN_FIXTURE"] == "1" else {
-      throw XCTSkip("This test requires ShaftLogin-Example.json in the simulator’s On My iPhone location.")
+      throw XCTSkip("This test requires the migration fixtures in Files.")
     }
     let app = launch()
     app.tabBars.buttons["我的"].tap()
-    let account = app.descendants(matching: .any)["library.account"].firstMatch
-    XCTAssertTrue(account.waitForExistence(timeout: 8))
-    account.tap()
-    let importAccount = app.buttons["accounts.import"]
-    XCTAssertTrue(importAccount.waitForExistence(timeout: 8))
-    XCTAssertTrue(app.buttons["注册 Pixiv 账号"].exists)
-    importAccount.tap()
-    let oldAccounts = app.buttons["accountImport.file"]
-    XCTAssertTrue(oldAccounts.waitForExistence(timeout: 8))
-    oldAccounts.tap()
+    app.buttons["migration.open"].tap()
+    XCTAssertTrue(app.navigationBars["导入与迁移"].waitForExistence(timeout: 8))
+    let choose = app.buttons["migration.choose"]
+    choose.tap()
     selectFile("ShaftBackup5-Example", in: app)
-    XCTAssertTrue(app.staticTexts["迁移测试账号"].waitForExistence(timeout: 12))
-    app.navigationBars.buttons.element(boundBy: 0).tap()
-    app.buttons["accounts.configuration"].tap()
-    let importer = app.buttons["loginConfig.import"]
-    let save = app.buttons["loginConfig.save"]
-    XCTAssertTrue(importer.waitForExistence(timeout: 8))
-    XCTAssertFalse(save.isEnabled)
-    importer.tap()
-    selectFile("ShaftLogin-Example", in: app)
-    let clientID = app.textFields["loginConfig.clientID"]
-    let filled = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "value == %@", "fixture-only-client"), object: clientID)
-    XCTAssertEqual(XCTWaiter.wait(for: [filled], timeout: 8), .completed)
-    XCTAssertTrue(app.secureTextFields["loginConfig.secret"].exists)
-    XCTAssertTrue(app.secureTextFields["loginConfig.salt"].exists)
-    XCTAssertTrue(save.isEnabled)
-    XCTAssertFalse(app.buttons["移除本机配置"].exists)
+    let merge = app.buttons["migration.merge"]
+    XCTAssertTrue(merge.waitForExistence(timeout: 12))
+    XCTAssertTrue(app.staticTexts["迁移测试账号"].waitForExistence(timeout: 8))
+    capture("11-migration-backup", app)
 
-    importer.tap()
+    choose.tap()
+    selectFile("ShaftLogin-Example", in: app)
+    let save = app.buttons["migration.saveConfiguration"]
+    XCTAssertTrue(save.waitForExistence(timeout: 8))
+    XCTAssertTrue(save.isEnabled)
+    XCTAssertTrue(app.staticTexts["fixture-only-client"].exists)
+    XCTAssertTrue(merge.exists)
+
+    choose.tap()
     let cancel = filePickerClose(in: app)
     XCTAssertTrue(cancel.waitForExistence(timeout: 8))
     cancel.tap()
-    XCTAssertTrue(clientID.waitForExistence(timeout: 8))
-    XCTAssertEqual(clientID.value as? String, "fixture-only-client")
-    XCTAssertTrue(save.isEnabled)
+    XCTAssertTrue(save.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["fixture-only-client"].exists)
+    XCTAssertTrue(merge.exists)
     XCTAssertFalse(app.alerts.firstMatch.exists)
   }
 
   @MainActor
-  func testZRestoreShaft5DataBackupAndOpenImportedCollection() throws {
+  func testZBackupSettingsOpensTheSameMigrationAndRestoresCollection() throws {
     guard ProcessInfo.processInfo.environment["EXPECT_LOGIN_FIXTURE"] == "1" else {
       throw XCTSkip("This test requires the legacy Shaft fixture in Files.")
     }
@@ -152,15 +141,16 @@ final class BrowsingUITests: XCTestCase {
     if !backupSettings.isHittable { app.swipeUp() }
     XCTAssertTrue(backupSettings.waitForExistence(timeout: 8))
     backupSettings.tap()
-    let importer = app.buttons["shaftBackup.import"]
-    XCTAssertTrue(importer.waitForExistence(timeout: 8))
-    importer.tap()
+    app.buttons["migration.open"].tap()
+    XCTAssertTrue(app.navigationBars["导入与迁移"].waitForExistence(timeout: 8))
+    app.buttons["migration.choose"].tap()
     selectFile("ShaftBackup5-Example", in: app)
-    let merge = app.buttons["合并"]
-    XCTAssertTrue(merge.waitForExistence(timeout: 8))
-    merge.tap()
-    XCTAssertTrue(app.alerts.staticTexts["备份已合并。"].waitForExistence(timeout: 12))
-    app.alerts.buttons["好"].tap()
+    let review = app.buttons["migration.merge"]
+    XCTAssertTrue(review.waitForExistence(timeout: 8))
+    review.tap()
+    app.buttons["合并"].tap()
+    XCTAssertTrue(app.staticTexts["数据已合并"].waitForExistence(timeout: 12))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     app.navigationBars.buttons.element(boundBy: 0).tap()
     XCTAssertTrue(app.buttons["settings.appearance.dark"].isSelected)
     app.navigationBars.buttons.element(boundBy: 0).tap()

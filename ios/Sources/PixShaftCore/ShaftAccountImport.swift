@@ -35,7 +35,7 @@ public struct ShaftAccountImport: Sendable {
     }
   }
 
-  public static func read(_ source: Data) throws -> [Account] {
+  public static func read(_ source: Data, allowingToken: Bool = true) throws -> [Account] {
     guard source.count <= GzipBackup.maximumSize else { throw ShaftAccountImportError.tooLarge }
     let uncompressed = source.starts(with: [0x1f, 0x8b]) ? try GzipBackup.decode(source) : source
     let data = uncompressed.starts(with: [0xef, 0xbb, 0xbf]) ? Data(uncompressed.dropFirst(3)) : uncompressed
@@ -58,7 +58,7 @@ public struct ShaftAccountImport: Sendable {
       let accounts = candidates.filter { $0.user.map { seen.insert($0.id).inserted } == true }
       if !accounts.isEmpty { return accounts }
       if let account = payload.record?.account { return [account] }
-    } else if data.count <= 4_096, let text = String(data: data, encoding: .utf8),
+    } else if allowingToken, data.count <= 4_096, let text = String(data: data, encoding: .utf8),
       let account = Record(refreshToken: text, user: nil).account {
       return [account]
     }

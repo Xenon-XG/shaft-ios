@@ -16,6 +16,7 @@ struct LibraryView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         account
+        MigrationLink(prominent: true)
         LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 225 : 135), spacing: 10)], spacing: 10) {
           NavigationLink(value: NovelRoute.shelf) {
             BrowseTile(title: "本地书库", symbol: "books.vertical", count: books.entries.count)
@@ -127,7 +128,7 @@ struct LibraryView: View {
       NavigationLink {
         AccountsView()
       } label: {
-        accountLabel(action: session.accounts.isEmpty ? "登录或导入" : "账号管理")
+        accountLabel(action: session.accounts.isEmpty ? "登录 Pixiv" : "账号管理")
       }
         .buttonStyle(.plain)
     }

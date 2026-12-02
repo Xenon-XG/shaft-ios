@@ -3,12 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct BackupSettingsView: View {
-  @Environment(AppPreferences.self) private var preferences
-  @Environment(HistoryStore.self) private var history
-  @Environment(PinnedArtistStore.self) private var artists
-  @Environment(SearchLibrary.self) private var searches
   @Environment(WebDAVAutomaticBackup.self) private var backups
-  @AppStorage("recordBrowsingHistory.v1") private var recordHistory = true
   @AppStorage("backup.includeHistory.v1") private var includeHistory = true
   @State private var endpoint = SavedWebDAVConnection.stored()?.location.root.absoluteString ?? ""
   @State private var folder = SavedWebDAVConnection.stored()?.location.folder ?? "Shaft"
@@ -17,7 +12,6 @@ struct BackupSettingsView: View {
   @State private var files: [WebDAVBackupFile]?
   @State private var activity: Task<Void, Never>?
   @State private var feedback: String?
-  @State private var importing = false
   @State private var exporting = false
   @State private var exportFile: BinaryExportFile?
   @State private var pendingRestore: ShaftBackup?
@@ -42,12 +36,11 @@ struct BackupSettingsView: View {
       Section {
         Toggle("包含浏览记录", isOn: $includeHistory)
         Button("导出 JSON 备份") { export() }
-        Button("导入 Shaft 备份") { importing = true }
-          .accessibilityIdentifier("shaftBackup.import")
+        MigrationLink()
       } header: {
         Text("本地备份")
       } footer: {
-      Text("备份包含外观、屏蔽、置顶画师和搜索记录。浏览记录可选。支持 Android Shaft 5.0.x 的 JSON 及较新版本的 gzip 备份。")
+      Text("备份包含外观、屏蔽、置顶画师和搜索记录。浏览记录可选。本地文件可在「导入与迁移」恢复。")
       }
       Section("WebDAV 连接") {
         TextField("HTTPS 地址", text: $endpoint)
@@ -119,14 +112,6 @@ struct BackupSettingsView: View {
     }
     .onChange(of: connection?.location) { _, _ in files = nil }
     .onDisappear { activity?.cancel() }
-    .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-      switch result {
-      case .success(let url): importBackup(at: url)
-      case .failure(let error):
-        if (error as? CocoaError)?.code == .userCancelled { return }
-        feedback = error.localizedDescription
-      }
-    }
     .fileExporter(
       isPresented: $exporting, document: exportFile, contentType: .json,
       defaultFilename: "PixShaft-Backup"
@@ -140,7 +125,12 @@ struct BackupSettingsView: View {
         get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }),
       titleVisibility: .visible, presenting: pendingRestore
     ) { backup in
-      Button("合并") { run { try await apply(backup) } }
+      Button("合并") {
+        run {
+          try await backups.restore(backup)
+          feedback = "备份已合并。"
+        }
+      }
       Button("取消", role: .cancel) {}
     } message: { backup in
       Text(
@@ -154,34 +144,6 @@ struct BackupSettingsView: View {
     ) {
       Button("好", role: .cancel) { feedback = nil }
     } message: { Text(feedback ?? "") }
-  }
-
-  private func apply(_ backup: ShaftBackup) async throws {
-    if let records = backup.history { try await history.merge(records) }
-    if let pinned = backup.pinnedArtists { try artists.merge(pinned) }
-    if let keywords = backup.searches { try searches.merge(keywords) }
-    if let collections = backup.savedCollections, !collections.isEmpty { try backups.mergeCollections(collections) }
-    if let filter = backup.contentFilter {
-      preferences.filter.mergeBlocklist(filter)
-      // Older iOS exports stored this option in the filter alongside a native accent.
-      if backup.preferences?.accent != nil { preferences.filter.aiVisibility = filter.aiVisibility }
-    }
-    if let settings = backup.preferences {
-      if let appearance = settings.appearance.flatMap(AppAppearance.init(rawValue:)) {
-        preferences.appearance = appearance
-      }
-      if let accent = settings.accent.flatMap(AppAccent.init(rawValue:)) { preferences.accent = accent }
-      if let layout = settings.galleryLayout.flatMap(GalleryLayout.init(rawValue:)) {
-        preferences.galleryLayout = layout
-      }
-      if let columns = settings.galleryColumns, (2...4).contains(columns) {
-        preferences.galleryColumns = columns
-      }
-      if let twoPane = settings.tabletTwoPane { preferences.tabletTwoPane = twoPane }
-      if let captureHistory = settings.recordHistory { recordHistory = captureHistory }
-      if let aiVisibility = settings.aiVisibility { preferences.filter.aiVisibility = aiVisibility }
-    }
-    feedback = "备份已合并。"
   }
 
   private func run(_ work: @escaping @MainActor () async throws -> Void) {
@@ -202,19 +164,6 @@ struct BackupSettingsView: View {
       try Task.checkCancellation()
       exportFile = BinaryExportFile(data: data)
       exporting = true
-    }
-  }
-
-  private func importBackup(at url: URL) {
-    run {
-      let reader = Task.detached(priority: .utility) {
-        try readSelectedDocument(url, using: ShaftBackup.read(from:))
-      }
-      let backup = try await withTaskCancellationHandler {
-        try await reader.value
-      } onCancel: { reader.cancel() }
-      try Task.checkCancellation()
-      pendingRestore = backup
     }
   }
 

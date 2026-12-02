@@ -117,6 +117,35 @@ final class WebDAVAutomaticBackup {
     schedule()
   }
 
+  func restore(_ backup: ShaftBackup) async throws {
+    if let records = backup.history { try await history.merge(records) }
+    if let pinned = backup.pinnedArtists { try artists.merge(pinned) }
+    if let keywords = backup.searches { try searches.merge(keywords) }
+    if let collections = backup.savedCollections, !collections.isEmpty { try mergeCollections(collections) }
+    if let filter = backup.contentFilter {
+      preferences.filter.mergeBlocklist(filter)
+      // Older iOS exports stored this option in the filter alongside a native accent.
+      if backup.preferences?.accent != nil { preferences.filter.aiVisibility = filter.aiVisibility }
+    }
+    if let settings = backup.preferences {
+      if let appearance = settings.appearance.flatMap(AppAppearance.init(rawValue:)) {
+        preferences.appearance = appearance
+      }
+      if let accent = settings.accent.flatMap(AppAccent.init(rawValue:)) { preferences.accent = accent }
+      if let layout = settings.galleryLayout.flatMap(GalleryLayout.init(rawValue:)) {
+        preferences.galleryLayout = layout
+      }
+      if let columns = settings.galleryColumns, (2...4).contains(columns) {
+        preferences.galleryColumns = columns
+      }
+      if let twoPane = settings.tabletTwoPane { preferences.tabletTwoPane = twoPane }
+      if let captureHistory = settings.recordHistory {
+        UserDefaults.standard.set(captureHistory, forKey: "recordBrowsingHistory.v1")
+      }
+      if let aiVisibility = settings.aiVisibility { preferences.filter.aiVisibility = aiVisibility }
+    }
+  }
+
   func snapshot(includeHistory: Bool) async throws -> ShaftBackup {
     try loadCollections()
     return ShaftBackup(
