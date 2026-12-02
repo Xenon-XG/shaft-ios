@@ -81,6 +81,14 @@ jobs:
           (cd "$work" && zip -qyr "$ipa" Payload)
           unzip -tq "$ipa"
           cp "$simulator" "$release/PixShaft-$version-Simulator.zip"
+          has_preview=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" \
+            --jq 'any(.artifacts[]; .name == "PixShaft-launch-screens" and (.expired | not))')
+          if [[ "$has_preview" == true ]]; then
+            preview="$RUNNER_TEMP/ios-launch-screens"
+            gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name PixShaft-launch-screens --dir "$preview"
+            file "$preview/recommendations.png" | grep -q 'PNG image data'
+            cp "$preview/recommendations.png" "$release/PixShaft-$version-Discover.png"
+          fi
           (cd "$release" && sha256sum ./*)
 
       - name: Publish the GitHub release

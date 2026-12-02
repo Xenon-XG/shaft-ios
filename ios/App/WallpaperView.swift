@@ -16,7 +16,7 @@ struct WallpaperView: View {
   @State private var image: UIImage?
   @State private var crop = WallpaperCrop()
   @State private var landscape = false
-  @State private var screenPixels = UIScreen.main.nativeBounds.size
+  private let screenPixels = UIScreen.main.nativeBounds.size
   @State private var retry = 0
   @State private var loadError: String?
   @State private var saving: Task<Void, Never>?

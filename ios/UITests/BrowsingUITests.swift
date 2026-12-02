@@ -55,7 +55,7 @@ final class BrowsingUITests: XCTestCase {
 
   @MainActor
   func testLibraryWithLargeTextInDarkAppearance() {
-    let app = launch(["-AppleInterfaceStyle", "Dark", "-UIPreferredContentSizeCategoryName",
+    let app = launch(["-appAppearance.v1", "深色", "-AppleInterfaceStyle", "Dark", "-UIPreferredContentSizeCategoryName",
                       "UICTContentSizeCategoryAccessibilityXL"])
     app.tabBars.buttons["我的"].tap()
     let library = app.buttons["library.books"]
@@ -82,7 +82,13 @@ final class BrowsingUITests: XCTestCase {
     }
     (seeded.exists ? seeded : book).tap()
     XCTAssertTrue(app.navigationBars["海边手记"].waitForExistence(timeout: 8))
+    let progress = app.staticTexts["reader.progress"]
+    XCTAssertTrue(progress.waitForExistence(timeout: 8))
+    let start = progress.label
     app.swipeUp()
+    let moved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", start), object: progress)
+    XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 6), .completed)
+    let savedPosition = progress.label
     app.terminate()
     app.launch()
     app.tabBars.buttons["小说"].tap()
@@ -91,6 +97,8 @@ final class BrowsingUITests: XCTestCase {
     capture("07-novels-resume", app)
     resume.tap()
     XCTAssertTrue(app.navigationBars["海边手记"].waitForExistence(timeout: 8))
+    let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", savedPosition), object: progress)
+    XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 8), .completed)
   }
 
   @MainActor

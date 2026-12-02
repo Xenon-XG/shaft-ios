@@ -11,14 +11,6 @@ extension GalleryLayout {
     }
   }
 
-  var symbol: String {
-    switch self {
-    case .masonry: "rectangle.3.group"
-    case .grid: "square.grid.2x2"
-    case .justified: "rectangle.grid.1x2"
-    case .single: "rectangle.portrait"
-    }
-  }
 }
 
 struct GalleryOptionsButton: View {
@@ -58,7 +50,10 @@ struct GalleryOptionsView: View {
             preferences.galleryLayout = layout
           } label: {
             HStack {
-              Label(layout.title, systemImage: layout.symbol).foregroundStyle(.primary)
+              GalleryLayoutSample(layout: layout)
+                .frame(width: 48, height: 30).foregroundStyle(.tint)
+                .accessibilityHidden(true)
+              Text(layout.title).foregroundStyle(.primary)
               Spacer()
               if preferences.galleryLayout == layout {
                 Image(systemName: "checkmark").accessibilityHidden(true)
@@ -81,6 +76,34 @@ struct GalleryOptionsView: View {
     }
     .navigationTitle("作品布局")
     .navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+private struct GalleryLayoutSample: View {
+  let layout: GalleryLayout
+
+  var body: some View {
+    Canvas { context, size in
+      let rows: [CGRect]
+      switch layout {
+      case .masonry:
+        rows = [CGRect(x: 0, y: 0, width: 0.5, height: 0.70), CGRect(x: 0.5, y: 0, width: 0.5, height: 0.35),
+                CGRect(x: 0, y: 0.70, width: 0.5, height: 0.30), CGRect(x: 0.5, y: 0.35, width: 0.5, height: 0.65)]
+      case .grid:
+        rows = [CGRect(x: 0, y: 0, width: 0.5, height: 0.5), CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5),
+                CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5), CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)]
+      case .justified:
+        rows = [CGRect(x: 0, y: 0, width: 0.35, height: 0.5), CGRect(x: 0.35, y: 0, width: 0.65, height: 0.5),
+                CGRect(x: 0, y: 0.5, width: 0.6, height: 0.5), CGRect(x: 0.6, y: 0.5, width: 0.4, height: 0.5)]
+      case .single:
+        rows = [CGRect(x: 0, y: 0, width: 1, height: 0.55), CGRect(x: 0, y: 0.55, width: 1, height: 0.45)]
+      }
+      for (index, row) in rows.enumerated() {
+        let tile = row.applying(CGAffineTransform(scaleX: size.width, y: size.height)).insetBy(dx: 1, dy: 1)
+        context.opacity = index.isMultiple(of: 2) ? 0.8 : 0.43
+        context.fill(Path(roundedRect: tile, cornerRadius: 2), with: .foreground)
+      }
+    }
   }
 }
 
