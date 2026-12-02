@@ -147,8 +147,11 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertEqual(preview.label, "打开第 1 页大图")
     app.buttons["artwork.download"].tap()
     XCTAssertTrue(app.navigationBars["下载"].waitForExistence(timeout: 8))
-    let downloadPreview = app.buttons["download.preview.\(offlineArtworkID)"]
+    let downloadPreview = app.descendants(matching: .any)["download.preview.\(offlineArtworkID)"].firstMatch
+    XCTAssertTrue(downloadPreview.isHittable)
+    XCTAssertEqual(downloadPreview.label, "离线查看，神奈川冲浪里")
     downloadPreview.tap()
+    XCTAssertTrue(app.navigationBars["神奈川冲浪里"].waitForExistence(timeout: 8))
     let close = app.buttons["download.preview.close"]
     XCTAssertTrue(close.waitForExistence(timeout: 8))
     close.tap()

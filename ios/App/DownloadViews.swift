@@ -159,7 +159,6 @@ struct DownloadsView: View {
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("离线查看，\(item.title)")
         .accessibilityValue([item.creator, "\(item.pageCount) 页"].filter { !$0.isEmpty }.joined(separator: "，"))
         .accessibilityIdentifier("download.preview.\(item.id)")
