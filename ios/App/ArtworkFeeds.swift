@@ -64,7 +64,7 @@ struct DiscoverView: View {
     Label(title, systemImage: symbol)
       .font(.subheadline.weight(.medium)).fixedSize()
       .frame(maxWidth: .infinity, minHeight: 44)
-      .background(ShaftTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+      .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 12))
   }
 
 }

@@ -10,6 +10,10 @@ final class BrowsingUITests: XCTestCase {
     let app = launch()
     let hero = app.buttons["discover.rankings"]
     XCTAssertTrue(hero.waitForExistence(timeout: 20))
+    XCTAssertTrue(hero.isHittable)
+    // Give the real guest feed time to appear in the release preview, including on a cold start.
+    let firstWork = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "artwork-")).firstMatch
+    _ = firstWork.waitForExistence(timeout: 10)
     capture("01-discover", app)
     app.buttons["gallery.options"].tap()
     for mode in ["grid", "justified", "single", "masonry"] {

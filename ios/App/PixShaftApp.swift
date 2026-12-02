@@ -1,3 +1,4 @@
+import OSLog
 import PixShaftCore
 import SwiftUI
 
@@ -17,6 +18,7 @@ struct PixShaftApp: App {
   @State private var discoveryRoot = UUID()
   @State private var rankingsRoot = UUID()
   @State private var link: PixivWorkLink?
+  @State private var pendingURL: URL?
 
   var body: some Scene {
     let backups = delegate.backups
@@ -27,12 +29,10 @@ struct PixShaftApp: App {
           AppLockScreen()
         } else {
           TabView(selection: $selectedTab) {
-            AppNavigation { DiscoverView { selectedTab = .rankings } }
-              .id(discoveryRoot)
+            AppNavigation(resetID: discoveryRoot) { DiscoverView { selectedTab = .rankings } }
               .tag(AppTab.discover)
               .tabItem { Label("首页", systemImage: "square.grid.2x2") }
-            AppNavigation { RankingsView() }
-              .id(rankingsRoot)
+            AppNavigation(resetID: rankingsRoot) { RankingsView() }
               .tag(AppTab.rankings)
               .tabItem { Label("排行", systemImage: "chart.bar.xaxis") }
             AppNavigation { NovelsView() }
@@ -55,18 +55,29 @@ struct PixShaftApp: App {
                 }
             }
           }
+          .task(id: pendingURL) {
+            guard let url = pendingURL else { return }
+            pendingURL = nil
+            if let target = PixivWorkLink(url: url) {
+              link = target
+            } else if let source = WidgetArtworkSource(browseURL: url) {
+              Self.navigationLog.info("Open public widget feed \(source.rawValue, privacy: .public)")
+              link = nil
+              switch source {
+              case .rankings:
+                rankingsRoot = UUID()
+                selectedTab = .rankings
+              case .recommendations:
+                discoveryRoot = UUID()
+                selectedTab = .discover
+              }
+            }
+          }
         }
       }
       .onOpenURL { url in
-        if let target = PixivWorkLink(url: url) {
-          link = target
-        } else if let source = WidgetArtworkSource(browseURL: url) {
-          link = nil
-          switch source {
-          case .rankings: rankingsRoot = UUID(); selectedTab = .rankings
-          case .recommendations: discoveryRoot = UUID(); selectedTab = .discover
-          }
-        }
+        Self.navigationLog.info("Received external link")
+        pendingURL = url
       }
       .tint(preferences.accent.color(in: preferences.appearance.scheme ?? systemScheme))
       .preferredColorScheme(preferences.appearance.scheme)
@@ -114,6 +125,8 @@ struct PixShaftApp: App {
       }
     }
   }
+
+  private static let navigationLog = Logger(subsystem: "org.pixshaft.ios", category: "navigation")
 }
 
 private enum AppTab: Hashable { case discover, rankings, novels, search, library }
@@ -142,6 +155,7 @@ extension EnvironmentValues {
 private struct AppNavigation<Content: View>: View {
   @Environment(AppPreferences.self) private var preferences
   var allowsSplitView = true
+  var resetID: UUID? = nil
   @ViewBuilder let content: () -> Content
   @State private var sidebarPath = NavigationPath()
   @State private var detailPath = NavigationPath()
@@ -158,11 +172,17 @@ private struct AppNavigation<Content: View>: View {
         sidebar
       }
     }
+    .onChange(of: resetID) { _, _ in
+      sidebarPath = NavigationPath()
+      detailPath = NavigationPath()
+      selected = nil
+      columns = .all
+    }
   }
 
   private var sidebar: some View {
     NavigationStack(path: $sidebarPath) {
-      content().modifier(PixShaftDestinations())
+      content().id(resetID).modifier(PixShaftDestinations())
     }
   }
 

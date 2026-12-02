@@ -82,12 +82,21 @@ jobs:
           unzip -tq "$ipa"
           cp "$simulator" "$release/PixShaft-$version-Simulator.zip"
           has_preview=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" \
-            --jq 'any(.artifacts[]; .name == "PixShaft-launch-screens" and (.expired | not))')
+            --jq 'any(.artifacts[]; .name == "PixShaft-UI-review" and (.expired | not))')
           if [[ "$has_preview" == true ]]; then
-            preview="$RUNNER_TEMP/ios-launch-screens"
-            gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name PixShaft-launch-screens --dir "$preview"
-            file "$preview/recommendations.png" | grep -q 'PNG image data'
-            cp "$preview/recommendations.png" "$release/PixShaft-$version-Discover.png"
+            preview="$RUNNER_TEMP/ios-ui-review"
+            gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name PixShaft-UI-review --dir "$preview"
+            for screen in 01-discover 05-library; do
+              filename=$(jq -er --arg prefix "${screen}_" '
+                [.[] | .attachments[] | select(.isAssociatedWithFailure == false)
+                 | select(.suggestedHumanReadableName | startswith($prefix)) | .exportedFileName]
+                | unique | select(length == 1) | first
+              ' "$preview/manifest.json")
+              [[ "$filename" =~ ^[A-Za-z0-9-]+\.png$ ]]
+              file "$preview/$filename" | grep -q 'PNG image data'
+              if [[ "$screen" == 01-discover ]]; then name=Discover; else name=Library; fi
+              cp "$preview/$filename" "$release/PixShaft-$version-$name.png"
+            done
           fi
           (cd "$release" && sha256sum ./*)
 

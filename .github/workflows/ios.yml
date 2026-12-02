@@ -73,19 +73,6 @@ jobs:
           pid=${launch##*: }
           sleep 5
           ps -p "$pid" -o command= | grep '/PixShaft.app/PixShaft'
-      - name: Capture the installed discovery screen
-        run: |
-          mkdir -p "$RUNNER_TEMP/PixShaftLaunchReview"
-          container=$(xcrun simctl get_app_container "$PIXSHAFT_SIMULATOR" org.pixshaft.ios data)
-          for attempt in {1..12}; do
-            [[ -s "$container/Library/Caches/PixShaft/Feeds/guest/artwork-recommendations.json" ]] && break
-            sleep 1
-          done
-          xcrun simctl io "$PIXSHAFT_SIMULATOR" screenshot "$RUNNER_TEMP/PixShaftLaunchReview/recommendations.png"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PixShaft-launch-screens
-          path: ${{ runner.temp }}/PixShaftLaunchReview/*.png
       - name: Test browsing and capture iPhone screens
         timeout-minutes: 24
         env:
@@ -103,6 +90,10 @@ jobs:
           if [[ -d "$RUNNER_TEMP/PixShaftUI.xcresult" ]]; then
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/PixShaftUI.xcresult" \
               --output-path "$RUNNER_TEMP/PixShaftUIReview"
+          fi
+          if [[ -n "$PIXSHAFT_SIMULATOR" ]]; then
+            xcrun simctl spawn "$PIXSHAFT_SIMULATOR" log show --last 10m --info --style compact \
+              --predicate 'subsystem == "org.pixshaft.ios" AND category == "navigation"'
           fi
       - uses: actions/upload-artifact@v4
         if: always()

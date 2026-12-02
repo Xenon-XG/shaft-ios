@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RanksCover: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
   let open: () -> Void
 
   var body: some View {
@@ -22,15 +23,15 @@ struct RanksCover: View {
           let paper = ShaftTheme.cover
           ZStack(alignment: .trailing) {
             paper
-            Image("RankCover").resizable().scaledToFill()
-              .frame(width: proxy.size.width * 0.70, height: proxy.size.height)
-              .clipped()
-          }
-          .overlay {
-            LinearGradient(
-              stops: [.init(color: paper, location: 0.34), .init(color: paper.opacity(0.96), location: 0.42),
-                      .init(color: paper.opacity(0.45), location: 0.57), .init(color: .clear, location: 0.77)],
-              startPoint: .leading, endPoint: .trailing)
+            if !typeSize.isAccessibilitySize {
+              Image("RankCover").resizable().scaledToFill()
+                .frame(width: proxy.size.width * 0.70, height: proxy.size.height)
+                .clipped()
+              LinearGradient(
+                stops: [.init(color: paper, location: 0.34), .init(color: paper.opacity(0.96), location: 0.42),
+                        .init(color: paper.opacity(0.45), location: 0.57), .init(color: .clear, location: 0.77)],
+                startPoint: .leading, endPoint: .trailing)
+            }
           }
         }
       }
