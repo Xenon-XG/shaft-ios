@@ -69,10 +69,7 @@ jobs:
           xcrun simctl install "$device" "$app"
           container=$(xcrun simctl get_app_container "$device" org.pixshaft.ios data)
           python3 ios/UITests/prepare-library.py "$container"
-          files_group=$(xcrun simctl get_app_container "$device" com.apple.DocumentsApp group.com.apple.FileProvider.LocalStorage)
-          test -d "$files_group"
-          mkdir -p "$files_group/File Provider Storage"
-          cp ios/UITests/Fixtures/ShaftLogin-Example.json "$files_group/File Provider Storage/"
+          python3 ios/UITests/prepare-files.py "$device" "$container"
           xcrun simctl privacy "$device" grant photos-add org.pixshaft.ios
           xcrun simctl status_bar "$device" override --time '9:41'
           launch=$(xcrun simctl launch --terminate-running-process "$device" org.pixshaft.ios)

@@ -101,17 +101,87 @@ final class BrowsingUITests: XCTestCase {
     }
     let app = launch()
     app.tabBars.buttons["我的"].tap()
-    app.buttons["library.account"].tap()
+    let account = app.descendants(matching: .any)["library.account"].firstMatch
+    XCTAssertTrue(account.waitForExistence(timeout: 8))
+    account.tap()
+    let importAccount = app.buttons["accounts.import"]
+    XCTAssertTrue(importAccount.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["注册 Pixiv 账号"].exists)
+    importAccount.tap()
+    let oldAccounts = app.buttons["accountImport.file"]
+    XCTAssertTrue(oldAccounts.waitForExistence(timeout: 8))
+    oldAccounts.tap()
+    selectFile("ShaftBackup5-Example", in: app)
+    XCTAssertTrue(app.staticTexts["迁移测试账号"].waitForExistence(timeout: 12))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.buttons["accounts.configuration"].tap()
     let importer = app.buttons["loginConfig.import"]
     let save = app.buttons["loginConfig.save"]
     XCTAssertTrue(importer.waitForExistence(timeout: 8))
     XCTAssertFalse(save.isEnabled)
     importer.tap()
+    selectFile("ShaftLogin-Example", in: app)
+    let clientID = app.textFields["loginConfig.clientID"]
+    let filled = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value == %@", "fixture-only-client"), object: clientID)
+    XCTAssertEqual(XCTWaiter.wait(for: [filled], timeout: 8), .completed)
+    XCTAssertTrue(app.secureTextFields["loginConfig.secret"].exists)
+    XCTAssertTrue(app.secureTextFields["loginConfig.salt"].exists)
+    XCTAssertTrue(save.isEnabled)
+    XCTAssertFalse(app.buttons["移除本机配置"].exists)
 
-    let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消"])).firstMatch
+    importer.tap()
+    let cancel = filePickerClose(in: app)
     XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+    cancel.tap()
+    XCTAssertTrue(clientID.waitForExistence(timeout: 8))
+    XCTAssertEqual(clientID.value as? String, "fixture-only-client")
+    XCTAssertTrue(save.isEnabled)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+  }
+
+  @MainActor
+  func testZRestoreShaft5DataBackupAndOpenImportedCollection() throws {
+    guard ProcessInfo.processInfo.environment["EXPECT_LOGIN_FIXTURE"] == "1" else {
+      throw XCTSkip("This test requires the legacy Shaft fixture in Files.")
+    }
+    let app = launch()
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["library.settings"].tap()
+    let backupSettings = app.buttons["备份与恢复"]
+    if !backupSettings.isHittable { app.swipeUp() }
+    XCTAssertTrue(backupSettings.waitForExistence(timeout: 8))
+    backupSettings.tap()
+    let importer = app.buttons["shaftBackup.import"]
+    XCTAssertTrue(importer.waitForExistence(timeout: 8))
+    importer.tap()
+    selectFile("ShaftBackup5-Example", in: app)
+    let merge = app.buttons["合并"]
+    XCTAssertTrue(merge.waitForExistence(timeout: 8))
+    merge.tap()
+    XCTAssertTrue(app.alerts.staticTexts["备份已合并。"].waitForExistence(timeout: 12))
+    app.alerts.buttons["好"].tap()
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(app.buttons["settings.appearance.dark"].isSelected)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    let collections = app.buttons["library.savedCollections"]
+    if !collections.isHittable { app.swipeUp() }
+    XCTAssertTrue(collections.isHittable)
+    collections.tap()
+    app.buttons.containing(.staticText, identifier: "迁移测试精华").firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["示例作品"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  private func filePickerClose(in app: XCUIApplication) -> XCUIElement {
+    app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消", "Close", "关闭"])).firstMatch
+  }
+
+  @MainActor
+  private func selectFile(_ name: String, in app: XCUIApplication) {
+    XCTAssertTrue(filePickerClose(in: app).waitForExistence(timeout: 12))
     let elements = app.descendants(matching: .any)
-    let file = elements.matching(NSPredicate(format: "label BEGINSWITH %@", "ShaftLogin-Example")).firstMatch
+    let file = elements.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
     let local = elements.matching(NSPredicate(
       format: "label CONTAINS[c] 'On My iPhone' OR label CONTAINS '我的 iPhone' OR label CONTAINS '我的iPhone'"
     )).firstMatch
@@ -123,24 +193,8 @@ final class BrowsingUITests: XCTestCase {
       browse.tap()
     }
     if !file.exists && local.waitForExistence(timeout: 5) { local.tap() }
-    XCTAssertTrue(file.waitForExistence(timeout: 8), "Files must list the synthetic JSON on the device.")
+    XCTAssertTrue(file.waitForExistence(timeout: 12), "Files must list the synthetic JSON on the device.")
     file.tap()
-    let clientID = app.textFields["loginConfig.clientID"]
-    let filled = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "value == %@", "fixture-only-client"), object: clientID)
-    XCTAssertEqual(XCTWaiter.wait(for: [filled], timeout: 8), .completed)
-    XCTAssertTrue(app.secureTextFields["loginConfig.secret"].exists)
-    XCTAssertTrue(app.secureTextFields["loginConfig.salt"].exists)
-    XCTAssertTrue(save.isEnabled)
-    XCTAssertFalse(app.buttons["移除本机配置"].exists)
-
-    importer.tap()
-    XCTAssertTrue(cancel.waitForExistence(timeout: 8))
-    cancel.tap()
-    XCTAssertTrue(clientID.waitForExistence(timeout: 8))
-    XCTAssertEqual(clientID.value as? String, "fixture-only-client")
-    XCTAssertTrue(save.isEnabled)
-    XCTAssertFalse(app.alerts.firstMatch.exists)
   }
 
   @MainActor

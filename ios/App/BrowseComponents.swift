@@ -219,17 +219,11 @@ struct PixivSignInAction: View {
   var body: some View {
     if session.signingIn {
       ProgressView("正在登录…")
-    } else if session.user == nil, !session.accounts.isEmpty {
+    } else {
       NavigationLink { AccountsView() } label: {
-        Label("选择已有账号", systemImage: "person.2.fill")
+        Label(session.accounts.isEmpty ? "登录或导入 Pixiv 账号" : "选择已有账号", systemImage: "person.crop.circle")
       }
       .buttonStyle(ShaftPrimaryButton())
-    } else if session.canSignIn {
-      Button("登录 Pixiv", systemImage: "person.crop.circle") { Task { await session.signIn() } }
-        .buttonStyle(ShaftPrimaryButton())
-    } else {
-      NavigationLink { PixivLoginSettingsView() } label: { Label("配置 Pixiv 登录", systemImage: "key.fill") }
-        .buttonStyle(ShaftPrimaryButton())
     }
     if let error = session.errorMessage { Text(error).font(.footnote).foregroundStyle(.secondary) }
   }

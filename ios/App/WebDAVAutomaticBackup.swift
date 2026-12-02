@@ -61,6 +61,7 @@ final class WebDAVAutomaticBackup {
   private(set) var lastMessage = UserDefaults.standard.string(forKey: WebDAVAutomaticBackup.messageKey)
   private(set) var lastDate = UserDefaults.standard.object(forKey: WebDAVAutomaticBackup.dateKey) as? Date
   private(set) var schedulingError: String?
+  private(set) var savedCollections: [ShaftSavedCollection] = []
   var enabled = UserDefaults.standard.bool(forKey: WebDAVAutomaticBackup.enabledKey) {
     didSet {
       guard oldValue != enabled else { return }
@@ -80,6 +81,27 @@ final class WebDAVAutomaticBackup {
   @ObservationIgnored private var scheduleRevision = 0
   @ObservationIgnored private var work: Task<Void, Never>?
 
+  private let collectionsFile = URL.applicationSupportDirectory.appending(path: "PixShaft/SavedCollections.json")
+
+  func loadCollections() throws {
+    do {
+      savedCollections = try JSONDecoder().decode([ShaftSavedCollection].self, from: Data(contentsOf: collectionsFile))
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      savedCollections = []
+    }
+  }
+
+  func replaceCollections(_ collections: [ShaftSavedCollection]) throws {
+    try FileManager.default.createDirectory(at: collectionsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try JSONEncoder().encode(collections).write(to: collectionsFile, options: .atomic)
+    savedCollections = collections
+  }
+
+  func mergeCollections(_ collections: [ShaftSavedCollection]) throws {
+    try loadCollections()
+    try replaceCollections(ShaftSavedCollection.merge(savedCollections, with: collections))
+  }
+
   func saveConnection(_ connection: SavedWebDAVConnection, password: String) throws {
     try EndpointKeychain.write(password, service: .webDAV, account: connection.credentialAccount)
     connection.save()
@@ -96,14 +118,17 @@ final class WebDAVAutomaticBackup {
   }
 
   func snapshot(includeHistory: Bool) async throws -> ShaftBackup {
-    ShaftBackup(
+    try loadCollections()
+    return ShaftBackup(
       preferences: .init(
         appearance: preferences.appearance.rawValue, accent: preferences.accent.rawValue,
         tabletTwoPane: preferences.tabletTwoPane,
         recordHistory: UserDefaults.standard.object(forKey: "recordBrowsingHistory.v1") as? Bool ?? true,
-        galleryLayout: preferences.galleryLayout.rawValue, galleryColumns: preferences.galleryColumns),
+        galleryLayout: preferences.galleryLayout.rawValue, galleryColumns: preferences.galleryColumns,
+        aiVisibility: preferences.filter.aiVisibility),
       contentFilter: preferences.filter, pinnedArtists: artists.artists, searches: try searches.backupSnapshot(),
-      history: includeHistory ? try await history.snapshot() : nil)
+      history: includeHistory ? try await history.snapshot() : nil,
+      savedCollections: savedCollections.isEmpty ? nil : savedCollections)
   }
 
   func uploadManually(with client: WebDAVBackupClient, includeHistory: Bool) async throws {

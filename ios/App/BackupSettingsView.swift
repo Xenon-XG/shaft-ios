@@ -43,10 +43,11 @@ struct BackupSettingsView: View {
         Toggle("包含浏览记录", isOn: $includeHistory)
         Button("导出 JSON 备份") { export() }
         Button("导入 Shaft 备份") { importing = true }
+          .accessibilityIdentifier("shaftBackup.import")
       } header: {
         Text("本地备份")
       } footer: {
-        Text("备份包含外观、屏蔽、置顶画师和搜索记录。浏览记录可选。导入支持 Shaft 的 JSON 和 gzip 备份，文件改名后也可选择。")
+      Text("备份包含外观、屏蔽、置顶画师和搜索记录。浏览记录可选。支持 Android Shaft 5.0.x 的 JSON 及较新版本的 gzip 备份。")
       }
       Section("WebDAV 连接") {
         TextField("HTTPS 地址", text: $endpoint)
@@ -145,7 +146,7 @@ struct BackupSettingsView: View {
       Text(
         backup.preferences == nil
           ? "备份中的记录将与本机记录合并。"
-          : "备份中的记录将与本机记录合并，同时应用备份中的外观和浏览记录设置。")
+          : "备份中的记录将与本机记录合并，同时应用其中可在 iOS 使用的设置。")
     }
     .alert(
       "备份与恢复",
@@ -159,23 +160,26 @@ struct BackupSettingsView: View {
     if let records = backup.history { try await history.merge(records) }
     if let pinned = backup.pinnedArtists { try artists.merge(pinned) }
     if let keywords = backup.searches { try searches.merge(keywords) }
+    if let collections = backup.savedCollections, !collections.isEmpty { try backups.mergeCollections(collections) }
     if let filter = backup.contentFilter {
       preferences.filter.mergeBlocklist(filter)
-      if backup.preferences != nil { preferences.filter.aiVisibility = filter.aiVisibility }
+      // Older iOS exports stored this option in the filter alongside a native accent.
+      if backup.preferences?.accent != nil { preferences.filter.aiVisibility = filter.aiVisibility }
     }
     if let settings = backup.preferences {
-      if let appearance = AppAppearance(rawValue: settings.appearance) {
+      if let appearance = settings.appearance.flatMap(AppAppearance.init(rawValue:)) {
         preferences.appearance = appearance
       }
-      if let accent = AppAccent(rawValue: settings.accent) { preferences.accent = accent }
+      if let accent = settings.accent.flatMap(AppAccent.init(rawValue:)) { preferences.accent = accent }
       if let layout = settings.galleryLayout.flatMap(GalleryLayout.init(rawValue:)) {
         preferences.galleryLayout = layout
       }
       if let columns = settings.galleryColumns, (2...4).contains(columns) {
         preferences.galleryColumns = columns
       }
-      preferences.tabletTwoPane = settings.tabletTwoPane
-      recordHistory = settings.recordHistory
+      if let twoPane = settings.tabletTwoPane { preferences.tabletTwoPane = twoPane }
+      if let captureHistory = settings.recordHistory { recordHistory = captureHistory }
+      if let aiVisibility = settings.aiVisibility { preferences.filter.aiVisibility = aiVisibility }
     }
     feedback = "备份已合并。"
   }
@@ -204,9 +208,7 @@ struct BackupSettingsView: View {
   private func importBackup(at url: URL) {
     run {
       let reader = Task.detached(priority: .utility) {
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
-        return try ShaftBackup.read(from: url)
+        try readSelectedDocument(url, using: ShaftBackup.read(from:))
       }
       let backup = try await withTaskCancellationHandler {
         try await reader.value

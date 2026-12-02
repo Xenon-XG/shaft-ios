@@ -8,41 +8,55 @@ struct AccountsView: View {
 
   var body: some View {
     List {
-      Section("Pixiv 账号") {
-        ForEach(session.accounts, id: \.id) { account in
-          Button {
-            session.switchAccount(to: account.id)
-          } label: {
-            HStack(spacing: 12) {
-              Image(systemName: "person.crop.circle").foregroundStyle(ShaftTheme.accent)
-              VStack(alignment: .leading, spacing: 4) {
-                Text(account.name.isEmpty ? "Pixiv 账号" : account.name).foregroundStyle(.primary)
-                Text("ID \(account.id)").font(.footnote).foregroundStyle(ShaftTheme.muted)
+      if !session.accounts.isEmpty {
+        Section("Pixiv 账号") {
+          ForEach(session.accounts, id: \.id) { account in
+            Button {
+              session.switchAccount(to: account.id)
+            } label: {
+              HStack(spacing: 12) {
+                Image(systemName: "person.crop.circle").foregroundStyle(ShaftTheme.accent)
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(account.name.isEmpty ? "Pixiv 账号" : account.name).foregroundStyle(.primary)
+                  Text("ID \(account.id)").font(.footnote).foregroundStyle(ShaftTheme.muted)
+                }
+                Spacer()
+                if session.user?.id == account.id {
+                  Image(systemName: "checkmark").accessibilityLabel("当前账号")
+                }
               }
-              Spacer()
-              if session.user?.id == account.id {
-                Image(systemName: "checkmark").accessibilityLabel("当前账号")
-              }
+              .frame(minHeight: 48)
             }
-            .frame(minHeight: 48)
-          }
-          .disabled(session.signingIn || session.user?.id == account.id)
-          .swipeActions(allowsFullSwipe: false) {
-            Button("移除此账号", role: .destructive) { deleting = account }
-              .disabled(session.signingIn)
+            .disabled(session.signingIn || session.user?.id == account.id)
+            .swipeActions(allowsFullSwipe: false) {
+              Button("移除此账号", role: .destructive) { deleting = account }
+                .disabled(session.signingIn)
+            }
           }
         }
-        if session.canSignIn {
-          Button {
-            Task { await session.signIn() }
-          } label: {
-            if session.signingIn {
-              ProgressView("正在登录…")
-            } else {
-              Label("添加账号", systemImage: "person.badge.plus")
-            }
+      }
+      Section {
+        if session.signingIn {
+          ProgressView("正在登录…")
+        } else {
+          Button("通过 Pixiv 登录", systemImage: "safari") { Task { await session.signIn() } }
+            .disabled(!session.canSignIn)
+          Button("注册 Pixiv 账号", systemImage: "person.badge.plus") {
+            Task { await session.signIn(creatingAccount: true) }
           }
-          .disabled(session.signingIn)
+          .disabled(!session.canSignIn)
+          NavigationLink {
+            ShaftAccountImportView()
+          } label: {
+            Label("从旧版 Shaft 导入账号", systemImage: "square.and.arrow.down")
+          }
+          .accessibilityIdentifier("accounts.import")
+        }
+      } header: {
+        Text(session.accounts.isEmpty ? "登录方式" : "添加账号")
+      } footer: {
+        if !session.canSignIn {
+          Text("使用 Pixiv 登录或恢复旧账号前，请先保存对应的 Pixiv 登录配置。")
         }
       }
       if session.user != nil {
@@ -53,6 +67,7 @@ struct AccountsView: View {
       }
       Section {
         NavigationLink("Pixiv 登录配置") { PixivLoginSettingsView() }
+          .accessibilityIdentifier("accounts.configuration")
           .disabled(session.signingIn)
       }
       if let error = session.errorMessage {
@@ -61,7 +76,7 @@ struct AccountsView: View {
     }
     .scrollContentBackground(.hidden)
     .background(ShaftTheme.background)
-    .navigationTitle("账号管理")
+    .navigationTitle(session.accounts.isEmpty ? "登录或导入" : "账号管理")
     .confirmationDialog(
       "移除此账号？",
       isPresented: Binding(
@@ -76,6 +91,105 @@ struct AccountsView: View {
       let name = account.name.isEmpty ? "Pixiv ID \(account.id)" : account.name
       Text("移除 \(name) 会清除此账号尚未同步的收藏和关注。")
     }
+  }
+}
+
+private struct ShaftAccountImportView: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(\.dismiss) private var dismiss
+  @State private var choosingFile = false
+  @State private var fileToRead: URL?
+  @State private var token = ""
+  @State private var accounts: [ShaftAccountImport.Account] = []
+  @State private var failure: String?
+
+  var body: some View {
+    Form {
+      Section {
+        Button("从文件选择", systemImage: "folder") { choosingFile = true }
+          .accessibilityIdentifier("accountImport.file")
+        PasteButton(payloadType: String.self) { values in
+          if let value = values.first { load { try ShaftAccountImport.read(Data(value.utf8)) } }
+        }
+        SecureField("刷新令牌", text: $token)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+        Button("载入刷新令牌", systemImage: "key") {
+          load { try ShaftAccountImport.read(Data(token.utf8)) }
+          token = ""
+        }
+        .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        if fileToRead != nil { ProgressView("正在读取账号备份…") }
+      } header: {
+        Text("旧版 Shaft 账号")
+      } footer: {
+        Text("选择 Shaft-Backup.json、单个账号 JSON，或粘贴刷新令牌。点选下方账号后，应用会向 Pixiv 验证并保存已验证的会话。")
+      }
+      if !accounts.isEmpty {
+        Section("选择要恢复的账号") {
+          ForEach(accounts) { account in
+            Button {
+              Task {
+                if await session.signIn(with: account) { dismiss() }
+              }
+            } label: {
+              Label {
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(account.user.flatMap { $0.name.isEmpty ? nil : $0.name } ?? "Pixiv 账号")
+                  if let user = account.user { Text("ID \(user.id)").font(.caption).foregroundStyle(.secondary) }
+                }
+              } icon: { Image(systemName: "person.crop.circle") }
+            }
+            .disabled(!session.canSignIn)
+          }
+        }
+      }
+      if !session.canSignIn {
+        NavigationLink("Pixiv 登录配置") { PixivLoginSettingsView() }
+      }
+      if session.signingIn { ProgressView("正在验证 Pixiv 账号…") }
+      if let message = failure ?? session.errorMessage {
+        Text(message).font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+    .disabled(session.signingIn || fileToRead != nil)
+    .navigationTitle("导入旧账号")
+    .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.data]) { result in
+      switch result {
+      case .success(let url): fileToRead = url
+      case .failure(let error):
+        if (error as? CocoaError)?.code == .userCancelled { return }
+        failure = "无法打开所选账号备份。"
+      }
+    }
+    .task(id: fileToRead) {
+      guard let url = fileToRead else { return }
+      defer { fileToRead = nil }
+      let reader = Task.detached(priority: .userInitiated) {
+        try readSelectedDocument(url, using: ShaftAccountImport.read(from:))
+      }
+      do {
+        let imported = try await withTaskCancellationHandler {
+          try await reader.value
+        } onCancel: { reader.cancel() }
+        try Task.checkCancellation()
+        load { imported }
+      } catch {
+        if !Task.isCancelled { showImportError(error) }
+      }
+    }
+  }
+
+  private func load(_ operation: () throws -> [ShaftAccountImport.Account]) {
+    do {
+      accounts = try operation()
+      failure = nil
+    } catch {
+      showImportError(error)
+    }
+  }
+
+  private func showImportError(_ error: any Error) {
+    failure = (error as? ShaftAccountImportError)?.errorDescription ?? "无法读取这份旧版 Shaft 账号备份。"
   }
 }
 
@@ -188,24 +302,28 @@ struct PixivLoginSettingsView: View {
   }
 }
 
-private func readLoginFile(_ url: URL) throws -> Data {
+func readSelectedDocument<Value>(_ url: URL, using read: (URL) throws -> Value) throws -> Value {
   let scoped = url.startAccessingSecurityScopedResource()
   defer { if scoped { url.stopAccessingSecurityScopedResource() } }
   var failure: NSError?
-  var result: Result<Data, Error>?
+  var result: Result<Value, Error>?
   NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &failure) { file in
-    result = Result {
-      let handle = try FileHandle(forReadingFrom: file)
-      defer { try? handle.close() }
-      let limit = PixivLoginProfile.maximumImportBytes + 1
-      var bytes = Data()
-      while bytes.count < limit, let chunk = try handle.read(upToCount: limit - bytes.count), !chunk.isEmpty {
-        bytes.append(chunk)
-      }
-      return bytes
-    }
+    result = Result { try read(file) }
   }
   if let failure { throw failure }
   guard let result else { throw CocoaError(.fileReadUnknown) }
   return try result.get()
+}
+
+private func readLoginFile(_ url: URL) throws -> Data {
+  try readSelectedDocument(url) { file in
+    let handle = try FileHandle(forReadingFrom: file)
+    defer { try? handle.close() }
+    let limit = PixivLoginProfile.maximumImportBytes + 1
+    var bytes = Data()
+    while bytes.count < limit, let chunk = try handle.read(upToCount: limit - bytes.count), !chunk.isEmpty {
+      bytes.append(chunk)
+    }
+    return bytes
+  }
 }

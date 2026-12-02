@@ -4,6 +4,7 @@ import SwiftUI
 private enum PersonalRoute: Hashable { case savedWorks }
 
 struct LibraryView: View {
+  @Environment(WebDAVAutomaticBackup.self) private var backups
   @Environment(SessionStore.self) private var session
   @Environment(LibraryStore.self) private var library
   @Environment(DownloadStore.self) private var downloads
@@ -50,11 +51,20 @@ struct LibraryView: View {
             BrowseRow(title: "公开聊天室", symbol: "text.bubble")
           }
         }
+        if !backups.savedCollections.isEmpty {
+          NavigationLink { ShaftSavedCollectionsView() } label: {
+            BrowseRow(title: "Shaft 精华", symbol: "rectangle.stack",
+                      detail: "\(backups.savedCollections.count) 份已导入")
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("library.savedCollections")
+        }
       }
       .padding(20).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
     }
     .background(ShaftTheme.background)
     .navigationTitle("我的")
+    .task { try? backups.loadCollections() }
     .navigationDestination(for: PersonalRoute.self) { _ in SavedWorksView() }
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
@@ -111,16 +121,14 @@ struct LibraryView: View {
 
   @ViewBuilder
   private var accountAction: some View {
-    if !session.accounts.isEmpty {
-      NavigationLink { AccountsView() } label: { accountLabel(action: "账号管理") }
-        .buttonStyle(.plain)
-    } else if session.signingIn {
+    if session.signingIn {
       VStack(alignment: .leading) { identity; ProgressView("正在登录…") }
-    } else if session.canSignIn {
-      Button { Task { await session.signIn() } } label: { accountLabel(action: "登录 Pixiv") }
-        .buttonStyle(.plain)
     } else {
-      NavigationLink { PixivLoginSettingsView() } label: { accountLabel(action: "配置登录") }
+      NavigationLink {
+        AccountsView()
+      } label: {
+        accountLabel(action: session.accounts.isEmpty ? "登录或导入" : "账号管理")
+      }
         .buttonStyle(.plain)
     }
   }
@@ -151,6 +159,61 @@ struct LibraryView: View {
   private var accountName: String {
     guard let user = session.user else { return "访客" }
     return user.name.isEmpty ? "Pixiv 账号" : user.name
+  }
+}
+
+private struct ShaftSavedCollectionsView: View {
+  @Environment(WebDAVAutomaticBackup.self) private var backups
+  @State private var failure: String?
+
+  var body: some View {
+    List {
+      ForEach(backups.savedCollections) { collection in
+        NavigationLink {
+          collectionDetail(collection)
+        } label: {
+          BrowseRow(title: collection.title, symbol: "rectangle.stack", detail: collection.category)
+        }
+        .swipeActions(allowsFullSwipe: false) {
+          Button("移除", systemImage: "trash", role: .destructive) {
+            do { try backups.replaceCollections(backups.savedCollections.filter { $0.id != collection.id }) }
+            catch { failure = "无法更新本机的 Shaft 精华。" }
+          }
+        }
+      }
+      if let failure { Text(failure).foregroundStyle(.secondary) }
+    }
+    .navigationTitle("Shaft 精华")
+  }
+
+  private func collectionDetail(_ collection: ShaftSavedCollection) -> some View {
+    List {
+      if let id = collection.seriesID {
+        NavigationLink(value: SeriesRoute(kind: .manga, series: WorkSeries(id: id, title: collection.title),
+                                          creatorID: collection.creatorID)) {
+          Label("查看漫画系列", systemImage: "books.vertical")
+        }
+      }
+      if let id = collection.creatorID {
+        NavigationLink(value: ArtistRoute(id: id)) { Label("打开画师", systemImage: "person.crop.circle") }
+      }
+      if let id = collection.artworkID {
+        NavigationLink(value: ArtworkRoute.id(id)) { Label("打开原作品", systemImage: "photo") }
+      }
+      ForEach(collection.works) { work in
+        NavigationLink(value: ArtworkRoute.id(work.id)) {
+          HStack {
+            PixivImage(url: work.thumbnail, maxPixels: 128, label: "", contentMode: .fill)
+              .frame(width: 52, height: 52)
+              .clipShape(RoundedRectangle(cornerRadius: 7))
+              .accessibilityHidden(true)
+            Text(work.title)
+          }
+        }
+      }
+    }
+    .navigationTitle(collection.title)
+    .navigationBarTitleDisplayMode(.inline)
   }
 }
 

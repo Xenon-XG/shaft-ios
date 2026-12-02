@@ -1,0 +1,25 @@
+{
+  "settings": {
+    "themeType": "DARK_MODE",
+    "lineCount": 3,
+    "saveViewHistory": false
+  },
+  "muteEntityList": [],
+  "searchEntityList": [],
+  "featureEntityList": [
+    {
+      "uuid": "sample-collection",
+      "name": "迁移测试精华",
+      "dateTime": 1600000000000,
+      "dataType": "插画作品",
+      "illustJson": "[{\"id\":7000000000001,\"title\":\"示例作品\",\"x_restrict\":0}]"
+    }
+  ],
+  "userEntityList": [
+    {
+      "userID": 7000000000002,
+      "loginTime": 1600000000000,
+      "userGson": "{\"refresh_token\":\"fixture-only-refresh-token\",\"user\":{\"id\":7000000000002,\"name\":\"迁移测试账号\"}}"
+    }
+  ]
+}

@@ -3,6 +3,53 @@ import Testing
 
 @testable import PixShaftCore
 
+@Test func shaft5BackupPreservesLegacySettingsCollectionsAndAccountSeparation() throws {
+  let backup = Data(#"""
+    {"settings":{"themeType":"DARK_MODE","lineCount":3,"saveViewHistory":false,"deleteAIIllust":true},
+     "muteEntityList":[{"id":26,"type":3}],"searchEntityList":[],
+     "illustHistoryEntityList":[{"illustID":291,"illustJson":"{\"title\":\"旧插画\"}","time":1700000000000,"type":0}],
+     "featureEntityList":[{"uuid":"legacy-saved-illustrations","dateTime":1600000000000,
+       "dataType":"插画作品","userID":26,"name":"插画精华","illustJson":"[{\"id\":291,\"title\":\"旧插画\",\"x_restrict\":0}]"}],
+     "userEntityList":[{"userID":42,"loginTime":1600000000100,
+       "userGson":"{\"refresh_token\":\"test-only-refresh\",\"user\":{\"id\":\"42\",\"name\":\"测试账号\"}}"}]}
+    """#.utf8)
+  let decoded = try ShaftBackup.read(backup)
+  #expect(decoded.preferences?.appearance == "深色")
+  #expect(decoded.preferences?.galleryColumns == 3)
+  #expect(decoded.preferences?.recordHistory == false)
+  #expect(decoded.preferences?.aiVisibility == .exclude)
+  #expect(decoded.preferences?.accent == nil)
+  #expect(decoded.preferences?.tabletTwoPane == nil)
+  #expect(decoded.contentFilter?.artists == [26])
+  #expect(decoded.history?.first?.title == "旧插画")
+  let collection = try #require(decoded.savedCollections?.first)
+  #expect(collection.title == "插画精华")
+  #expect(collection.creatorID == 26)
+  #expect(collection.works.map(\.id) == [291])
+  #expect(try ShaftBackup.read(decoded.encode()).savedCollections?.first?.id == collection.id)
+  #expect(!String(decoding: try decoded.encode(), as: UTF8.self).contains("test-only-refresh"))
+  let account = try #require(ShaftAccountImport.read(GzipBackup.encode(backup)).first)
+  #expect(account.user?.id == 42)
+  #expect(account.refreshToken == "test-only-refresh")
+  let response = Data(#"{"access_token":"fixture-access","refresh_token":"fixture-rotated","user":{"id":42}}"#.utf8)
+  #expect(try account.verifiedUser(in: JSONDecoder().decode(PixivTokens.self, from: response)).id == 42)
+  let wrongResponse = Data(#"{"access_token":"fixture-access","refresh_token":"fixture-rotated","user":{"id":43}}"#.utf8)
+  let wrong = try JSONDecoder().decode(PixivTokens.self, from: wrongResponse)
+  #expect(throws: ShaftAccountImportError.accountMismatch) { try account.verifiedUser(in: wrong) }
+}
+
+@Test func shaftAccountAcceptsRefreshTokenAndOldClipboardDocuments() throws {
+  let direct = try ShaftAccountImport.read(Data(" test-token_42== \n".utf8))
+  #expect(direct.first?.refreshToken == "test-token_42==")
+  let json = Data(#"{"refresh_token":"test-clipboard-token","user":{"id":9,"name":"示例"}}"#.utf8)
+  #expect(try ShaftAccountImport.read(json).first?.user?.name == "示例")
+  let wrapped = Data(#"{"response":{"refresh_token":"test-wrapped-token","user":{"id":10}}}"#.utf8)
+  #expect(try ShaftAccountImport.read(wrapped).first?.user?.id == 10)
+  let configuration = Data(#"{"client_id":"id","client_secret":"test-secret","hash_salt":"salt"}"#.utf8)
+  #expect(throws: ShaftAccountImportError.invalidAccount) { try ShaftAccountImport.read(configuration) }
+  #expect(throws: ShaftAccountImportError.invalidAccount) { try ShaftAccountImport.read(Data("[123]".utf8)) }
+}
+
 #if canImport(FoundationNetworking)
   import FoundationNetworking
 #endif

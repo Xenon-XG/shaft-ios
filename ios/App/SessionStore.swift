@@ -87,27 +87,49 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     errorMessage = nil
   }
 
-  func signIn() async {
-    guard let profile = loginProfile, !signingIn else { return }
+  func signIn(creatingAccount: Bool = false) async {
+    await beginSignIn { profile in
+      let verifier = try Self.makeVerifier()
+      let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+      let redirect = try await authorize(
+        at: profile.configuration.loginURL(challenge: challenge, creatingAccount: creatingAccount),
+        ephemeral: creatingAccount || !accounts.isEmpty)
+      guard let code = PixivOAuthConfiguration.authorizationCode(from: redirect) else {
+        throw PixivError.loginRejected
+      }
+      return (try await exchange(.code(code, verifier: verifier), using: profile), nil)
+    }
+  }
+
+  func signIn(with account: ShaftAccountImport.Account) async -> Bool {
+    await beginSignIn { profile in
+      let tokens = try await exchange(.refresh(account.refreshToken), using: profile)
+      return (tokens, try account.verifiedUser(in: tokens))
+    }
+  }
+
+  @discardableResult
+  private func beginSignIn(
+    exchangeTokens: (PixivLoginProfile) async throws -> (PixivTokens, PixivTokens.User?)
+  ) async -> Bool {
+    guard let profile = loginProfile, !signingIn else { return false }
     signingIn = true
     errorMessage = nil
     defer { signingIn = false }
     do {
       if !vaultLoaded { try loadVault() }
-      let verifier = try Self.makeVerifier()
-      let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
-      let redirect = try await authorize(
-        at: profile.configuration.loginURL(challenge: challenge), ephemeral: !accounts.isEmpty)
-      guard let code = PixivOAuthConfiguration.authorizationCode(from: redirect) else {
-        throw PixivError.loginRejected
-      }
-      let tokens = try await exchange(.code(code, verifier: verifier), using: profile)
-      guard let user = tokens.user, user.id > 0 else { throw PixivError.unexpectedResponse }
+      let (tokens, verifiedUser) = try await exchangeTokens(profile)
+      try Task.checkCancellation()
+      guard let user = verifiedUser ?? tokens.user, user.id > 0 else { throw PixivError.unexpectedResponse }
       try save(tokens, user: user, activate: true)
+      return true
+    } catch is CancellationError {
+      return false
     } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
-      return
+      return false
     } catch {
       errorMessage = error.localizedDescription
+      return false
     }
   }
 

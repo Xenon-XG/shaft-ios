@@ -40,17 +40,19 @@ public enum ShaftBackupError: Equatable, LocalizedError {
 
 public struct ShaftBackup: Sendable {
   public struct Preferences: Codable, Equatable, Sendable {
-    public let appearance: String
-    public let accent: String
-    public let tabletTwoPane: Bool
-    public let recordHistory: Bool
+    public let appearance: String?
+    public let accent: String?
+    public let tabletTwoPane: Bool?
+    public let recordHistory: Bool?
 
     public let galleryLayout: String?
     public let galleryColumns: Int?
+    public let aiVisibility: ContentFilter.AIVisibility?
 
     public init(
-      appearance: String, accent: String, tabletTwoPane: Bool, recordHistory: Bool,
-      galleryLayout: String? = nil, galleryColumns: Int? = nil
+      appearance: String? = nil, accent: String? = nil, tabletTwoPane: Bool? = nil,
+      recordHistory: Bool? = nil, galleryLayout: String? = nil, galleryColumns: Int? = nil,
+      aiVisibility: ContentFilter.AIVisibility? = nil
     ) {
       self.galleryLayout = galleryLayout
       self.galleryColumns = galleryColumns
@@ -58,6 +60,7 @@ public struct ShaftBackup: Sendable {
       self.accent = accent
       self.tabletTwoPane = tabletTwoPane
       self.recordHistory = recordHistory
+      self.aiVisibility = aiVisibility
     }
   }
 
@@ -66,17 +69,19 @@ public struct ShaftBackup: Sendable {
   public let pinnedArtists: [PinnedArtist]?
   public let searches: [String: [RememberedSearch]]?
   public let history: [HistoryEntry]?
+  public let savedCollections: [ShaftSavedCollection]?
 
   public init(
     preferences: Preferences? = nil, contentFilter: ContentFilter? = nil,
     pinnedArtists: [PinnedArtist]? = nil, searches: [String: [RememberedSearch]]? = nil,
-    history: [HistoryEntry]? = nil
+    history: [HistoryEntry]? = nil, savedCollections: [ShaftSavedCollection]? = nil
   ) {
     self.preferences = preferences
     self.contentFilter = contentFilter
     self.pinnedArtists = pinnedArtists
     self.searches = searches
     self.history = history
+    self.savedCollections = savedCollections
   }
 
   public func encode(compressed: Bool = false) throws -> Data {
@@ -88,25 +93,29 @@ public struct ShaftBackup: Sendable {
   }
 
   public static func read(from file: URL) throws -> ShaftBackup {
+    do {
+      return try read(fileContents(at: file, maximumBytes: GzipBackup.maximumSize))
+    } catch is DecodingError {
+      throw ShaftBackupError.invalidBackup
+    }
+  }
+
+  static func fileContents(at file: URL, maximumBytes: Int) throws -> Data {
     let values = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
     if values.isRegularFile == false { throw ShaftBackupError.invalidBackup }
-    if let size = values.fileSize, size > GzipBackup.maximumSize { throw ShaftBackupError.tooLarge }
+    if let size = values.fileSize, size > maximumBytes { throw ShaftBackupError.tooLarge }
     let handle = try FileHandle(forReadingFrom: file)
     defer { try? handle.close() }
     var contents = Data()
     while let chunk = try handle.read(upToCount: 256 * 1_024), !chunk.isEmpty {
       try Task.checkCancellation()
-      guard contents.count <= GzipBackup.maximumSize - chunk.count else {
+      guard contents.count <= maximumBytes - chunk.count else {
         throw ShaftBackupError.tooLarge
       }
       contents.append(chunk)
     }
     try Task.checkCancellation()
-    do {
-      return try read(contents)
-    } catch is DecodingError {
-      throw ShaftBackupError.invalidBackup
-    }
+    return contents
   }
 
   public static func read(_ source: Data) throws -> ShaftBackup {
@@ -119,16 +128,22 @@ public struct ShaftBackup: Sendable {
       let native = try decoder.decode(Native.self, from: data)
       return ShaftBackup(
         preferences: native.preferences, contentFilter: native.contentFilter,
-        pinnedArtists: native.pinnedArtists, searches: native.searches, history: native.history)
+        pinnedArtists: native.pinnedArtists, searches: native.searches, history: native.history,
+        savedCollections: native.savedCollections)
     }
     let filter = try? ContentFilterBackup.importing(data, into: ContentFilter())
     let pinned = try? PinnedArtistsBackup.restore(data, into: [])
     let history = try? BrowsingHistory.readBackup(data)
     let searches = (try? decoder.decode(AndroidSearchBackup.self, from: data))?.searches
-    guard filter != nil || pinned != nil || history != nil || searches != nil else {
+    let settings = (try? decoder.decode(AndroidSettingsBackup.self, from: data))?.settings?.preferences
+    let collections = (try? decoder.decode(AndroidSavedCollections.self, from: data))?.collections
+    guard filter != nil || pinned != nil || history != nil || searches != nil || settings != nil
+      || collections != nil else {
       throw ShaftBackupError.invalidBackup
     }
-    return ShaftBackup(contentFilter: filter, pinnedArtists: pinned, searches: searches, history: history)
+    return ShaftBackup(
+      preferences: settings, contentFilter: filter, pinnedArtists: pinned, searches: searches,
+      history: history, savedCollections: collections)
   }
 
   private struct Header: Decodable { let pixShaftVersion: Int? }
@@ -140,6 +155,7 @@ public struct ShaftBackup: Sendable {
     let pinnedArtists: [PinnedArtist]?
     let searches: [String: [RememberedSearch]]?
     let history: [HistoryEntry]?
+    let savedCollections: [ShaftSavedCollection]?
 
     init(_ backup: ShaftBackup) {
       pixShaftVersion = 1
@@ -148,6 +164,7 @@ public struct ShaftBackup: Sendable {
       pinnedArtists = backup.pinnedArtists
       searches = backup.searches
       history = backup.history
+      savedCollections = backup.savedCollections
     }
   }
 
@@ -180,6 +197,33 @@ public struct ShaftBackup: Sendable {
         }
       }
       return result
+    }
+  }
+
+  private struct AndroidSettingsBackup: Decodable {
+    let settings: Settings?
+
+    struct Settings: Decodable {
+      let themeType: String?
+      let saveViewHistory: Bool?
+      let deleteAIIllust: Bool?
+      let tabletLayout: Bool?
+      let illustListLayout: Int?
+      let lineCount: Int?
+
+      var preferences: Preferences? {
+        let legacyThemes = ["DEFAULT_MODE": "跟随系统", "LIGHT_MODE": "浅色", "DARK_MODE": "深色"]
+        let appearance = themeType.flatMap { legacyThemes[$0] }
+        let layouts: [Int: GalleryLayout] = [0: .masonry, 1: .grid, 2: .justified, 3: .single]
+        let layout = illustListLayout.flatMap { layouts[$0]?.rawValue }
+        let columns = lineCount.flatMap { (2...4).contains($0) ? $0 : nil }
+        let ai: ContentFilter.AIVisibility? = deleteAIIllust.map { $0 ? .exclude : .all }
+        guard appearance != nil || saveViewHistory != nil || layout != nil || columns != nil
+          || tabletLayout != nil || ai != nil else { return nil }
+        return Preferences(
+          appearance: appearance, tabletTwoPane: tabletLayout, recordHistory: saveViewHistory,
+          galleryLayout: layout, galleryColumns: columns, aiVisibility: ai)
+      }
     }
   }
 }

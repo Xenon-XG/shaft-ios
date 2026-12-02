@@ -13,9 +13,9 @@ public struct PixivOAuthConfiguration: Sendable {
     self.clientSecret = clientSecret
   }
 
-  public func loginURL(challenge: String) -> URL {
+  public func loginURL(challenge: String, creatingAccount: Bool = false) -> URL {
     PixivClient.url(
-      "app-api.pixiv.net", path: "/web/v1/login",
+      "app-api.pixiv.net", path: creatingAccount ? "/web/v1/provisional-accounts/create" : "/web/v1/login",
       parameters: [
         ("code_challenge", challenge), ("code_challenge_method", "S256"),
         ("client", "pixiv-android"),

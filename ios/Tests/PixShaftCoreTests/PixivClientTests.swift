@@ -88,6 +88,10 @@ import Testing
   #expect(
     components.queryItems?.contains(URLQueryItem(name: "code_challenge_method", value: "S256"))
       == true)
+  let signup = config.loginURL(challenge: "abc-_", creatingAccount: true)
+  #expect(signup.host == login.host)
+  #expect(signup.path == "/web/v1/provisional-accounts/create")
+  #expect(URLComponents(url: signup, resolvingAgainstBaseURL: false)?.queryItems == components.queryItems)
 
   let accepted = try #require(URL(string: "pixiv://account/login?code=a%2Bb"))
   #expect(PixivOAuthConfiguration.authorizationCode(from: accepted) == "a+b")
