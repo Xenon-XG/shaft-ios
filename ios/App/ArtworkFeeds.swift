@@ -337,6 +337,8 @@ struct ArtworkFeedView<Header: View>: View {
 
 struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: View, Header: View>: View {
   @Environment(SessionStore.self) private var session
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var showsBackToTop = false
   let feed: Source
   let emptyMessage: String
   var contentRevision: Int = 0
@@ -372,62 +374,84 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   }
 
   var body: some View {
-    ScrollView {
-      VStack(spacing: 12) {
-        header()
-        if model.items.isEmpty {
-          if model.isLoading {
-            ProgressView("加载作品…")
-              .frame(maxWidth: .infinity, minHeight: 300)
-          } else if let error = model.error {
-            ShaftStatus(title: "加载失败", icon: "wifi.exclamationmark", message: error) {
-              Task { await refresh() }
-            }
-            .frame(minHeight: fallbackURL == nil ? 300 : 200)
-            if let fallbackURL {
-              Link(destination: fallbackURL) {
-                Label("在 Pixiv 网页中打开", systemImage: "arrow.up.right")
-                  .frame(minHeight: 44)
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(spacing: 12) {
+          header()
+          if model.items.isEmpty {
+            if model.isLoading {
+              ProgressView("加载作品…")
+                .frame(maxWidth: .infinity, minHeight: 300)
+            } else if let error = model.error {
+              ShaftStatus(title: "加载失败", icon: "wifi.exclamationmark", message: error) {
+                Task { await refresh() }
               }
+              .frame(minHeight: fallbackURL == nil ? 300 : 200)
+              if let fallbackURL {
+                Link(destination: fallbackURL) {
+                  Label("在 Pixiv 网页中打开", systemImage: "arrow.up.right")
+                    .frame(minHeight: 44)
+                }
+              }
+            } else {
+              ShaftStatus(title: emptyMessage, icon: "photo.on.rectangle")
+                .frame(minHeight: 300)
             }
           } else {
-            ShaftStatus(title: emptyMessage, icon: "photo.on.rectangle")
-              .frame(minHeight: 300)
-          }
-        } else {
-          if let error = model.error {
-            ShaftStatus(title: "刷新失败", icon: "arrow.clockwise", message: error) {
-              Task { await refresh() }
+            if let error = model.error {
+              ShaftStatus(title: "刷新失败", icon: "arrow.clockwise", message: error) {
+                Task { await refresh() }
+              }
             }
+            content(model.items)
           }
-          content(model.items)
-        }
 
-        if model.isLoadingMore {
-          ProgressView("加载下一页…")
-            .frame(minHeight: 48)
-        } else if model.cursor != nil {
-          if let message = model.pagingError {
-            Text(message).font(.footnote).foregroundStyle(ShaftTheme.muted)
-          }
-          Button(model.pagingError == nil ? "加载更多" : "重试下一页") {
-            Task {
-              await model.loadMore(
-                feed, session: session, usesAccount: usesAccount, using: loadPage)
+          if model.isLoadingMore {
+            ProgressView("加载下一页…")
+              .frame(minHeight: 48)
+          } else if model.cursor != nil {
+            if let message = model.pagingError {
+              Text(message).font(.footnote).foregroundStyle(ShaftTheme.muted)
             }
+            Button(model.pagingError == nil ? "加载更多" : "重试下一页") { nextPage() }
+              .buttonStyle(ShaftPrimaryButton())
+              .onAppear {
+                if model.pageAddedItems, model.pagingError == nil { nextPage() }
+              }
           }
-          .buttonStyle(ShaftPrimaryButton())
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
+        .id("feed-start")
+        .onGeometryChange(for: Bool.self) { geometry in
+          geometry.frame(in: .scrollView).minY < -(geometry.bounds(of: .scrollView)?.height ?? 700)
+        } action: { showsBackToTop = $0 }
+      }
+      .overlay(alignment: .bottomTrailing) {
+        if showsBackToTop {
+          Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { proxy.scrollTo("feed-start", anchor: .top) }
+          } label: {
+            Image(systemName: "arrow.up").font(.headline)
+              .frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
+          }
+          .accessibilityLabel("回到顶部")
+          .padding(16)
         }
       }
-      .padding(.horizontal, 20)
-      .padding(.vertical, 12)
-      .frame(maxWidth: 720)
-      .frame(maxWidth: .infinity)
     }
     .background(ShaftTheme.background)
     .refreshable { await refresh() }
     .task(id: FeedIdentity(feed: feed, session: session.revision, content: contentRevision)) {
       await refresh()
+    }
+  }
+
+  private func nextPage() {
+    Task {
+      await model.loadMore(feed, session: session, usesAccount: usesAccount, using: loadPage)
     }
   }
 

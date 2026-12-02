@@ -7,8 +7,8 @@ import WidgetKit
 @main
 struct PixShaftWidgets: WidgetBundle {
   var body: some Widget {
-    ArtworkWidget(source: .recommendations)
-    ArtworkWidget(source: .rankings)
+    RecommendedArtWidget()
+    DailyRankWidget()
   }
 }
 
@@ -114,18 +114,23 @@ private struct ArtworkProvider: TimelineProvider {
   }
 }
 
-private struct ArtworkWidget: Widget {
-  let source: WidgetArtworkSource
+private struct RecommendedArtWidget: Widget {
+  var body: some WidgetConfiguration { artworkWidget(.recommendations) }
+}
 
-  var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "org.pixshaft.ios.widget.\(source.rawValue)", provider: ArtworkProvider(source: source)) { entry in
+private struct DailyRankWidget: Widget {
+  var body: some WidgetConfiguration { artworkWidget(.rankings) }
+}
+
+@MainActor
+private func artworkWidget(_ source: WidgetArtworkSource) -> some WidgetConfiguration {
+  StaticConfiguration(kind: "org.pixshaft.ios.widget.\(source.rawValue)", provider: ArtworkProvider(source: source)) { entry in
       WidgetArtworkView(source: source, entry: entry)
         .containerBackground(.background, for: .widget)
     }
     .configurationDisplayName(source.title)
     .description(source == .rankings ? "查看 Pixiv 公开插画日榜，轻点打开作品。" : "在主屏幕浏览 Pixiv 的全年龄访客推荐。")
     .supportedFamilies([.systemSmall, .systemMedium])
-  }
 }
 
 private struct WidgetArtworkView: View {

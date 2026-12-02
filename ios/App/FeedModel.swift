@@ -9,6 +9,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   private(set) var cursor: PageCursor?
   private(set) var isLoading = false
   private(set) var isLoadingMore = false
+  private(set) var pageAddedItems = false
   private(set) var error: String?
   private(set) var pagingError: String?
 
@@ -100,7 +101,9 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   private func merge(_ batch: FeedBatch<Item>, replacing: Bool) {
     if replacing { items = [] }
     var ids = Set(items.map(\.id))
-    items.append(contentsOf: batch.items.filter { ids.insert($0.id).inserted })
+    let newItems = batch.items.filter { ids.insert($0.id).inserted }
+    pageAddedItems = !newItems.isEmpty
+    items.append(contentsOf: newItems)
     cursor = batch.next.flatMap { seenCursors.contains($0) ? nil : $0 }
   }
 }

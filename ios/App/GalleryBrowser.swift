@@ -210,7 +210,7 @@ private struct ArtworkCard: View {
         .overlay {
           PixivImage(
             url: square ? artwork.thumbnail : artwork.uncroppedThumbnail ?? artwork.thumbnail,
-            maxPixels: square ? 480 : 760, label: artwork.title, contentMode: .fill)
+            maxPixels: square ? 480 : 760, label: artwork.title, contentMode: .fill, cacheThumbnail: true)
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {

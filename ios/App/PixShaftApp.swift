@@ -14,6 +14,8 @@ struct PixShaftApp: App {
   @State private var plaza = PlazaConnection()
   @State private var synonyms = TagSynonymStore()
   @State private var selectedTab = AppTab.discover
+  @State private var discoveryRoot = UUID()
+  @State private var rankingsRoot = UUID()
   @State private var link: PixivWorkLink?
 
   var body: some Scene {
@@ -26,9 +28,11 @@ struct PixShaftApp: App {
         } else {
           TabView(selection: $selectedTab) {
             AppNavigation { DiscoverView { selectedTab = .rankings } }
+              .id(discoveryRoot)
               .tag(AppTab.discover)
               .tabItem { Label("首页", systemImage: "square.grid.2x2") }
             AppNavigation { RankingsView() }
+              .id(rankingsRoot)
               .tag(AppTab.rankings)
               .tabItem { Label("排行", systemImage: "chart.bar.xaxis") }
             AppNavigation { NovelsView() }
@@ -58,7 +62,10 @@ struct PixShaftApp: App {
           link = target
         } else if let source = WidgetArtworkSource(browseURL: url) {
           link = nil
-          selectedTab = source == .rankings ? .rankings : .discover
+          switch source {
+          case .rankings: rankingsRoot = UUID(); selectedTab = .rankings
+          case .recommendations: discoveryRoot = UUID(); selectedTab = .discover
+          }
         }
       }
       .tint(preferences.accent.color(in: preferences.appearance.scheme ?? systemScheme))

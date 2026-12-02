@@ -401,12 +401,14 @@ private struct ArtworkViewer: View {
 
   private enum ImageTool: Identifiable {
     case editor(URL, filename: String)
+    case wallpaper(URL, page: Int)
     case reverseSearch(URL)
     case upscale(URL, filename: String)
     case translate(Int)
 
     var id: String {
       switch self {
+      case .wallpaper(let url, let page): "wallpaper-\(page)-\(url.absoluteString)"
       case .editor(let url, _): "edit-\(url.absoluteString)"
       case .reverseSearch(let url): "search-\(url.absoluteString)"
       case .upscale(let url, _): "upscale-\(url.absoluteString)"
@@ -459,6 +461,7 @@ private struct ArtworkViewer: View {
     .sheet(isPresented: $showingContents) { pageDirectory }
     .sheet(item: $tool) { tool in
       switch tool {
+      case .wallpaper(let url, let page): WallpaperView(artworkID: artworkID, pageIndex: page, url: url)
       case .editor(let url, let filename): ArtworkEditorView(url: url, filename: filename)
       case .reverseSearch(let url): ReverseArtworkSearchView(url: url)
       case .upscale(let url, let filename): ArtworkUpscaleView(url: url, filename: filename)
@@ -682,6 +685,7 @@ private struct ArtworkViewer: View {
       } else {
         Button("导出当前图") { startExport(page.image, page: index) }
       }
+      Button("制作壁纸") { tool = .wallpaper(page.original ?? page.image, page: index) }
       Button("滤镜与抠图") {
         tool = .editor(page.original ?? page.image, filename: "pixiv-\(artworkID)-p\(index + 1)")
       }

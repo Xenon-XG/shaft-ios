@@ -14,13 +14,13 @@ final class ArtworkImageCache {
 
   private init() { cache.totalCostLimit = 48 * 1024 * 1024 }
 
-  func image(at url: URL, size: Int, client: PixivClient, route: PixivImageRoute) async throws
+  func image(at url: URL, size: Int, client: PixivClient, route: PixivImageRoute, cacheThumbnail: Bool = false) async throws
     -> UIImage
   {
     let destination = try route.destination(for: url)
     let key = "\(size):\(destination.absoluteString)" as NSString
     if let cached = cache.object(forKey: key) { return cached }
-    let request = size <= 480 ? URLRequest(url: destination) : nil
+    let request = cacheThumbnail || size <= 480 ? URLRequest(url: destination) : nil
     let cached = request.flatMap { thumbnails.cachedResponse(for: $0)?.data }
     let data: Data
     if let cached {
@@ -87,6 +87,7 @@ struct PixivImage: View {
   var contentMode: ContentMode = .fit
   var showsRetry = false
   var allowsZoom = false
+  var cacheThumbnail = false
 
   @State private var image: UIImage?
   @State private var failed = false
@@ -95,6 +96,7 @@ struct PixivImage: View {
   private struct LoadKey: Hashable {
     let url: URL?
     let retry: Int
+    let pixels: Int
     let route: PixivImageRoute
   }
 
@@ -129,13 +131,13 @@ struct PixivImage: View {
       }
     }
     .clipped()
-    .task(id: LoadKey(url: url, retry: retryCount, route: preferences.imageRoute)) {
+    .task(id: LoadKey(url: url, retry: retryCount, pixels: maxPixels, route: preferences.imageRoute)) {
       failed = false
       image = nil
       guard let url else { return }
       do {
         let loaded = try await ArtworkImageCache.shared.image(
-          at: url, size: maxPixels, client: session.client, route: preferences.imageRoute
+          at: url, size: maxPixels, client: session.client, route: preferences.imageRoute, cacheThumbnail: cacheThumbnail
         )
         try Task.checkCancellation()
         image = loaded

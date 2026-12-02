@@ -299,6 +299,7 @@ struct NovelReaderView: View {
         .font(ShaftTheme.body(13, relativeTo: .footnote))
         .monospacedDigit()
         .accessibilityLabel("阅读进度 \(progress.formatted(.percent))")
+        .accessibilityIdentifier("reader.progress")
       Spacer()
       if let next = document?.nextID {
         NavigationLink(value: NovelRoute.id(next)) {
