@@ -4,7 +4,7 @@ public struct WorkSeries: Codable, Hashable, Identifiable, Sendable {
   public let id: Int64
   public let title: String
 
-  init(id: Int64, title: String) {
+  public init(id: Int64, title: String) {
     self.id = id
     self.title = title
   }
