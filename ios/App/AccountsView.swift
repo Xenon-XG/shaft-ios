@@ -45,14 +45,14 @@ struct AccountsView: View {
             Task { await session.signIn(creatingAccount: true) }
           }
           .disabled(!session.canSignIn)
-          MigrationLink()
         }
       } header: {
         Text(session.accounts.isEmpty ? "登录方式" : "添加账号")
       } footer: {
         if !session.canSignIn {
-          Text("使用 Pixiv 登录或恢复旧账号前，请先保存对应的 Pixiv 登录配置。")
+          Text("网页登录和注册需要先保存 Pixiv 登录配置。")
         }
+        Text("旧账号和备份可在「我的 → 导入与迁移」恢复。")
       }
       if session.user != nil {
         Section {
@@ -90,31 +90,37 @@ struct AccountsView: View {
 }
 
 struct MigrationLink: View {
-  var prominent = false
-
   var body: some View {
     NavigationLink {
       ShaftMigrationView()
     } label: {
-      if prominent {
-        BrowseRow(title: "导入与迁移", symbol: "square.and.arrow.down",
-                  detail: "Shaft 备份、旧账号和登录配置")
-          .padding(.horizontal, 12)
-          .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 14))
-      } else {
-        Label("导入与迁移", systemImage: "square.and.arrow.down")
-      }
+      BrowseRow(title: "导入与迁移", symbol: "square.and.arrow.down",
+                detail: "Shaft 备份、旧账号和登录配置")
+        .padding(.horizontal, 12)
+        .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 14))
     }
     .accessibilityIdentifier("migration.open")
   }
 }
 
 private struct ShaftMigrationView: View {
+  private enum Prompt {
+    case restore
+    case configuration
+
+    var title: String {
+      switch self {
+      case .restore: "确认恢复？"
+      case .configuration: "添加 Pixiv 登录配置"
+      }
+    }
+  }
+
   @Environment(SessionStore.self) private var session
   @Environment(WebDAVAutomaticBackup.self) private var backups
   @State private var choosingFile = false
   @State private var choosingLoginFile = false
-  @State private var choosingLoginMethod = false
+  @State private var prompt: Prompt?
   @State private var showingManualLogin = false
   @State private var selectedFile: URL?
   @State private var backup: ShaftBackup?
@@ -123,7 +129,6 @@ private struct ShaftMigrationView: View {
   @State private var filename: String?
   @State private var token = ""
   @State private var message: String?
-  @State private var confirmingRestore = false
   @State private var restoring = false
   @State private var appliedBackup = false
   @State private var savedConfiguration = false
@@ -137,6 +142,7 @@ private struct ShaftMigrationView: View {
   private var pendingBackup: Bool { backup != nil && !appliedBackup }
   private var pendingProfile: Bool { profile != nil && !savedConfiguration }
   private var hasPreview: Bool { backup != nil || profile != nil || !accounts.isEmpty }
+  private var hasLoginConfiguration: Bool { session.canSignIn || pendingProfile }
 
   private var canRestore: Bool {
     pendingBackup || pendingProfile || (session.canSignIn && !pendingAccounts.isEmpty)
@@ -211,19 +217,42 @@ private struct ShaftMigrationView: View {
         if !Task.isCancelled { report(error) }
       }
     }
-    .confirmationDialog("确认恢复？", isPresented: $confirmingRestore, titleVisibility: .visible) {
-      Button("确认恢复", action: startRestore)
-    } message: {
-      Text(pendingAccounts.isEmpty
-           ? "将恢复此页列出的内容。"
-           : "本机数据会先恢复。具备登录配置后，账号会交给 Pixiv 验证。")
+    .confirmationDialog(
+      prompt?.title ?? "", isPresented: Binding(
+        get: { prompt != nil }, set: { if !$0 { prompt = nil } }
+      ), titleVisibility: .visible, presenting: prompt
+    ) { action in
+      switch action {
+      case .restore:
+        Button("确认恢复", action: startRestore)
+      case .configuration:
+        Button("选择配置文件") { selectFile(forLogin: true) }
+        Button("手动填写配置") { showingManualLogin = true }
+      }
+      Button("取消", role: .cancel) {}
+    } message: { action in
+      switch action {
+      case .restore:
+        if pendingAccounts.isEmpty {
+          Text("将恢复此页列出的内容。")
+        } else if hasLoginConfiguration {
+          Text("将恢复本页内容，并向 Pixiv 验证待恢复的账号。")
+        } else {
+          Text("先恢复本机数据。添加对应的 Pixiv 登录配置后，可以继续恢复 \(pendingAccounts.count) 个账号。")
+        }
+      case .configuration:
+        Text("请选择或填写旧账号对应的 Pixiv OAuth 客户端配置，然后即可继续恢复 \(pendingAccounts.count) 个账号。")
+      }
     }
     .sheet(isPresented: $showingManualLogin) {
       NavigationStack {
-        PixivLoginSettingsView(onMigrationSave: {
-          showingManualLogin = false
-          startRestore()
-        })
+        PixivLoginSettingsView(
+          restoresAccountsOnSave: !pendingBackup,
+          onMigrationSave: {
+            showingManualLogin = false
+            if !pendingBackup { startRestore() }
+          }
+        )
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button("取消") { showingManualLogin = false }
@@ -244,7 +273,7 @@ private struct ShaftMigrationView: View {
       if restoring {
         ProgressView("正在恢复…")
       } else if canRestore {
-        Button(restoreTitle, systemImage: "arrow.down.to.line") { confirmingRestore = true }
+        Button(restoreTitle, systemImage: "arrow.down.to.line") { prompt = .restore }
           .buttonStyle(ShaftPrimaryButton())
           .disabled(selectedFile != nil || session.signingIn)
           .accessibilityIdentifier("migration.restore")
@@ -252,18 +281,10 @@ private struct ShaftMigrationView: View {
         Label("恢复完成", systemImage: "checkmark.circle.fill")
       } else {
         VStack(spacing: 5) {
-          Button("添加 Pixiv 登录配置", systemImage: "key") { choosingLoginMethod = true }
+          Button("添加 Pixiv 登录配置", systemImage: "key") { prompt = .configuration }
             .buttonStyle(ShaftPrimaryButton())
             .disabled(selectedFile != nil || session.signingIn)
             .accessibilityIdentifier("migration.configure")
-            .confirmationDialog("添加 Pixiv 登录配置", isPresented: $choosingLoginMethod, titleVisibility: .visible) {
-              Button("选择配置文件") { selectFile(forLogin: true) }
-                .accessibilityIdentifier("migration.configurationFile")
-              Button("手动填写配置") { showingManualLogin = true }
-                .accessibilityIdentifier("migration.configurationManual")
-            } message: {
-              Text("使用这批账号对应的 Pixiv OAuth 客户端配置。保存后可继续恢复 \(pendingAccounts.count) 个账号。")
-            }
           Text("\(pendingAccounts.count) 个账号待恢复").font(.footnote).foregroundStyle(.secondary)
         }
       }
@@ -309,23 +330,17 @@ private struct ShaftMigrationView: View {
   private func accountSection(_ accounts: [ShaftAccountImport.Account]) -> some View {
     Section {
       ForEach(accounts) { account in
-        let name = account.user.flatMap { $0.name.isEmpty ? nil : $0.name } ?? "Pixiv 账号"
-        let restored = restoredAccounts.contains(account.id)
-        Label {
-          VStack(alignment: .leading, spacing: 4) {
-            Text(name)
-            if restored {
-              Text("已恢复").font(.footnote).foregroundStyle(.secondary)
-            } else if let error = accountFailures[account.id] {
-              Text(error).font(.footnote).foregroundStyle(.secondary)
-            } else {
-              let status = session.canSignIn || pendingProfile ? "待恢复" : "待配置"
-              let detail = account.user.map { "ID \($0.id) · \(status)" } ?? status
-              Text(detail).font(.footnote).foregroundStyle(.secondary)
-            }
+        if restoredAccounts.contains(account.id) {
+          accountRow(account, restored: true)
+        } else {
+          Button {
+            prompt = hasLoginConfiguration ? .restore : .configuration
+          } label: {
+            accountRow(account, restored: false)
           }
-        } icon: {
-          Image(systemName: restored ? "checkmark.circle" : "clock")
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("migration.account.\(account.user.map { String($0.id) } ?? account.id.uuidString)")
+          .accessibilityHint(hasLoginConfiguration ? "打开批量恢复确认" : "添加 Pixiv 登录配置")
         }
       }
       if session.signingIn { ProgressView("正在验证 Pixiv 账号…") }
@@ -335,15 +350,38 @@ private struct ShaftMigrationView: View {
         }
       }
       if !accountFailures.isEmpty {
-        NavigationLink("手动填写登录配置") { PixivLoginSettingsView(showMigrationLink: false) }
+        NavigationLink("手动填写登录配置") { PixivLoginSettingsView() }
       }
     } header: {
       Text("Pixiv 账号")
     } footer: {
-      Text(session.canSignIn || pendingProfile
-           ? "恢复时会向 Pixiv 验证这些账号的刷新令牌。"
-           : "本机数据可以先恢复。账号需要对应的 Pixiv OAuth 客户端 ID、客户端密钥和哈希盐。")
+      Text(hasLoginConfiguration
+           ? "点按待恢复的账号可以确认批量恢复。"
+           : "点按待配置的账号可添加登录配置，也可以先恢复本机数据。")
     }
+  }
+
+  private func accountRow(_ account: ShaftAccountImport.Account, restored: Bool) -> some View {
+    let name = account.user.flatMap { $0.name.isEmpty ? nil : $0.name } ?? "Pixiv 账号"
+    let status = restored ? "已恢复" : hasLoginConfiguration ? "待恢复" : "待配置"
+    let detail = account.user.map { "ID \($0.id) · \(status)" } ?? status
+    return HStack(spacing: 12) {
+      Image(systemName: restored ? "checkmark.circle" : "person.crop.circle")
+        .font(.title3).foregroundStyle(.tint).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(name)
+        Text(accountFailures[account.id] ?? detail)
+          .font(.footnote).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 8)
+      if !restored {
+        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary).accessibilityHidden(true)
+      }
+    }
+    .frame(minHeight: 44)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
   }
 
   private func selectFile(forLogin: Bool = false) {
@@ -447,11 +485,11 @@ struct PixivLoginSettingsView: View {
   @State private var salt = ""
   @State private var feedback: String?
   @State private var confirmingRemoval = false
-  private let showMigrationLink: Bool
+  private let restoresAccountsOnSave: Bool
   private let onMigrationSave: (@MainActor () -> Void)?
 
-  init(showMigrationLink: Bool = true, onMigrationSave: (@MainActor () -> Void)? = nil) {
-    self.showMigrationLink = showMigrationLink && onMigrationSave == nil
+  init(restoresAccountsOnSave: Bool = false, onMigrationSave: (@MainActor () -> Void)? = nil) {
+    self.restoresAccountsOnSave = restoresAccountsOnSave
     self.onMigrationSave = onMigrationSave
   }
 
@@ -461,32 +499,33 @@ struct PixivLoginSettingsView: View {
 
   var body: some View {
     Form {
-      Section {
-        LabeledContent("当前方式", value: session.loginSource.rawValue)
-        if session.canSignIn {
-          Button(session.user == nil ? "登录 Pixiv" : "添加 Pixiv 账号") {
-            Task { await session.signIn() }
+      if onMigrationSave == nil {
+        Section {
+          LabeledContent("当前方式", value: session.loginSource.rawValue)
+          if session.canSignIn {
+            Button(session.user == nil ? "登录 Pixiv" : "添加 Pixiv 账号") {
+              Task { await session.signIn() }
+            }
           }
-        }
-        if session.signingIn { ProgressView("正在登录…") }
-        if let error = session.errorMessage {
-          Text(error).font(.footnote).foregroundStyle(.secondary)
+          if session.signingIn { ProgressView("正在登录…") }
+          if let error = session.errorMessage {
+            Text(error).font(.footnote).foregroundStyle(.secondary)
+          }
         }
       }
       Section {
-        if showMigrationLink { MigrationLink() }
         TextField("客户端 ID", text: $clientID)
           .accessibilityIdentifier("loginConfig.clientID")
         SecureField("客户端密钥", text: $secret)
           .accessibilityIdentifier("loginConfig.secret")
         SecureField("客户端哈希盐", text: $salt)
           .accessibilityIdentifier("loginConfig.salt")
-        Button(onMigrationSave == nil ? "保存本机配置" : "保存并恢复账号") {
+        Button(restoresAccountsOnSave ? "保存并恢复账号" : "保存本机配置") {
           if let draft { save(draft) }
         }
         .disabled(draft == nil)
         .accessibilityIdentifier("loginConfig.save")
-        if session.loginSource == .device {
+        if onMigrationSave == nil, session.loginSource == .device {
           Button("移除本机配置", role: .destructive) { confirmingRemoval = true }
         }
       } header: {
@@ -494,8 +533,10 @@ struct PixivLoginSettingsView: View {
       } footer: {
         if onMigrationSave == nil {
           Text("配置会写入本机钥匙串。已登录账号按客户端 ID 保存。")
-        } else {
+        } else if restoresAccountsOnSave {
           Text("请填写旧账号对应的 Pixiv OAuth 客户端配置，保存后会验证待恢复账号。")
+        } else {
+          Text("保存旧账号对应的 Pixiv OAuth 客户端配置后，返回上一步即可恢复备份和账号。")
         }
       }
       .textInputAutocapitalization(.never)

@@ -39,7 +39,7 @@ struct SettingsView: View {
         Toggle(isOn: $downloads.wifiOnly) { Label("仅通过 Wi-Fi 下载原图", systemImage: "wifi") }
         NavigationLink {
           BackupSettingsView()
-        } label: { Label("备份与恢复", systemImage: "externaldrive") }
+        } label: { Label("备份与 WebDAV", systemImage: "externaldrive") }
       }
       Section("内容") {
         Toggle("记录浏览历史与阅读统计", isOn: $recordHistory)

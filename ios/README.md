@@ -46,7 +46,7 @@ PIXSHAFT_LIVE_TEST=1 swift test --package-path ios --filter liveGuest
 - 登录后可保存多个 Pixiv 账号，在「我的 → 账号管理」切换或移除；访客模式可保留已添加的账号。登录后可浏览 Pixiv 通知、展开分组和按分类查看公告。应用可直接打开 `pixshaft://illusts/作品ID`、`pixshaft://novels/小说ID` 和 `pixshaft://users/画师ID` 链接。
 - 设置支持系统/浅色/深色外观、四种主题色、iPad 横屏双栏、AI 作品筛选和屏蔽标签、画师或单件作品。屏蔽列表可用 JSON 导出和合并，支持 Android Shaft 备份。应用锁使用设备的面容、指纹或密码验证。网络设置包括 DNS、Pixiv、图片下载和 FANBOX 检查，可选官方图片来源、三个镜像或自定义 HTTPS 反代。
 - 「设置 → 同义词词典」提供原版的 Google Play 词典，可编辑目标标签、同义词和备注，也可导入或导出兼容 Android Shaft 的 `Shaft-SynonymDict.json`。启用后，作品详情和收藏编辑会匹配作品的原文与译文标签。
-- 「设置 → 备份与恢复」可导出本地 JSON 或将 gzip 备份传到自己配置的 HTTPS WebDAV，随后从文件或 WebDAV 列表恢复。备份包括外观、屏蔽、搜索、置顶画师和可选的浏览记录。可读取 Android Shaft 的 JSON 和 `.json.gz` 中保存的屏蔽、历史、搜索和置顶画师。iOS 导出使用自己的格式，WebDAV 密码保存在设备钥匙串中。
+- 「设置 → 备份与 WebDAV」可导出本地 JSON，也可以上传或从 WebDAV 列表恢复 gzip 备份。备份包括外观、屏蔽、搜索、置顶画师和可选的浏览记录。已有的本地备份文件从「我的 → 导入与迁移」打开，支持 Android Shaft 的 JSON 和 `.json.gz`。WebDAV 密码保存在设备钥匙串中。
 - 可在保存 WebDAV 连接后启用自动备份。应用以约一天为间隔向 iOS 请求后台执行，实际时间取决于系统调度。自动备份仅使用非计量网络。内容相同且远端上一份文件仍在时跳过上传，设置页显示最近一次运行结果。
 - 「排行 → Shaft 扩展榜单」支持收藏、浏览量、趋势、实时热榜、壁纸、画师、人气画师和系列排名，需配置兼容 Shaft API V2 的 HTTPS 服务。收藏榜可从服务目录选择年份、月份和标签，并按 AI 类型或小说篇幅筛选。
 - 「发现 → Shaft」使用同一服务加载站长推荐与实时热榜预览，可打开全部榜单并继续翻页。
@@ -70,8 +70,8 @@ JSON 文件可以使用以下字段，把示例值替换为你获准使用的对
 ### 从 Android Shaft 5.0.x 迁移
 
 - 在「我的 → 导入与迁移 → 选择文件」选 `Shaft-Backup.json` 一次，点底部「恢复全部」。应用会恢复屏蔽、搜索、浏览历史、置顶画师、旧版「精华」和兼容的设置。旧版精华可在「我的 → Shaft 精华」查看，保留备份中的作品条目和来源入口。
-- 应用会逐个向 Pixiv 验证备份中的账号，再把可用会话加入当前客户端的账号管理。缺少能兑换原会话的 Pixiv OAuth 客户端配置时，应用会先恢复本机数据。点页面底部「添加 Pixiv 登录配置」，可以选择 JSON 或 `.xcconfig` 文件，也可以手动填写。确认保存后，应用会继续恢复当前列表里的账号。也可以单独选择账号 JSON，或展开「粘贴账号 JSON 或刷新令牌」。
-- 「登录 Pixiv」提供网页登录和注册。设置和账号页的「导入与迁移」均通往同一个选文件页面。
+- 应用会逐个向 Pixiv 验证备份中的账号，再把可用会话加入当前客户端的账号管理。缺少对应的 Pixiv OAuth 客户端配置时，应用会先恢复本机数据，并显示待恢复的账号数。点任意一条「待配置」账号，或点底部「添加 Pixiv 登录配置」，可选择 JSON 或 `.xcconfig` 文件，也可以手动填写。保存对应配置后，可在当前页面继续恢复这批账号。此页也支持单独选择账号 JSON，或粘贴账号 JSON 或刷新令牌。
+- 「登录 Pixiv」提供网页登录和注册。旧账号和本地备份文件统一在「我的 → 导入与迁移」恢复。
 - Android 5.0.x 的账号和 iOS 使用同一个 Pixiv OAuth 端点。旧版导出的账号数据库记录可能早于当前会话。如果 Pixiv 拒绝旧令牌，可以在恢复页选择「通过 Pixiv 网页重新登录」，继续使用已经合并的本机数据。带 `ps_at_` 或 `ps_rt_` 前缀的是 Shaft 服务凭据，可在云端浏览记录或 Shaft 广场的连接设置导入。[Android 刷新流程](https://github.com/CeuiLiSA/Pixiv-Shaft/blob/v5.0.24/app/src/main/java/ceui/pixiv/session/SessionManager.kt#L148) · [Android 备份导出](https://github.com/CeuiLiSA/Pixiv-Shaft/blob/v5.0.24/app/src/main/java/ceui/lisa/utils/BackupUtils.java#L77)
 - 常规数据备份不保存账号令牌。账号 JSON 和带 `userEntityList` 的旧备份含有登录凭据，应保存在自己控制的设备或存储中。
 

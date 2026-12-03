@@ -16,7 +16,7 @@ struct LibraryView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         account
-        MigrationLink(prominent: true)
+        MigrationLink()
         LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 225 : 135), spacing: 10)], spacing: 10) {
           NavigationLink(value: NovelRoute.shelf) {
             BrowseTile(title: "本地书库", symbol: "books.vertical", count: books.entries.count)

@@ -36,11 +36,10 @@ struct BackupSettingsView: View {
       Section {
         Toggle("包含浏览记录", isOn: $includeHistory)
         Button("导出 JSON 备份") { export() }
-        MigrationLink()
       } header: {
         Text("本地备份")
       } footer: {
-      Text("备份包含外观、屏蔽、置顶画师和搜索记录。浏览记录可选。本地文件可在「导入与迁移」恢复。")
+        Text("备份包含外观、屏蔽、置顶画师和搜索记录。浏览记录可选。要恢复本地备份，请前往「我的 → 导入与迁移」。")
       }
       Section("WebDAV 连接") {
         TextField("HTTPS 地址", text: $endpoint)
@@ -91,7 +90,7 @@ struct BackupSettingsView: View {
       }
     }
     .disabled(activity != nil)
-    .navigationTitle("备份与恢复")
+    .navigationTitle("备份与 WebDAV")
     .safeAreaInset(edge: .bottom) {
       if activity != nil {
         HStack(spacing: 18) {
@@ -139,7 +138,7 @@ struct BackupSettingsView: View {
           : "备份中的记录将与本机记录合并，同时应用其中可在 iOS 使用的设置。")
     }
     .alert(
-      "备份与恢复",
+      "备份与 WebDAV",
       isPresented: Binding(get: { feedback != nil }, set: { if !$0 { feedback = nil } })
     ) {
       Button("好", role: .cancel) { feedback = nil }

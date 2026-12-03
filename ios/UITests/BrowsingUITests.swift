@@ -109,9 +109,21 @@ final class BrowsingUITests: XCTestCase {
     let restore = app.buttons["migration.restore"]
     XCTAssertTrue(restore.waitForExistence(timeout: 12))
     XCTAssertEqual(restore.label, "恢复全部")
-    XCTAssertTrue(app.staticTexts["迁移测试账号"].waitForExistence(timeout: 8))
-    XCTAssertTrue(app.staticTexts["第二个测试账号"].exists)
+    let firstAccount = app.buttons["migration.account.7000000000002"]
+    XCTAssertTrue(firstAccount.waitForExistence(timeout: 8))
+    XCTAssertTrue(firstAccount.label.contains("迁移测试账号"))
+    XCTAssertTrue(app.buttons["migration.account.7000000000003"].label.contains("第二个测试账号"))
     capture("11-migration-backup", app)
+
+    firstAccount.tap()
+    let manual = app.buttons["手动填写配置"]
+    XCTAssertTrue(manual.waitForExistence(timeout: 8))
+    manual.tap()
+    let save = app.buttons["loginConfig.save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 8))
+    XCTAssertEqual(save.label, "保存本机配置")
+    app.buttons["migration.cancelConfiguration"].tap()
+    XCTAssertTrue(restore.waitForExistence(timeout: 8))
 
     choose.tap()
     selectFile("ShaftLogin-Example", in: app)
@@ -119,30 +131,43 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(client.waitForExistence(timeout: 8))
     XCTAssertTrue(client.label.contains("fixture-only-client"))
     XCTAssertTrue(restore.isEnabled)
-    XCTAssertTrue(app.staticTexts["迁移测试账号"].exists)
+    if !firstAccount.isHittable { app.swipeUp() }
+    XCTAssertTrue(firstAccount.isHittable)
+    firstAccount.tap()
+    XCTAssertTrue(app.buttons["确认恢复"].waitForExistence(timeout: 8))
+    app.buttons["取消"].tap()
 
+    if !choose.isHittable { app.swipeDown() }
     choose.tap()
     let cancel = filePickerClose(in: app)
     XCTAssertTrue(cancel.waitForExistence(timeout: 30))
     cancel.tap()
     XCTAssertTrue(restore.waitForExistence(timeout: 8))
     XCTAssertTrue(client.label.contains("fixture-only-client"))
-    XCTAssertTrue(app.staticTexts["迁移测试账号"].exists)
+    XCTAssertTrue(firstAccount.exists)
     XCTAssertFalse(app.alerts.firstMatch.exists)
   }
 
   @MainActor
-  func testZBackupSettingsOpensTheSameMigrationAndRestoresCollection() throws {
+  func testZLocalMigrationKeepsPendingAccountsAfterRestoringCollection() throws {
     guard ProcessInfo.processInfo.environment["EXPECT_LOGIN_FIXTURE"] == "1" else {
       throw XCTSkip("This test requires the legacy Shaft fixture in Files.")
     }
     let app = launch()
     app.tabBars.buttons["我的"].tap()
+    app.buttons["library.account"].tap()
+    XCTAssertTrue(app.navigationBars["登录 Pixiv"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["migration.open"].exists)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     app.buttons["library.settings"].tap()
-    let backupSettings = app.buttons["备份与恢复"]
+    let backupSettings = app.buttons["备份与 WebDAV"]
     if !backupSettings.isHittable { app.swipeUp() }
     XCTAssertTrue(backupSettings.waitForExistence(timeout: 8))
     backupSettings.tap()
+    XCTAssertTrue(app.navigationBars["备份与 WebDAV"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["migration.open"].exists)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     app.buttons["migration.open"].tap()
     XCTAssertTrue(app.navigationBars["导入与迁移"].waitForExistence(timeout: 8))
     app.buttons["migration.choose"].tap()
@@ -151,13 +176,18 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(review.waitForExistence(timeout: 8))
     XCTAssertEqual(review.label, "恢复全部")
     review.tap()
+    XCTAssertTrue(app.buttons["确认恢复"].waitForExistence(timeout: 8))
     app.buttons["确认恢复"].tap()
     XCTAssertTrue(app.staticTexts["本机数据已恢复"].waitForExistence(timeout: 12))
     let configure = app.buttons["migration.configure"]
     XCTAssertTrue(configure.isHittable)
     XCTAssertTrue(app.staticTexts["2 个账号待恢复"].exists)
     capture("12-migration-configuration", app)
-    configure.tap()
+    let firstAccount = app.buttons["migration.account.7000000000002"]
+    if !firstAccount.isHittable { app.swipeUp() }
+    XCTAssertTrue(firstAccount.isHittable)
+    firstAccount.tap()
+    XCTAssertTrue(app.buttons["手动填写配置"].waitForExistence(timeout: 8))
     app.buttons["手动填写配置"].tap()
     XCTAssertTrue(app.navigationBars["Pixiv 登录配置"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.textFields["loginConfig.clientID"].exists)
@@ -170,14 +200,16 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(configure.waitForExistence(timeout: 8))
 
     configure.tap()
+    XCTAssertTrue(app.buttons["选择配置文件"].waitForExistence(timeout: 8))
     app.buttons["选择配置文件"].tap()
     selectFile("ShaftLogin-Example", in: app)
     XCTAssertTrue(review.waitForExistence(timeout: 12))
     XCTAssertEqual(review.label, "保存配置并恢复账号")
-    XCTAssertTrue(app.staticTexts["迁移测试账号"].exists)
+    if !app.staticTexts["本机数据已恢复"].isHittable { app.swipeDown() }
+    XCTAssertTrue(firstAccount.exists)
     XCTAssertTrue(app.staticTexts["本机数据已恢复"].exists)
     app.navigationBars.buttons.element(boundBy: 0).tap()
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.buttons["library.settings"].tap()
     XCTAssertTrue(app.buttons["settings.appearance.dark"].isSelected)
     app.navigationBars.buttons.element(boundBy: 0).tap()
     let collections = app.buttons["library.savedCollections"]
