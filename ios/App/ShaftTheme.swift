@@ -28,6 +28,45 @@ struct ShaftPrimaryButton: ButtonStyle {
   }
 }
 
+struct ShaftActionBar<Content: View>: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    let layout = typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+      : AnyLayout(HStackLayout(spacing: 4))
+    layout { content() }
+      .buttonStyle(.plain)
+      .padding(4)
+      .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 16))
+  }
+}
+
+struct ShaftActionLabel: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
+  let title: String
+  let symbol: String
+
+  init(_ title: String, symbol: String) {
+    self.title = title
+    self.symbol = symbol
+  }
+
+  var body: some View {
+    let layout = typeSize.isAccessibilitySize
+      ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 5))
+    layout {
+      Image(systemName: symbol).font(.title3.weight(.medium)).foregroundStyle(.tint)
+        .accessibilityHidden(true)
+      Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+    }
+    .padding(.horizontal, 4).padding(.vertical, 6)
+    .frame(maxWidth: .infinity, minHeight: 48, alignment: typeSize.isAccessibilitySize ? .leading : .center)
+    .contentShape(Rectangle())
+  }
+}
+
 struct ShaftStatus: View {
   let title: String
   let icon: String

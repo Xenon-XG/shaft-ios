@@ -351,6 +351,14 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(close.waitForExistence(timeout: 8))
     close.tap()
     XCTAssertTrue(downloadPreview.waitForExistence(timeout: 8))
+    let actions = ["wallpaper", "photos", "share"].map { app.buttons["download.\($0).\(offlineArtworkID)"] }
+    for button in actions {
+      XCTAssertTrue(button.isHittable)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+      XCTAssertEqual(button.frame.midY, actions[0].frame.midY, accuracy: 1)
+    }
+    XCTAssertFalse(actions[0].frame.intersects(actions[1].frame))
+    XCTAssertFalse(actions[1].frame.intersects(actions[2].frame))
     capture("15-downloads", app)
     app.buttons["download.options"].tap()
     let links = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "导出原图链接")).firstMatch
@@ -407,10 +415,10 @@ final class BrowsingUITests: XCTestCase {
     let query = app.textFields["reader.search.query"]
     XCTAssertTrue(query.waitForExistence(timeout: 8))
     query.tap()
-    query.typeText("30")
+    query.typeText("30\n")
     XCTAssertTrue(app.buttons["reader.search.results"].waitForExistence(timeout: 8))
     capture("16-novel-search", app)
-    app.buttons["reader.search.close"].tap()
+    app.buttons["reader.search.return"].tap()
     XCTAssertTrue(find.waitForExistence(timeout: 8))
   }
 

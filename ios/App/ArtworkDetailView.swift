@@ -8,7 +8,6 @@ struct ArtworkDetailView: View {
   @Environment(HistoryStore.self) private var history
   @Environment(DownloadStore.self) private var downloads
   @Environment(PlazaConnection.self) private var plaza
-  @Environment(\.dynamicTypeSize) private var typeSize
 
   let id: Int64
   let initial: Artwork?
@@ -195,13 +194,7 @@ struct ArtworkDetailView: View {
 
   private func actionBar(_ item: Artwork) -> some View {
     VStack(alignment: .leading, spacing: 4) {
-      let layout = typeSize.isAccessibilitySize
-        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-        : AnyLayout(HStackLayout(spacing: 4))
-      layout { artworkActions(item) }
-        .buttonStyle(.plain)
-        .padding(4)
-        .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 16))
+      ShaftActionBar { artworkActions(item) }
       if session.user != nil, let change = session.pendingChange(.artworkBookmark, targetID: id) {
         ChangeIndicator(change: change)
       }
@@ -214,7 +207,7 @@ struct ArtworkDetailView: View {
     Button {
       library.toggle(item)
     } label: {
-      actionLabel(saved ? "已加入稍后" : "稍后再看", symbol: saved ? "clock.badge.checkmark" : "clock")
+      ShaftActionLabel(saved ? "已加入稍后" : "稍后再看", symbol: saved ? "clock.badge.checkmark" : "clock")
     }
     .accessibilityLabel(saved ? "移出稍后再看" : "稍后再看")
     .accessibilityValue(saved ? "已加入" : "未加入")
@@ -226,7 +219,7 @@ struct ArtworkDetailView: View {
         Button {
           Task { await setBookmark(!selected) }
         } label: {
-          actionLabel(selected ? "已收藏" : "收藏", symbol: selected ? "bookmark.fill" : "bookmark")
+          ShaftActionLabel(selected ? "已收藏" : "收藏", symbol: selected ? "bookmark.fill" : "bookmark")
         }
         .disabled(isUpdatingBookmark)
         .accessibilityLabel(selected ? "取消 Pixiv 收藏" : "收藏到 Pixiv")
@@ -237,7 +230,7 @@ struct ArtworkDetailView: View {
           Button("收藏到 Pixiv") { Task { await setBookmark(true) } }
           Button("取消 Pixiv 收藏") { Task { await setBookmark(false) } }
         } label: {
-          actionLabel("收藏", symbol: "bookmark")
+          ShaftActionLabel("收藏", symbol: "bookmark")
         }
         .disabled(isUpdatingBookmark)
         .accessibilityLabel("Pixiv 收藏")
@@ -246,30 +239,17 @@ struct ArtworkDetailView: View {
     }
     if downloads.downloads.contains(where: { $0.id == item.id }) {
       NavigationLink { DownloadsView() } label: {
-        actionLabel("查看下载", symbol: "tray.full")
+        ShaftActionLabel("查看下载", symbol: "tray.full")
       }
       .accessibilityIdentifier("artwork.download")
     } else if item.kind != .animation, !visiblePages.isEmpty {
       Button { Task { await addDownload(item) } } label: {
-        actionLabel(addingDownload ? "正在加入" : "下载原图", symbol: "arrow.down.circle")
+        ShaftActionLabel(addingDownload ? "正在加入" : "下载原图", symbol: "arrow.down.circle")
       }
       .disabled(addingDownload)
       .accessibilityLabel(addingDownload ? "正在加入下载队列" : "下载整部作品原图")
       .accessibilityIdentifier("artwork.download")
     }
-  }
-
-  private func actionLabel(_ title: String, symbol: String) -> some View {
-    let layout = typeSize.isAccessibilitySize
-      ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 5))
-    return layout {
-      Image(systemName: symbol).font(.title3.weight(.medium)).foregroundStyle(.tint)
-        .accessibilityHidden(true)
-      Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-    }
-    .padding(.horizontal, 10).padding(.vertical, 6)
-    .frame(maxWidth: .infinity, minHeight: 48, alignment: typeSize.isAccessibilitySize ? .leading : .center)
-    .contentShape(Rectangle())
   }
 
   @ViewBuilder

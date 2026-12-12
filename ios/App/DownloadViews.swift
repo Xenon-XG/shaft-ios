@@ -72,7 +72,7 @@ struct DownloadsView: View {
     .scrollContentBackground(.hidden)
     .background(ShaftTheme.background)
     .navigationTitle("下载")
-    .searchable(text: $query, prompt: "搜索作品、画师或作品 ID")
+    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索作品、画师或作品 ID")
     .scrollDismissesKeyboard(.interactively)
     .disabled(editingQueue)
     .toolbar {
@@ -267,11 +267,7 @@ struct DownloadsView: View {
         .accessibilityLabel("离线查看，\(item.title)")
         .accessibilityValue([item.creator, "\(item.pageCount) 页"].filter { !$0.isEmpty }.joined(separator: "，"))
         .accessibilityIdentifier("download.preview.\(item.id)")
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 8) { completedActions(item) }.fixedSize(horizontal: true, vertical: false)
-          VStack(alignment: .leading, spacing: 4) { completedActions(item) }
-        }
-        .controlSize(.large)
+        ShaftActionBar { completedActions(item) }
       } else {
         HStack(alignment: .center, spacing: 12) {
           downloadTitle(item)
@@ -314,20 +310,19 @@ struct DownloadsView: View {
   }
 
   @ViewBuilder private func completedActions(_ item: ArtworkDownload) -> some View {
-    Button("制作壁纸", systemImage: "iphone") { wallpaper = item }
-      .buttonStyle(.bordered)
-      .accessibilityIdentifier("download.wallpaper.\(item.id)")
-    Button(savingToPhotos.contains(item.id) ? "保存中…" : "存到照片", systemImage: "photo.badge.plus") { savePhotos(item.id) }
-      .buttonStyle(.bordered)
-      .disabled(savingToPhotos.contains(item.id))
-      .accessibilityIdentifier("download.photos.\(item.id)")
-    Button {
-      show(item, share: true)
-    } label: {
-      Label("分享原图", systemImage: "square.and.arrow.up")
-        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+    Button { wallpaper = item } label: {
+      ShaftActionLabel("制作壁纸", symbol: "iphone")
     }
-    .buttonStyle(.borderless)
+    .accessibilityIdentifier("download.wallpaper.\(item.id)")
+    Button { savePhotos(item.id) } label: {
+      let saving = savingToPhotos.contains(item.id)
+      ShaftActionLabel(saving ? "保存中…" : "存到照片", symbol: saving ? "hourglass" : "photo.badge.plus")
+    }
+    .disabled(savingToPhotos.contains(item.id))
+    .accessibilityIdentifier("download.photos.\(item.id)")
+    Button { show(item, share: true) } label: {
+      ShaftActionLabel("分享原图", symbol: "square.and.arrow.up")
+    }
     .accessibilityIdentifier("download.share.\(item.id)")
   }
 

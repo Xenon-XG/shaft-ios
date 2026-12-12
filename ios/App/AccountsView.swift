@@ -260,7 +260,11 @@ private struct ShaftMigrationView: View {
         if !hasPreview { Text("支持 Shaft 的 JSON、压缩备份和 Pixiv 登录配置。选择后可先预览。") }
       }
 
-      if let backup { backupSection(backup) }
+      if appliedBackup {
+        Section { Label("本机数据已恢复", systemImage: "checkmark.circle.fill") }
+      } else if let backup {
+        backupSection(backup)
+      }
       if let profile { loginConfiguration(profile) }
       if !accounts.isEmpty { accountSection(accounts) }
       Section {
@@ -285,6 +289,7 @@ private struct ShaftMigrationView: View {
     .scrollContentBackground(.hidden)
     .background(ShaftTheme.placeholder.opacity(0.45))
     .navigationTitle("导入与迁移")
+    .navigationBarTitleDisplayMode(.inline)
     .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.data]) { result in
       switch result {
       case .success(let url):
@@ -420,9 +425,6 @@ private struct ShaftMigrationView: View {
       if let saved = backup.readLater { LabeledContent("稍后再看", value: String(saved.count)) }
       if let dictionary = backup.synonyms {
         LabeledContent("同义词词典", value: String(dictionary.targets.count))
-      }
-      if appliedBackup {
-        Label("本机数据已恢复", systemImage: "checkmark.circle")
       }
     }
   }
