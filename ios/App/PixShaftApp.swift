@@ -10,12 +10,10 @@ struct PixShaftApp: App {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.colorScheme) private var systemScheme
   @State private var session = SessionStore()
-  @State private var library = LibraryStore()
   @State private var novelLibrary = NovelLibraryStore()
   @State private var readingStatistics = ReadingStatisticsStore()
   @State private var downloads = DownloadStore()
   @State private var plaza = PlazaConnection()
-  @State private var synonyms = TagSynonymStore()
   @State private var selectedTab = AppTab.discover
   @State private var discoveryRoot = UUID()
   @State private var rankingsRoot = UUID()
@@ -25,6 +23,8 @@ struct PixShaftApp: App {
   var body: some Scene {
     let backups = delegate.backups
     let preferences = backups.preferences
+    let library = backups.library
+    let synonyms = backups.synonyms
     WindowGroup {
       Group {
         if preferences.locked {
@@ -88,6 +88,14 @@ struct PixShaftApp: App {
         Button("好", role: .cancel) { backups.searches.failure = nil }
       } message: {
         Text(backups.searches.failure ?? "")
+      }
+      .alert("稍后再看保存失败", isPresented: Binding(
+        get: { library.failure != nil },
+        set: { if !$0 { library.failure = nil } }
+      )) {
+        Button("好", role: .cancel) { library.failure = nil }
+      } message: {
+        Text(library.failure ?? "")
       }
       .environment(session)
       .environment(library)

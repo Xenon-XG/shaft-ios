@@ -1,5 +1,51 @@
 import Foundation
 
+public struct SearchTerms: Equatable, Sendable {
+  public let words: [String]
+
+  public init(_ query: String) {
+    words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+  }
+
+  /// Pixiv treats space-separated tags as an intersection. OR keeps its operand order.
+  public func matches(_ query: String) -> Bool {
+    let other = SearchTerms(query).words
+    if words.contains("OR") || other.contains("OR") { return words == other }
+    return Set(words) == Set(other)
+  }
+
+  public func replacingWord(at index: Int, with input: String) -> String {
+    guard words.indices.contains(index) else { return words.joined(separator: " ") }
+    var updated = words
+    let replacements = SearchTerms(input).words
+    updated.replaceSubrange(index...index, with: replacements)
+    if replacements.isEmpty, words[index] != "OR" {
+      if updated.indices.contains(index), updated[index] == "OR" {
+        updated.remove(at: index)
+      } else if index > 0, updated[index - 1] == "OR" {
+        updated.remove(at: index - 1)
+      }
+    }
+    if !updated.contains("OR") {
+      var seen = Set<String>()
+      updated = updated.filter { seen.insert($0).inserted }
+    }
+    return updated.joined(separator: " ")
+  }
+
+  public var completionPrefix: String? {
+    guard let last = words.last, last != "OR" else { return nil }
+    let prefix = last.hasPrefix("-") ? String(last.dropFirst()) : last
+    return prefix.isEmpty ? nil : prefix
+  }
+
+  public func completing(with tag: String) -> String {
+    guard let last = words.last else { return tag }
+    let term = last.hasPrefix("-") ? "-" + tag : tag
+    return replacingWord(at: words.count - 1, with: term)
+  }
+}
+
 public struct SearchOptions: Hashable, Sendable {
   public enum Sort: String, CaseIterable, Sendable {
     case newest = "date_desc"

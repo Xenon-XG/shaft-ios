@@ -101,7 +101,7 @@ public actor BrowsingHistory {
     return records
   }
 
-  private static func merge(_ existing: [HistoryEntry], with updates: [HistoryEntry])
+  static func merge(_ existing: [HistoryEntry], with updates: [HistoryEntry])
     -> [HistoryEntry]
   {
     var records: [String: HistoryEntry] = [:]
@@ -146,17 +146,19 @@ private struct AndroidBackup: Decodable {
 
   var entries: [HistoryEntry] {
     let works = (illustHistory ?? illustHistoryEntityList ?? []).map {
-      Self.entry(
+      HistoryEntry.androidPreview(
         kind: $0.type == 1 ? .novel : .artwork, id: $0.illustID,
         time: $0.time, json: $0.illustJson)
     }
     return works
       + (userHistory ?? []).map {
-        Self.entry(kind: .artist, id: $0.id, time: $0.updatedTime, json: $0.json)
+        HistoryEntry.androidPreview(kind: .artist, id: $0.id, time: $0.updatedTime, json: $0.json)
       }
   }
+}
 
-  private static func entry(kind: HistoryEntry.Kind, id: Int64, time: Double, json: String?)
+extension HistoryEntry {
+  static func androidPreview(kind: HistoryEntry.Kind, id: Int64, time: Double, json: String?)
     -> HistoryEntry
   {
     struct Preview: Decodable {

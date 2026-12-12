@@ -7,6 +7,46 @@ import Testing
   import FoundationNetworking
 #endif
 
+@Test func searchTermsPreserveOtherTagsAndDisjunctionsWhileEditing() {
+  let words = SearchTerms("  海辺   青空　-雨 ")
+  #expect(words.words == ["海辺", "青空", "-雨"])
+  #expect(words.matches("青空 -雨 海辺"))
+  #expect(!words.matches("-雨 海辺"))
+  #expect(words.completionPrefix == "雨")
+  #expect(words.completing(with: "雨の日") == "海辺 青空 -雨の日")
+  #expect(words.replacingWord(at: 1, with: "  波  星  ") == "海辺 波 星 -雨")
+  #expect(words.replacingWord(at: 1, with: "海辺") == "海辺 -雨")
+  #expect(words.replacingWord(at: 0, with: "") == "青空 -雨")
+  #expect(SearchTerms("海辺").replacingWord(at: 0, with: "") == "")
+  let alternate = SearchTerms("山 OR 雲 OR 海")
+  #expect(!alternate.matches("海 OR 雲 OR 山"))
+  #expect(alternate.replacingWord(at: 0, with: "") == "雲 OR 海")
+  #expect(alternate.replacingWord(at: 2, with: "") == "山 OR 海")
+  #expect(alternate.replacingWord(at: 4, with: "") == "山 OR 雲")
+  #expect(alternate.replacingWord(at: 1, with: "") == "山 雲 OR 海")
+}
+
+@Test func searchRecognizesSharedPixivLinksAndLegacyAliases() {
+  #expect(PixivWorkLink(searchInput: "青空 #pixiv\nhttps://www.pixiv.net/en/artworks/1234?ref=app") == .artwork(1234))
+  #expect(PixivWorkLink(searchInput: "https://pixiv.net/n/17") == .novel(17))
+  #expect(PixivWorkLink(searchInput: "https://www.pixiv.net/u/29") == .artist(29))
+  #expect(PixivWorkLink(searchInput: "https://www.pixiv.net/i/88") == .artwork(88))
+  #expect(PixivWorkLink(searchInput: "https://pixiv.net/member.php?id=789") == .artist(789))
+  #expect(PixivWorkLink(searchInput: "https://www.pixiv.net/member_illust.php?mode=medium&illust_id=987") == .artwork(987))
+  #expect(PixivWorkLink(searchInput: "https://i.pximg.net/img-original/img/83_p5.png") == .artwork(83))
+  #expect(PixivWorkLink(searchInput: "https://i.pximg.net/img-zip-ugoira/img/94_ugoira600x600.zip") == .artwork(94))
+  #expect(PixivWorkLink(searchInput: "pixiv://users/198") == .artist(198))
+  #expect(PixivWorkLink(searchInput: "pixshaft://novels/61") == .novel(61))
+  for input in [
+    "https://www.pixiv.net.evil.example/i/88", "https://i.pximg.net.example/img/32_p0.jpg",
+    "https://pixiv.net/member.php?id=4&id=99", "https://pixiv.net/u/0",
+    "https://pixiv.net/i/9 https://pixiv.net/i/3", "pixiv://account/login?code=example",
+    "https://pixiv.net/info.php?id=55", "https://someone@www.pixiv.net/i/18",
+  ] {
+    #expect(PixivWorkLink(searchInput: input) == nil)
+  }
+}
+
 @Test func appArtworkSearchBuildsTheFilterAndPreservesTheCursorAfterHidingBookmarks() async throws {
   let client = PixivClient { request in
     let url = try #require(request.url)

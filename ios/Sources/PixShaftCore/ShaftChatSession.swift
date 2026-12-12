@@ -1,0 +1,194 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+
+public struct ShaftChatConversation: Identifiable, Sendable {
+  public let id: String
+  public let peerID: Int64
+  public let name: String
+  public let unread: Int
+  public let preview: String?
+  public let date: Date?
+  public let lastMessageID: Int64?
+  fileprivate let scope: UUID
+}
+
+public struct ShaftChatPage: Sendable {
+  public let conversations: [ShaftChatConversation]
+  public let nextCursor: String?
+}
+
+public enum ShaftChatError: LocalizedError, Equatable {
+  case configuration, invalidRoom, invalidMessage, frameTooLarge, disconnected, replaced, invalidResponse
+  case http(Int)
+
+  public var errorDescription: String? {
+    switch self {
+    case .configuration: "聊天服务验证失败。请检查签名密钥和设备时间。"
+    case .invalidRoom: "此会话与当前账号不匹配，请返回聊天列表刷新。"
+    case .invalidMessage: "请检查消息长度或重新选择要回复的消息。"
+    case .frameTooLarge: "消息过长，请缩短后再发送。"
+    case .disconnected: "聊天连接已断开。"
+    case .replaced: "其他设备已连接此账号，需要继续聊天时可重新连接。"
+    case .invalidResponse: "无法读取聊天服务返回的数据。"
+    case .http(let code): "聊天服务请求失败（HTTP \(code)）。"
+    }
+  }
+}
+
+/// The chat service signs a decimal account ID and millisecond timestamp. Its signing
+/// key is independent of the Pixiv and Shaft API access tokens.
+public struct ShaftChatSession: Sendable {
+  public let chat: ShaftPublicChat
+  public let accountID: Int64
+  public let id = UUID()
+  private let sign: @Sendable (String) -> String
+
+  #if canImport(CryptoKit)
+  public init?(chat: ShaftPublicChat, accountID: Int64, signingKey: String) {
+    guard (1...4096).contains(signingKey.utf8.count),
+      signingKey.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+    let key = Data(signingKey.utf8)
+    self.init(chat: chat, accountID: accountID) { input in
+      HMAC<SHA256>.authenticationCode(for: Data(input.utf8), using: SymmetricKey(data: key))
+        .map { String(format: "%02x", $0) }.joined()
+    }
+  }
+  #endif
+
+  init?(chat: ShaftPublicChat, accountID: Int64, sign: @escaping @Sendable (String) -> String) {
+    guard accountID > 0 else { return nil }
+    self.chat = chat
+    self.accountID = accountID
+    self.sign = sign
+  }
+
+  private var authentication: (ts: String, signature: String) {
+    let ts = String(Int64(Date().timeIntervalSince1970 * 1000))
+    return (ts, sign("\(accountID)|\(ts)"))
+  }
+
+  public func conversations(cursor: String? = nil) async throws -> ShaftChatPage {
+    struct Last: Decodable {
+      let id: Int64
+      let uid: Int64?
+      let text: String?
+      let ts: Int64
+    }
+    struct Row: Decodable {
+      let kind: String
+      let room_id: String
+      let peer_uid: Int64?
+      let peer_display_name: String?
+      let unread_count: Int?
+      let last_message: Last?
+    }
+    struct Page: Decodable {
+      let uid: Int64
+      let items: [Row]
+      let next_cursor: String?
+    }
+
+    let auth = authentication
+    var query = [URLQueryItem(name: "uid", value: String(accountID)), URLQueryItem(name: "ts", value: auth.ts),
+                 URLQueryItem(name: "limit", value: "50")]
+    if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+    let path = chat.endpoint.appending(path: "api/v1/chat/conversations")
+    guard var parts = URLComponents(url: path, resolvingAgainstBaseURL: false) else { throw PixivError.invalidURL }
+    parts.queryItems = query
+    // Opaque cursors can contain a literal "+" in a form-decoded query.
+    parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+    guard let url = parts.url else { throw PixivError.invalidURL }
+    let page: Page = try await request(URLRequest(url: url), signature: auth.signature)
+    guard page.uid == accountID else { throw ShaftChatError.invalidRoom }
+    var seen = Set<String>()
+    var conversations: [ShaftChatConversation] = []
+    for row in page.items where row.kind == "dm" {
+      // Only open rooms returned by this signed inbox, with the current account as participant.
+      guard let peer = row.peer_uid, peer > 0, peer != accountID,
+        row.room_id == String(UInt64(min(peer, accountID)) ^ UInt64(max(peer, accountID)).byteSwapped),
+        seen.insert(row.room_id).inserted else { continue }
+      let last = row.last_message
+      if let sender = last?.uid, sender != peer && sender != accountID { continue }
+      let name = row.peer_display_name?.trimmingCharacters(in: .whitespacesAndNewlines)
+      conversations.append(ShaftChatConversation(
+        id: row.room_id, peerID: peer, name: name.flatMap { $0.isEmpty ? nil : $0 } ?? "用户 \(peer)",
+        unread: max(0, row.unread_count ?? 0), preview: last?.text,
+        date: last.map { Date(timeIntervalSince1970: Double($0.ts) / 1000) },
+        lastMessageID: last?.id, scope: id))
+    }
+    let next = page.next_cursor.flatMap { $0.isEmpty || $0 == cursor ? nil : $0 }
+    return ShaftChatPage(conversations: conversations, nextCursor: next)
+  }
+
+  public func messages(in room: ShaftChatConversation, before: Int64? = nil) async throws -> [PublicChatMessage] {
+    guard room.scope == id else { throw ShaftChatError.invalidRoom }
+    let messages = try await chat.history(room: room.id, before: before)
+    guard messages.allSatisfy({ $0.uid == accountID || $0.uid == room.peerID }) else {
+      throw ShaftChatError.invalidRoom
+    }
+    return messages
+  }
+
+  public func markRead(_ room: ShaftChatConversation, through messageID: Int64) async throws {
+    struct Body: Encodable {
+      let uid: Int64
+      let ts: String
+      let last_read_message_id: Int64
+    }
+    struct Response: Decodable {
+      let ok: Bool
+      let room: String
+      let last_read_message_id: Int64
+    }
+
+    guard room.scope == id, messageID > 0 else { throw ShaftChatError.invalidRoom }
+    let auth = authentication
+    let url = chat.endpoint.appending(path: "api/v1/chat/conversations/\(room.id)/read")
+    var post = URLRequest(url: url)
+    post.httpMethod = "POST"
+    post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    post.httpBody = try JSONEncoder().encode(Body(uid: accountID, ts: auth.ts, last_read_message_id: messageID))
+    let result: Response = try await request(post, signature: auth.signature)
+    guard result.ok, result.room == room.id, result.last_read_message_id >= messageID else {
+      throw ShaftChatError.invalidResponse
+    }
+  }
+
+  private func request<Value: Decodable>(_ request: URLRequest, signature: String) async throws -> Value {
+    var request = request
+    request.setValue(signature, forHTTPHeaderField: "X-Shaft-Sign")
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.cachePolicy = .reloadIgnoringLocalCacheData
+    let (data, response) = try await chat.client.httpResponse(for: request)
+    try Task.checkCancellation()
+    switch response.statusCode {
+    case 401, 403: throw ShaftChatError.configuration
+    case 200..<300:
+      guard let result = try? JSONDecoder().decode(Value.self, from: data) else { throw ShaftChatError.invalidResponse }
+      return result
+    default: throw ShaftChatError.http(response.statusCode)
+    }
+  }
+
+  public func socket(for room: ShaftChatConversation?) throws -> ShaftChatSocket {
+    if let room, room.scope != id { throw ShaftChatError.invalidRoom }
+    return ShaftChatSocket(url: try socketURL(), accountID: accountID, room: room)
+  }
+
+  func socketURL() throws -> URL {
+    let path = chat.endpoint.appending(path: "api/v1/chat/ws")
+    guard var parts = URLComponents(url: path, resolvingAgainstBaseURL: false) else { throw PixivError.invalidURL }
+    let auth = authentication
+    parts.scheme = "wss"
+    // v advertises the compatible Shaft protocol revision for global broadcasts.
+    parts.queryItems = [URLQueryItem(name: "uid", value: String(accountID)), URLQueryItem(name: "ts", value: auth.ts),
+                        URLQueryItem(name: "sig", value: auth.signature), URLQueryItem(name: "v", value: "43800")]
+    guard let url = parts.url else { throw PixivError.invalidURL }
+    return url
+  }
+}

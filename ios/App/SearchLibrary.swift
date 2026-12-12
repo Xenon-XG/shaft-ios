@@ -105,6 +105,7 @@ private struct SearchHistorySheet: View {
   let scope: SearchScope
   let select: (String) -> Void
   @State private var deleting: RememberedSearch?
+  @State private var filter = ""
 
   var body: some View {
     NavigationStack {
@@ -112,12 +113,22 @@ private struct SearchHistorySheet: View {
         let entries = library.entries(in: scope)
         if entries.isEmpty {
           ShaftStatus(title: "还没有搜索记录", icon: "clock")
+        } else if filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          section("已固定", entries: entries.filter(\.pinned))
+          section("最近搜索", entries: Array(entries.lazy.filter { !$0.pinned }.prefix(30)))
+        } else {
+          let content = PinnedContent(searches: [scope.rawValue: entries], artists: []).filtered(by: filter)
+          if content.tags.isEmpty && content.history.isEmpty {
+            ContentUnavailableView.search(text: filter)
+          } else {
+            section("已固定", entries: content.tags.map(\.search))
+            section("搜索记录", entries: content.history.map(\.search))
+          }
         }
-        section("已固定", entries: entries.filter(\.pinned))
-        section("最近搜索", entries: Array(entries.lazy.filter { !$0.pinned }.prefix(30)))
       }
       .navigationTitle("搜索记录")
       .navigationBarTitleDisplayMode(.inline)
+      .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "查找全部记录和固定标签")
       .toolbar { Button("完成") { dismiss() } }
       .confirmationDialog(
         "删除这条搜索记录？",
@@ -144,9 +155,13 @@ private struct SearchHistorySheet: View {
             Button {
               select(item.text)
             } label: {
-              Text(item.text)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              VStack(alignment: .leading, spacing: 3) {
+                Text(item.text).foregroundStyle(.primary)
+                if let translation = item.tagTranslation, !translation.isEmpty, translation != item.text {
+                  Text(translation).font(.footnote).foregroundStyle(.secondary)
+                }
+              }
+              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
             Button {
               library.togglePin(item, in: scope)

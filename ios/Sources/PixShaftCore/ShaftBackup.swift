@@ -70,11 +70,14 @@ public struct ShaftBackup: Sendable {
   public let searches: [String: [RememberedSearch]]?
   public let history: [HistoryEntry]?
   public let savedCollections: [ShaftSavedCollection]?
+  public let readLater: ShaftReadLaterBackup?
+  public let synonyms: TagSynonymDictionary?
 
   public init(
     preferences: Preferences? = nil, contentFilter: ContentFilter? = nil,
     pinnedArtists: [PinnedArtist]? = nil, searches: [String: [RememberedSearch]]? = nil,
-    history: [HistoryEntry]? = nil, savedCollections: [ShaftSavedCollection]? = nil
+    history: [HistoryEntry]? = nil, savedCollections: [ShaftSavedCollection]? = nil,
+    readLater: ShaftReadLaterBackup? = nil, synonyms: TagSynonymDictionary? = nil
   ) {
     self.preferences = preferences
     self.contentFilter = contentFilter
@@ -82,6 +85,8 @@ public struct ShaftBackup: Sendable {
     self.searches = searches
     self.history = history
     self.savedCollections = savedCollections
+    self.readLater = readLater
+    self.synonyms = synonyms
   }
 
   public func encode(compressed: Bool = false) throws -> Data {
@@ -129,24 +134,31 @@ public struct ShaftBackup: Sendable {
       return ShaftBackup(
         preferences: native.preferences, contentFilter: native.contentFilter,
         pinnedArtists: native.pinnedArtists, searches: native.searches, history: native.history,
-        savedCollections: native.savedCollections)
+        savedCollections: native.savedCollections, readLater: native.readLater,
+        synonyms: try native.synonyms.map(TagSynonymDictionary.read))
     }
-    let filter = try? ContentFilterBackup.importing(data, into: ContentFilter())
+    var filter = try? ContentFilterBackup.importing(data, into: ContentFilter())
     let pinned = try? PinnedArtistsBackup.restore(data, into: [])
-    let history = try? BrowsingHistory.readBackup(data)
+    var history = try? BrowsingHistory.readBackup(data)
     let searches = (try? decoder.decode(AndroidSearchBackup.self, from: data))?.searches
     let settings = (try? decoder.decode(AndroidSettingsBackup.self, from: data))?.settings?.preferences
     let collections = (try? decoder.decode(AndroidSavedCollections.self, from: data))?.collections
+    let transfer = try decoder.decode(TransferEnvelope.self, from: data).transferRecords
+    let saved = transfer?.merge(history: &history, filter: &filter)
+    let synonyms = try transfer?.synonyms.flatMap { text in
+      text.isEmpty ? nil : try TagSynonymDictionary.read(Data(text.utf8))
+    }
     guard filter != nil || pinned != nil || history != nil || searches != nil || settings != nil
-      || collections != nil else {
+      || collections != nil || saved != nil || synonyms != nil else {
       throw ShaftBackupError.invalidBackup
     }
     return ShaftBackup(
       preferences: settings, contentFilter: filter, pinnedArtists: pinned, searches: searches,
-      history: history, savedCollections: collections)
+      history: history, savedCollections: collections, readLater: saved, synonyms: synonyms)
   }
 
   private struct Header: Decodable { let pixShaftVersion: Int? }
+  private struct TransferEnvelope: Decodable { let transferRecords: AndroidTransferRecords? }
 
   private struct Native: Codable {
     let pixShaftVersion: Int
@@ -157,7 +169,10 @@ public struct ShaftBackup: Sendable {
     let history: [HistoryEntry]?
     let savedCollections: [ShaftSavedCollection]?
 
-    init(_ backup: ShaftBackup) {
+    let readLater: ShaftReadLaterBackup?
+    let synonyms: Data?
+
+    init(_ backup: ShaftBackup) throws {
       pixShaftVersion = 1
       preferences = backup.preferences
       contentFilter = backup.contentFilter
@@ -165,6 +180,8 @@ public struct ShaftBackup: Sendable {
       searches = backup.searches
       history = backup.history
       savedCollections = backup.savedCollections
+      readLater = backup.readLater
+      synonyms = try backup.synonyms?.encoded()
     }
   }
 

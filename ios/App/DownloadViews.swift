@@ -7,7 +7,11 @@ import UniformTypeIdentifiers
 
 struct DownloadsView: View {
   @Environment(DownloadStore.self) private var store
-  @State private var deleting: ArtworkDownload?
+  @State private var query = ""
+  @State private var filter = DownloadFilter.all
+  @State private var deleting: Removal?
+  @State private var links: DownloadQueueResults?
+  @State private var editingQueue = false
   @State private var presentation: Presentation?
   @State private var wallpaper: ArtworkDownload?
   @State private var error: String?
@@ -15,9 +19,9 @@ struct DownloadsView: View {
   @State private var savingToPhotos: Set<Int64> = []
   @State private var savedToPhotos: String?
 
-  private enum Option: String, Identifiable {
-    case export, aria2
-    var id: Self { self }
+  private enum Option: Hashable {
+    case export(Set<Int64>?)
+    case aria2(Set<Int64>?)
   }
 
   private struct Presentation: Identifiable {
@@ -27,7 +31,16 @@ struct DownloadsView: View {
     let share: Bool
   }
 
+  private struct Removal {
+    let ids: Set<Int64>
+    let filter: DownloadFilter
+    let title: String
+  }
+
   var body: some View {
+    let results = DownloadQueueResults(downloads: store.downloads, query: query, filter: filter)
+    let outstanding = results.items.filter { $0.status != .complete }
+    let completed = results.items.filter { $0.status == .complete }
     List {
       if let message = store.errorMessage {
         ShaftStatus(title: "无法读取下载队列", icon: "arrow.down.circle", message: message) {
@@ -39,8 +52,16 @@ struct DownloadsView: View {
           title: "还没有下载", icon: "arrow.down.circle",
           message: "从作品详情或「稍后再看」将原图加入队列。")
       }
-      let outstanding = store.downloads.filter { $0.status != .complete }
-      let completed = store.downloads.filter { $0.status == .complete }
+      if !store.downloads.isEmpty {
+        queueControls(results)
+        if results.items.isEmpty {
+          ContentUnavailableView {
+            Label("没有符合条件的下载", systemImage: "magnifyingglass")
+          } actions: {
+            Button("显示全部下载") { query = ""; filter = .all }
+          }
+        }
+      }
       if store.waitingForWiFi, outstanding.contains(where: { $0.status == .queued }) {
         Label("等待 Wi-Fi 后继续下载", systemImage: "wifi.slash")
           .font(.subheadline).foregroundStyle(.secondary)
@@ -51,29 +72,51 @@ struct DownloadsView: View {
     .scrollContentBackground(.hidden)
     .background(ShaftTheme.background)
     .navigationTitle("下载")
+    .searchable(text: $query, prompt: "搜索作品、画师或作品 ID")
+    .scrollDismissesKeyboard(.interactively)
+    .disabled(editingQueue)
     .toolbar {
       if !store.downloads.isEmpty {
         ToolbarItem(placement: .topBarTrailing) {
           Menu {
-            Button("发送到 aria2", systemImage: "paperplane") { selectedOption = .aria2 }
-            if store.downloads.contains(where: { $0.status == .complete }) {
-              Button("批量导出", systemImage: "shippingbox") { selectedOption = .export }
+            if !results.items.isEmpty {
+              Button("导出原图链接（\(results.items.count) 部作品）", systemImage: "link") {
+                links = results
+              }
+              .accessibilityIdentifier("download.links")
+              Button("发送到 aria2", systemImage: "paperplane") {
+                selectedOption = .aria2(results.restrictedIDs)
+              }
+            }
+            if !completed.isEmpty {
+              Button("批量导出", systemImage: "shippingbox") {
+                selectedOption = .export(results.restrictedIDs)
+              }
+            }
+            Section {
+              clearButton(.failed, items: outstanding.filter { $0.status == .failed })
+              clearButton(.complete, items: completed)
             }
           } label: {
             Label("下载选项", systemImage: "ellipsis.circle")
           }
+          .disabled(editingQueue || results.items.isEmpty)
+          .accessibilityIdentifier("download.options")
         }
       }
     }
     .task { await store.start() }
     .navigationDestination(item: $selectedOption) { option in
       switch option {
-      case .export: DownloadExportView()
-      case .aria2: Aria2View()
+      case .export(let ids): DownloadExportView(ids: ids)
+      case .aria2(let ids): Aria2View(ids: ids)
       }
     }
     .sheet(item: $wallpaper) { item in
       WallpaperView(artworkID: item.id, pageIndex: 0, pageCount: item.pageCount)
+    }
+    .sheet(isPresented: Binding(get: { links != nil }, set: { if !$0 { links = nil } })) {
+      if let links { DownloadLinksView(results: links) }
     }
     .sheet(item: $presentation) { presentation in
       if presentation.share {
@@ -93,17 +136,18 @@ struct DownloadsView: View {
       }
     }
     .confirmationDialog(
-      "删除这项下载？",
+      deleting?.title ?? "删除下载？",
       isPresented: Binding(
         get: { deleting != nil }, set: { if !$0 { deleting = nil } }
       ), titleVisibility: .visible, presenting: deleting
     ) { item in
-      Button("删除下载", role: .destructive) {
-        deleting = nil
-        run { try await store.remove(item.id) }
+      Button("删除下载（\(item.ids.count)）", role: .destructive) {
+        guard item.ids.isDisjoint(with: savingToPhotos) else { return }
+        updateQueue { try await store.remove(item.ids, matching: item.filter) }
       }
+      Button("取消", role: .cancel) {}
     } message: { item in
-      Text(item.title)
+      Text("将删除这 \(item.ids.count) 项下载及其在应用内保存的原图和临时文件。已导出的副本会保留。")
     }
     .alert(
       "已存到照片",
@@ -126,6 +170,67 @@ struct DownloadsView: View {
     }
   }
 
+  private func queueControls(_ results: DownloadQueueResults) -> some View {
+    let actions = DownloadQueueAction.allCases.filter { !results.targets(for: $0).isEmpty }
+    return HStack(spacing: 10) {
+      Menu {
+        Picker("下载状态", selection: $filter) {
+          ForEach(DownloadFilter.allCases, id: \.self) { status in
+            Text("\(status.title)（\(results.count(status))）").tag(status)
+          }
+        }
+      } label: {
+        Label("\(filter.title)（\(results.items.count)）", systemImage: "line.3.horizontal.decrease.circle")
+          .frame(minHeight: 44)
+      }
+      .accessibilityIdentifier("download.filter")
+      Spacer(minLength: 0)
+      if actions.count > 1 {
+        Menu {
+          ForEach(actions, id: \.self) { action in queueButton(action, results: results) }
+        } label: {
+          Label("批量操作", systemImage: "checklist").frame(minHeight: 44)
+        }
+      } else if let action = actions.first {
+        queueButton(action, results: results)
+      }
+    }
+    .font(.subheadline.weight(.medium))
+    .buttonStyle(.borderless)
+    .listRowBackground(Color.clear)
+    .listRowInsets(EdgeInsets())
+  }
+
+  private func queueButton(_ action: DownloadQueueAction, results: DownloadQueueResults) -> some View {
+    let ids = results.targets(for: action)
+    return Button("\(action.title) \(ids.count) 项", systemImage: action.icon) {
+      updateQueue { try await store.apply(action, to: ids) }
+    }
+    .frame(minHeight: 44)
+  }
+
+  @ViewBuilder
+  private func clearButton(_ scope: DownloadFilter, items: [ArtworkDownload]) -> some View {
+    if !items.isEmpty {
+      let ids = Set(items.map(\.id))
+      let title = scope == .failed ? "清理失败任务" : "删除已完成下载"
+      Button("\(title)（\(ids.count)）", systemImage: "trash", role: .destructive) {
+        deleting = Removal(ids: ids, filter: scope, title: "\(title)？")
+      }
+      .disabled(!ids.isDisjoint(with: savingToPhotos))
+    }
+  }
+
+  private func updateQueue(_ operation: @escaping () async throws -> Void) {
+    guard !editingQueue else { return }
+    editingQueue = true
+    run {
+      defer { editingQueue = false }
+      try await operation()
+      if store.downloads.isEmpty { query = ""; filter = .all }
+    }
+  }
+
   @ViewBuilder
   private func downloadSection(_ title: String, downloads: [ArtworkDownload]) -> some View {
     if !downloads.isEmpty {
@@ -134,7 +239,7 @@ struct DownloadsView: View {
           downloadRow(item)
             .swipeActions(allowsFullSwipe: false) {
               Button(role: .destructive) {
-                deleting = item
+                deleting = Removal(ids: [item.id], filter: .all, title: "删除「\(item.title)」？")
               } label: {
                 Label("删除", systemImage: "trash")
               }
@@ -259,6 +364,80 @@ struct DownloadsView: View {
   }
 }
 
+private extension DownloadFilter {
+  var title: String {
+    switch self {
+    case .all: "全部"
+    case .active: "进行中"
+    case .paused: "已暂停"
+    case .failed: "失败"
+    case .complete: "已完成"
+    }
+  }
+}
+
+private extension DownloadQueueAction {
+  var title: String {
+    switch self {
+    case .pause: "暂停"
+    case .resume: "继续"
+    case .retry: "重试"
+    }
+  }
+
+  var icon: String {
+    switch self {
+    case .pause: "pause.fill"
+    case .resume: "play.fill"
+    case .retry: "arrow.clockwise"
+    }
+  }
+}
+
+private struct DownloadLinksView: View {
+  @Environment(\.dismiss) private var dismiss
+  let results: DownloadQueueResults
+  @State private var exporting = false
+  @State private var error: String?
+
+  var body: some View {
+    let links = results.originalLinks
+    let pages = results.items.reduce(0) { $0 + $1.pageCount }
+    NavigationStack {
+      List {
+        Section {
+          Button("保存为 TXT", systemImage: "doc.badge.arrow.up") { exporting = true }
+            .accessibilityIdentifier("download.links.save")
+          ShareLink(item: links) { Label("分享链接", systemImage: "square.and.arrow.up") }
+        } header: {
+          Text("\(results.items.count) 部作品 · \(pages) 条原图链接")
+        } footer: {
+          Text("每页原图占一行，按下载列表中的作品和页码顺序排列。")
+        }
+        if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
+      }
+      .navigationTitle("导出原图链接")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭", systemImage: "xmark") { dismiss() }
+            .labelStyle(.iconOnly).accessibilityIdentifier("download.links.close")
+        }
+      }
+      .fileExporter(
+        isPresented: $exporting, document: BinaryExportFile(data: Data(links.utf8)),
+        contentType: .plainText, defaultFilename: "pixiv-links"
+      ) { result in
+        switch result {
+        case .success: dismiss()
+        case .failure(let failure): error = failure.localizedDescription
+        }
+      }
+    }
+    .presentationDetents([.medium, .large])
+  }
+}
+
 private struct OfflineDownloadCover: View {
   @Environment(DownloadStore.self) private var store
   let id: Int64
@@ -289,6 +468,7 @@ private struct OfflineDownloadCover: View {
 
 private struct DownloadExportView: View {
   @Environment(DownloadStore.self) private var store
+  let ids: Set<Int64>?
   @State private var selected: Set<Int64> = []
   @AppStorage("downloadFilenameTemplate.v1") private var template = "{id}-p{page}"
   @AppStorage("downloadCaptionExport.v1") private var captions = false
@@ -300,7 +480,7 @@ private struct DownloadExportView: View {
   @State private var error: String?
 
   private var completed: [ArtworkDownload] {
-    store.downloads.filter { $0.status == .complete }
+    store.downloads.filter { $0.status == .complete && (ids?.contains($0.id) ?? true) }
   }
 
   var body: some View {

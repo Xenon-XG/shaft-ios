@@ -11,28 +11,49 @@ final class TagSynonymStore {
     didSet { UserDefaults.standard.set(enabled, forKey: "tagSynonyms.enabled.v1") }
   }
   private(set) var dictionary = TagSynonymDictionary()
-  private(set) var loading = false
+  private var loadTask: Task<TagSynonymDictionary, Error>?
+  var loading: Bool { loadTask != nil }
   private(set) var error: String?
   private var loaded = false
   private let file = URL.applicationSupportDirectory.appending(path: "PixShaft/Synonyms.json")
 
   func load() async {
-    guard !loaded, !loading else { return }
-    loading = true
-    defer { loading = false }
+    do { _ = try await loadedDictionary() }
+    catch { self.error = error.localizedDescription }
+  }
+
+  func customSnapshot() async throws -> TagSynonymDictionary? {
+    guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+    return try await loadedDictionary()
+  }
+
+  func restore(_ incoming: TagSynonymDictionary) async throws {
+    let current = try await loadedDictionary()
+    try save(current.merging(incoming))
+  }
+
+  private func loadedDictionary() async throws -> TagSynonymDictionary {
+    if loaded { return dictionary }
+    if let loadTask {
+      let result = try await loadTask.value
+      return loaded ? dictionary : result
+    }
     let file = file
-    do {
-      dictionary = try await Task.detached(priority: .utility) {
-        if FileManager.default.fileExists(atPath: file.path) {
-          return try TagSynonymDictionary.read(Data(contentsOf: file, options: .mappedIfSafe))
-        }
-        return try TagSynonymDictionary.bundled()
-      }.value
+    let task = Task.detached(priority: .utility) {
+      if FileManager.default.fileExists(atPath: file.path) {
+        return try TagSynonymDictionary.read(Data(contentsOf: file, options: .mappedIfSafe))
+      }
+      return try TagSynonymDictionary.bundled()
+    }
+    loadTask = task
+    defer { loadTask = nil }
+    let result = try await task.value
+    if !loaded {
+      dictionary = result
       loaded = true
       error = nil
-    } catch {
-      self.error = error.localizedDescription
     }
+    return dictionary
   }
 
   func matches(tags: [String], translations: [String: [String]]?) -> [TagSynonymDictionary.Target] {

@@ -96,6 +96,11 @@ jobs:
             if jq -e 'any(.[] | .attachments[]; .suggestedHumanReadableName | startswith("12-migration-configuration_"))' "$preview/manifest.json" > /dev/null; then
               screens+=(12-migration-configuration)
             fi
+            for extra in 13-migration-resume 14-saved-works 15-downloads 16-novel-search; do
+              if jq -e --arg prefix "${extra}_" 'any(.[] | .attachments[]; .suggestedHumanReadableName | startswith($prefix))' "$preview/manifest.json" > /dev/null; then
+                screens+=("$extra")
+              fi
+            done
             for screen in "${screens[@]}"; do
               filename=$(jq -er --arg prefix "${screen}_" '
                 [.[] | .attachments[] | select(.isAssociatedWithFailure == false)
@@ -111,6 +116,10 @@ jobs:
                 09-artwork) name=Artwork ;;
                 11-migration-backup) name=Migration ;;
                 12-migration-configuration) name=Migration-Login ;;
+                13-migration-resume) name=Migration-Resume ;;
+                14-saved-works) name=Saved-Works ;;
+                15-downloads) name=Downloads ;;
+                16-novel-search) name=Novel-Search ;;
               esac
               cp "$preview/$filename" "$release/PixShaft-$version-$name.png"
             done

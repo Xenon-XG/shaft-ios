@@ -27,7 +27,7 @@ struct LibraryView: View {
           }
           .accessibilityIdentifier("library.downloads")
           NavigationLink(value: PersonalRoute.savedWorks) {
-            BrowseTile(title: "稍后再看", symbol: "clock", count: library.artworks.count)
+            BrowseTile(title: "稍后再看", symbol: "clock", count: library.artworks.count + library.novels.count)
           }
           .accessibilityIdentifier("library.savedWorks")
           NavigationLink { BrowsingHistoryView() } label: {
@@ -49,8 +49,9 @@ struct LibraryView: View {
           }
           Divider().padding(.leading, 54)
           NavigationLink { PublicChatView() } label: {
-            BrowseRow(title: "公开聊天室", symbol: "text.bubble")
+            BrowseRow(title: "Shaft 聊天", symbol: "text.bubble")
           }
+          .accessibilityIdentifier("library.chat")
         }
         if !backups.savedCollections.isEmpty {
           NavigationLink { ShaftSavedCollectionsView() } label: {
@@ -220,31 +221,161 @@ private struct ShaftSavedCollectionsView: View {
 
 private struct SavedWorksView: View {
   @Environment(LibraryStore.self) private var library
+  @AppStorage("readLaterOrder.v1") private var order = ReadLaterOrder.newest
+  @State private var category = BookmarkContent.artwork
+  @State private var kind: ArtworkKind?
+  @State private var query = ""
+  @State private var slideshow: ArtworkSlideshow.Playlist?
+  @State private var batch: BatchWorkList?
+  @State private var removal: Removal?
+
+  private struct Removal {
+    let category: BookmarkContent
+    let ids: Set<Int64>
+  }
+
+  private var visibleArtworks: [Artwork] {
+    guard category == .artwork else { return [] }
+    let items = kind.map { kind in library.artworks.filter { $0.kind == kind } } ?? library.artworks
+    return order.results(in: items, query: query)
+  }
+
+  private var filtering: Bool {
+    !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (category == .artwork && kind != nil)
+  }
+
+  private var filterTitle: String {
+    switch category == .artwork ? kind : nil {
+    case .illustration: "插画"
+    case .manga: "漫画"
+    case .animation: "动图"
+    case nil: "搜索结果"
+    }
+  }
 
   var body: some View {
-    ScrollView {
-      if library.artworks.isEmpty {
-        ContentUnavailableView("还没有稍后再看的作品", systemImage: "clock",
-                               description: Text("长按作品卡片，选择「稍后再看」。"))
+    let artworks = visibleArtworks
+    let novels = category == .novel ? order.results(in: library.novels, query: query) : []
+    let count = artworks.count + novels.count
+    VStack(spacing: 0) {
+      Picker("作品类型", selection: $category) {
+        Text("插画与漫画 \(library.artworks.count)").tag(BookmarkContent.artwork)
+        Text("小说 \(library.novels.count)").tag(BookmarkContent.novel)
+      }
+      .pickerStyle(.segmented)
+      .accessibilityIdentifier("saved.category")
+      .padding(.horizontal, 20).padding(.vertical, 8).frame(maxWidth: 720)
+      if filtering {
+        HStack {
+          Text("\(filterTitle) · \(count) 项").font(.subheadline).foregroundStyle(.secondary)
+          Spacer()
+          Button("清除筛选", systemImage: "xmark.circle.fill") {
+            query = ""
+            if category == .artwork { kind = nil }
+          }
+          .font(.subheadline)
+          .frame(minHeight: 44)
+        }
+        .padding(.horizontal, 20).frame(maxWidth: 720)
+      }
+      if count == 0 {
+        if filtering {
+          ContentUnavailableView("没有匹配的作品", systemImage: "magnifyingglass")
+        } else {
+          ContentUnavailableView(category == .novel ? "还没有稍后再看的小说" : "还没有稍后再看的插画与漫画",
+                                 systemImage: "clock", description: Text("长按作品卡片，选择「稍后再看」。"))
+        }
       } else {
-        ArtworkGrid(artworks: library.artworks)
+        ScrollView {
+          Group {
+            if category == .artwork {
+              ArtworkGrid(artworks: artworks, managesReadLater: true)
+            } else {
+              NovelList(novels: novels, managesReadLater: true)
+            }
+          }
           .padding(.horizontal, 20).padding(.vertical, 12)
           .frame(maxWidth: 720).frame(maxWidth: .infinity)
+        }
+        .id(category)
+        .scrollDismissesKeyboard(.immediately)
       }
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(ShaftTheme.background)
     .navigationTitle("稍后再看")
+    .searchable(text: $query, prompt: "标题、作者、标签或作品 ID")
     .toolbar {
-      if !library.artworks.isEmpty {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-          GalleryOptionsButton()
-          NavigationLink {
-            BatchWorkSelectionView(list: BatchWorkList(artworks: library.artworks))
-          } label: { Label("批量下载", systemImage: "square.and.arrow.down.on.square") }
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        if category == .artwork, !library.artworks.isEmpty { GalleryOptionsButton() }
+        if count > 0 {
+          Button {
+            batch = category == .artwork ? BatchWorkList(artworks: artworks) : BatchWorkList(novels: novels)
+          } label: { Label("批量选择", systemImage: "checkmark.circle") }
           .accessibilityIdentifier("saved.batch")
+        }
+        if category == .artwork ? !library.artworks.isEmpty : !library.novels.isEmpty {
+          options(artworks: artworks, novels: novels)
         }
       }
     }
+    .sheet(item: $batch) { list in
+      NavigationStack { BatchWorkSelectionView(list: list, managesReadLater: true) }
+    }
+    .fullScreenCover(item: $slideshow) { ArtworkSlideshow(playlist: $0) }
+    .confirmationDialog(
+      "从稍后再看移除这些作品？",
+      isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+      titleVisibility: .visible, presenting: removal
+    ) { selection in
+      Button("移除 \(selection.ids.count) 项", role: .destructive) {
+        do { try library.remove(selection.ids, from: selection.category) }
+        catch { library.failure = "无法移除所选作品，请重试。" }
+      }
+    } message: { selection in
+      Text(selection.category == .novel
+           ? "仅移除当前列表中的小说。本地书库和 Pixiv 收藏会保留。"
+           : "仅移除当前列表中的插画与漫画。已下载的文件和 Pixiv 收藏会保留。")
+    }
+    .onAppear {
+      if library.artworks.isEmpty, !library.novels.isEmpty { category = .novel }
+    }
+  }
+
+  private func options(artworks: [Artwork], novels: [Novel]) -> some View {
+    Menu {
+      if let first = artworks.first {
+        Button(filtering ? "放映筛选结果" : "播放全部", systemImage: "play.rectangle") {
+          slideshow = .init(artworks, startingAt: first.id, shuffled: false)
+        }
+      }
+      if category == .artwork {
+        Picker("作品类型", selection: $kind) {
+          Text("全部类型").tag(ArtworkKind?.none)
+          Text("插画").tag(ArtworkKind?.some(.illustration))
+          Text("漫画").tag(ArtworkKind?.some(.manga))
+          Text("动图").tag(ArtworkKind?.some(.animation))
+        }
+        .pickerStyle(.menu)
+      }
+      Picker("排序方式", selection: $order) {
+        Text("最近加入").tag(ReadLaterOrder.newest)
+        Text("最早加入").tag(ReadLaterOrder.oldest)
+        Text("按标题").tag(ReadLaterOrder.title)
+        Text("按作者").tag(ReadLaterOrder.creator)
+      }
+      .pickerStyle(.menu)
+      if !artworks.isEmpty || !novels.isEmpty {
+        Divider()
+        Button(filtering ? "移除筛选结果" : "清空当前列表", systemImage: "trash", role: .destructive) {
+          let ids = category == .artwork ? Set(artworks.map(\.id)) : Set(novels.map(\.id))
+          removal = Removal(category: category, ids: ids)
+        }
+      }
+    } label: {
+      Label("稍后再看选项", systemImage: "ellipsis.circle")
+    }
+    .accessibilityIdentifier("saved.options")
   }
 }
 

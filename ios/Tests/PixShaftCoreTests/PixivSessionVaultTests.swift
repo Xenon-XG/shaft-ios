@@ -64,3 +64,37 @@ import Testing
   #expect(recovered.activeSession?.user.id == 2)
   #expect(storage["pixiv-sessions-v2"] == nil)
 }
+
+@Test func pendingImportsSurviveRelaunchAndOnlyRemoveCompletedAccounts() throws {
+  let legacy = Data(#"""
+    {"userEntityList":[
+      {"userID":"41","userGson":"{\"response\":{\"refresh_token\":\"test-41\",\"user\":{\"user_id\":41}}}","loginTime":"600"},
+      null,{"userID":"bad","userGson":[]},
+      {"userID":42,"userGson":"{\"refresh_token\":\"test-42\",\"user\":{\"id\":42}}","loginTime":400},
+      {"userID":43,"userGson":"{\"refresh_token\":\"test-43\",\"user\":{\"id\":43}}","loginTime":200}
+    ]}
+    """#.utf8)
+  let accounts = try ShaftAccountImport.read(legacy)
+  #expect(accounts.compactMap { $0.user?.id } == [41, 42, 43])
+  var queue = PendingAccountImports()
+  queue.add(accounts)
+  queue.add(try ShaftAccountImport.read(Data(#"{"refresh_token":"test-new","user":{"id":42}}"#.utf8)))
+  let saved = try JSONEncoder().encode(queue)
+  var restored = try JSONDecoder().decode(PendingAccountImports.self, from: saved)
+  #expect(restored.accounts.map(\.refreshToken) == ["test-new", "test-41", "test-43"])
+  restored.remove([accounts[0].id, accounts[1].id])
+  #expect(restored.accounts.map(\.refreshToken) == ["test-new", "test-43"])
+}
+
+@Test func accountExportIsSeparateFromPreferencesAndRejectsConflictingIdentities() throws {
+  let user = try JSONDecoder().decode(PixivTokens.User.self, from: Data(#"{"id":42,"name":"Test"}"#.utf8))
+  let session = PixivSessionVault.Session(refreshToken: "test-export", user: user)
+  let document = try session.accountDocument()
+  let preview = try ShaftMigrationFile.read(document)
+  #expect(preview.accounts.first?.user?.id == 42)
+  #expect(preview.accounts.first?.refreshToken == "test-export")
+  #expect(preview.backup == nil)
+  #expect(preview.loginProfile == nil)
+  let conflict = Data(#"{"user":{"id":7},"response":{"user":{"id":8},"refresh_token":"test"}}"#.utf8)
+  #expect(throws: ShaftAccountImportError.invalidAccount) { try ShaftAccountImport.read(conflict) }
+}

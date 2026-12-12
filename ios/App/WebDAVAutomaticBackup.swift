@@ -52,6 +52,8 @@ final class WebDAVAutomaticBackup {
   private static let dateKey = "webDAV.backupDate.v1"
 
   let preferences = AppPreferences()
+  let library = LibraryStore()
+  let synonyms = TagSynonymStore()
   let history = HistoryStore()
   let artists = PinnedArtistStore()
   let searches = SearchLibrary()
@@ -122,6 +124,12 @@ final class WebDAVAutomaticBackup {
     if let pinned = backup.pinnedArtists { try artists.merge(pinned) }
     if let keywords = backup.searches { try searches.merge(keywords) }
     if let collections = backup.savedCollections, !collections.isEmpty { try mergeCollections(collections) }
+    if let saved = backup.readLater {
+      try library.merge(artworks: saved.artworks, novels: saved.novels)
+    }
+    if let dictionary = backup.synonyms {
+      try await synonyms.restore(dictionary)
+    }
     if let filter = backup.contentFilter {
       preferences.filter.mergeBlocklist(filter)
       // Older iOS exports stored this option in the filter alongside a native accent.
@@ -157,7 +165,9 @@ final class WebDAVAutomaticBackup {
         aiVisibility: preferences.filter.aiVisibility),
       contentFilter: preferences.filter, pinnedArtists: artists.artists, searches: try searches.backupSnapshot(),
       history: includeHistory ? try await history.snapshot() : nil,
-      savedCollections: savedCollections.isEmpty ? nil : savedCollections)
+      savedCollections: savedCollections.isEmpty ? nil : savedCollections,
+      readLater: ShaftReadLaterBackup(artworks: library.artworks, novels: library.novels),
+      synonyms: try await synonyms.customSnapshot())
   }
 
   func uploadManually(with client: WebDAVBackupClient, includeHistory: Bool) async throws {

@@ -22,6 +22,8 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private(set) var seriesRevision = 0
   private(set) var followRevision = 0
   private(set) var signingIn = false
+  private(set) var pendingImports = PendingAccountImports()
+  private static let pendingImportsKey = "pixiv-pending-imports-v1"
   private(set) var errorMessage: String?
   private(set) var loginSource = LoginSource.guest
 
@@ -61,6 +63,13 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
       hashSalt: value("PixivClientHashSalt"))
     super.init()
     do {
+      if let data = try SessionKeychain.data(for: Self.pendingImportsKey) {
+        pendingImports = try JSONDecoder().decode(PendingAccountImports.self, from: data)
+      }
+    } catch {
+      errorMessage = "无法读取待恢复的账号。请在解锁设备后重试。"
+    }
+    do {
       if let data = try SessionKeychain.data(for: "pixiv-login-profile-v1") {
         loginProfile = try JSONDecoder().decode(PixivLoginProfile.self, from: data)
         loginSource = .device
@@ -72,6 +81,33 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     } catch {
       errorMessage = error.localizedDescription
     }
+  }
+
+  func accountDocument(for id: Int64) throws -> Data {
+    guard let account = vault.sessions.first(where: { $0.user.id == id }) else {
+      throw PixivError.authenticationRequired
+    }
+    return try account.accountDocument()
+  }
+
+  func queueImports(_ accounts: [ShaftAccountImport.Account]) throws {
+    guard !accounts.isEmpty else { return }
+    var updated = pendingImports
+    updated.add(accounts)
+    try savePendingImports(updated)
+  }
+
+  func forgetImports(_ ids: Set<UUID>) throws {
+    var updated = pendingImports
+    updated.remove(ids)
+    guard updated.accounts.count != pendingImports.accounts.count else { return }
+    try savePendingImports(updated)
+  }
+
+  private func savePendingImports(_ updated: PendingAccountImports) throws {
+    let data = updated.accounts.isEmpty ? nil : try JSONEncoder().encode(updated)
+    try SessionKeychain.write(data, for: Self.pendingImportsKey)
+    pendingImports = updated
   }
 
   func setDeviceLoginProfile(_ profile: PixivLoginProfile?) throws {

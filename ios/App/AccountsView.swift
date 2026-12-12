@@ -5,68 +5,64 @@ import UniformTypeIdentifiers
 struct AccountsView: View {
   @Environment(SessionStore.self) private var session
   @State private var deleting: PixivTokens.User?
+  @State private var exportUser: PixivTokens.User?
+  @State private var exportFile: BinaryExportFile?
+  @State private var exportName = ""
+  @State private var exporting = false
+  @State private var feedback: String?
 
   var body: some View {
     List {
       if !session.accounts.isEmpty {
         Section("Pixiv 账号") {
           ForEach(session.accounts, id: \.id) { account in
-            Button {
-              session.switchAccount(to: account.id)
-            } label: {
-              HStack(spacing: 12) {
-                Image(systemName: "person.crop.circle").foregroundStyle(ShaftTheme.accent)
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(account.name.isEmpty ? "Pixiv 账号" : account.name).foregroundStyle(.primary)
-                  Text("ID \(account.id)").font(.footnote).foregroundStyle(ShaftTheme.muted)
-                }
-                Spacer()
-                if session.user?.id == account.id {
-                  Image(systemName: "checkmark").accessibilityLabel("当前账号")
-                }
+            accountRow(account)
+              .swipeActions(allowsFullSwipe: false) {
+                Button("移除", systemImage: "trash", role: .destructive) { deleting = account }
               }
-              .frame(minHeight: 48)
-            }
-            .disabled(session.signingIn || session.user?.id == account.id)
-            .swipeActions(allowsFullSwipe: false) {
-              Button("移除此账号", role: .destructive) { deleting = account }
-                .disabled(session.signingIn)
-            }
           }
         }
+        .disabled(session.signingIn)
       }
       Section {
         if session.signingIn {
           ProgressView("正在登录…")
-        } else {
+        } else if session.canSignIn {
           Button("通过 Pixiv 登录", systemImage: "safari") { Task { await session.signIn() } }
-            .disabled(!session.canSignIn)
           Button("注册 Pixiv 账号", systemImage: "person.badge.plus") {
             Task { await session.signIn(creatingAccount: true) }
           }
-          .disabled(!session.canSignIn)
+        } else {
+          configurationLink
         }
       } header: {
-        Text(session.accounts.isEmpty ? "登录方式" : "添加账号")
+        Text(session.accounts.isEmpty ? "登录 Pixiv" : "添加账号")
       } footer: {
         if !session.canSignIn {
-          Text("网页登录和注册需要先保存 Pixiv 登录配置。")
+          Text("在应用内登录或注册需要 Pixiv OAuth 客户端配置。已有配置文件或旧备份，请前往「我的 → 导入与迁移」。")
+        } else {
+          Text("旧账号和备份可在「我的 → 导入与迁移」恢复。")
         }
-        Text("旧账号和备份可在「我的 → 导入与迁移」恢复。")
       }
-      if session.user != nil {
+      if session.canSignIn {
         Section {
-          Button("切换为访客") { session.switchAccount(to: nil) }
-            .disabled(session.signingIn)
+          configurationLink
+          if session.user != nil {
+            Button("切换为访客", systemImage: "person.crop.circle.dashed") { session.switchAccount(to: nil) }
+          }
         }
-      }
-      Section {
-        NavigationLink("Pixiv 登录配置") { PixivLoginSettingsView() }
-          .accessibilityIdentifier("accounts.configuration")
-          .disabled(session.signingIn)
+        .disabled(session.signingIn)
+      } else {
+        Section {
+          Link(destination: URL(string: "https://www.pixiv.net/")!) {
+            Label("打开 Pixiv 网页版", systemImage: "safari")
+          }
+        } footer: {
+          Text("可以直接在浏览器登录和浏览。网页登录状态仅在浏览器中使用。")
+        }
       }
       if let error = session.errorMessage {
-        Text(error).font(.subheadline).foregroundStyle(.secondary)
+        Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.secondary)
       }
     }
     .scrollContentBackground(.hidden)
@@ -78,24 +74,99 @@ struct AccountsView: View {
         get: { deleting != nil }, set: { if !$0 { deleting = nil } }
       ), titleVisibility: .visible, presenting: deleting
     ) { account in
-      Button("移除", role: .destructive) {
-        session.removeAccount(account.id)
-        deleting = nil
-      }
+      Button("移除", role: .destructive) { session.removeAccount(account.id) }
     } message: { account in
       let name = account.name.isEmpty ? "Pixiv ID \(account.id)" : account.name
       Text("移除 \(name) 会清除此账号尚未同步的收藏和关注。")
+    }
+    .confirmationDialog(
+      "导出登录信息？", isPresented: Binding(
+        get: { exportUser != nil }, set: { if !$0 { exportUser = nil } }
+      ), titleVisibility: .visible, presenting: exportUser
+    ) { account in
+      Button("导出账号 JSON") {
+        do {
+          exportName = "Shaft-Account-\(account.id)"
+          exportFile = BinaryExportFile(data: try session.accountDocument(for: account.id))
+          exporting = true
+        } catch {
+          feedback = error.localizedDescription
+        }
+      }
+      Button("取消", role: .cancel) {}
+    } message: { account in
+      Text("文件含有账号 \(account.id) 的刷新令牌，可用于登录。请保存在自己控制的设备上。")
+    }
+    .fileExporter(isPresented: $exporting, document: exportFile, contentType: .json,
+                  defaultFilename: exportName) { result in
+      exportFile = nil
+      if case .failure(let error) = result { feedback = error.localizedDescription }
+    }
+    .alert("账号管理", isPresented: Binding(
+      get: { feedback != nil }, set: { if !$0 { feedback = nil } }
+    )) {
+      Button("好", role: .cancel) {}
+    } message: { Text(feedback ?? "") }
+  }
+
+  private var configurationLink: some View {
+    NavigationLink { PixivLoginSettingsView() } label: {
+      Label(session.canSignIn ? "Pixiv 登录配置" : "设置 Pixiv 登录配置", systemImage: "key")
+    }
+    .accessibilityIdentifier("accounts.configuration")
+  }
+
+  private func accountRow(_ account: PixivTokens.User) -> some View {
+    let current = session.user?.id == account.id
+    let name = account.name.isEmpty ? "Pixiv 账号" : account.name
+    return HStack(spacing: 12) {
+      Button {
+        if !current { session.switchAccount(to: account.id) }
+      } label: {
+        HStack(spacing: 12) {
+          Image(systemName: current ? "person.crop.circle.fill" : "person.crop.circle")
+            .font(.title2).foregroundStyle(.tint)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(name).foregroundStyle(.primary)
+            Text("ID \(account.id)").font(.footnote).foregroundStyle(ShaftTheme.muted)
+          }
+          Spacer(minLength: 0)
+          if current {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+          }
+        }
+        .frame(minHeight: 48)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(current ? "\(name)，当前账号" : "切换到 \(name)")
+      .disabled(current)
+      Menu {
+        NavigationLink(value: ArtistRoute(id: account.id)) { Label("查看主页", systemImage: "person") }
+        Button("复制账号名", systemImage: "doc.on.doc") { UIPasteboard.general.string = account.name }
+          .disabled(account.name.isEmpty)
+        Button("复制 ID", systemImage: "number") { UIPasteboard.general.string = String(account.id) }
+        Button("导出登录信息", systemImage: "square.and.arrow.up") { exportUser = account }
+        Button("移除此账号", systemImage: "trash", role: .destructive) { deleting = account }
+      } label: {
+        Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+      }
+      .buttonStyle(.borderless)
+      .accessibilityLabel("\(name) 的账号操作")
     }
   }
 }
 
 struct MigrationLink: View {
+  @Environment(SessionStore.self) private var session
+
   var body: some View {
+    let count = session.pendingImports.accounts.count
     NavigationLink {
-      ShaftMigrationView()
+      ShaftMigrationView(pending: session.pendingImports.accounts)
     } label: {
       BrowseRow(title: "导入与迁移", symbol: "square.and.arrow.down",
-                detail: "Shaft 备份、旧账号和登录配置")
+                detail: count == 0 ? "Shaft 备份、旧账号和登录配置" : "\(count) 个账号待恢复，点此继续")
         .padding(.horizontal, 12)
         .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 14))
     }
@@ -107,11 +178,13 @@ private struct ShaftMigrationView: View {
   private enum Prompt {
     case restore
     case configuration
+    case discard
 
     var title: String {
       switch self {
       case .restore: "确认恢复？"
       case .configuration: "添加 Pixiv 登录配置"
+      case .discard: "移除待恢复的账号？"
       }
     }
   }
@@ -135,8 +208,16 @@ private struct ShaftMigrationView: View {
   @State private var restoredAccounts: Set<UUID> = []
   @State private var accountFailures: [UUID: String] = [:]
 
+  init(pending: [ShaftAccountImport.Account]) {
+    _accounts = State(initialValue: pending)
+  }
+
   private var pendingAccounts: [ShaftAccountImport.Account] {
     accounts.filter { !restoredAccounts.contains($0.id) }
+  }
+
+  private var queuedIDs: Set<UUID> {
+    Set(session.pendingImports.accounts.map(\.id)).intersection(pendingAccounts.map(\.id))
   }
 
   private var pendingBackup: Bool { backup != nil && !appliedBackup }
@@ -151,7 +232,9 @@ private struct ShaftMigrationView: View {
   private var restoreTitle: String {
     if backup == nil && accounts.isEmpty { return "保存登录配置" }
     if pendingProfile && !pendingBackup && !pendingAccounts.isEmpty { return "保存配置并恢复账号" }
-    if appliedBackup || savedConfiguration || !restoredAccounts.isEmpty { return "继续恢复" }
+    if pendingBackup { return "恢复全部" }
+    if !accountFailures.isEmpty { return "重试未恢复的账号" }
+    if appliedBackup || savedConfiguration || !restoredAccounts.isEmpty || !queuedIDs.isEmpty { return "继续恢复" }
     return "恢复全部"
   }
 
@@ -163,7 +246,7 @@ private struct ShaftMigrationView: View {
         if selectedFile != nil { ProgressView("正在读取文件…") }
         if let filename { LabeledContent("最近选择", value: filename) }
       } footer: {
-        Text("支持 Shaft 备份、账号 JSON 和 Pixiv 登录配置。选好文件后，可以先核对内容，再一起恢复。")
+        if !hasPreview { Text("支持 Shaft 的 JSON、压缩备份和 Pixiv 登录配置。选择后可先预览。") }
       }
 
       if let backup { backupSection(backup) }
@@ -188,6 +271,8 @@ private struct ShaftMigrationView: View {
     .safeAreaInset(edge: .bottom) {
       if hasPreview { restoreBar }
     }
+    .scrollContentBackground(.hidden)
+    .background(ShaftTheme.placeholder.opacity(0.45))
     .navigationTitle("导入与迁移")
     .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.data]) { result in
       switch result {
@@ -228,6 +313,8 @@ private struct ShaftMigrationView: View {
       case .configuration:
         Button("选择配置文件") { selectFile(forLogin: true) }
         Button("手动填写配置") { showingManualLogin = true }
+      case .discard:
+        Button("确认移除", role: .destructive) { discardPending() }
       }
       Button("取消", role: .cancel) {}
     } message: { action in
@@ -238,8 +325,10 @@ private struct ShaftMigrationView: View {
         } else if hasLoginConfiguration {
           Text("将恢复本页内容，并向 Pixiv 验证待恢复的账号。")
         } else {
-          Text("先恢复本机数据。添加对应的 Pixiv 登录配置后，可以继续恢复 \(pendingAccounts.count) 个账号。")
+          Text("先恢复本机数据，待恢复的登录信息将保存在设备钥匙串。添加配置后，可以继续恢复 \(pendingAccounts.count) 个账号。")
         }
+      case .discard:
+        Text("仅从本机钥匙串移除待恢复的登录信息。已恢复的资料和已登录账号会保留。")
       case .configuration:
         Text("请选择或填写旧账号对应的 Pixiv OAuth 客户端配置，然后即可继续恢复 \(pendingAccounts.count) 个账号。")
       }
@@ -307,6 +396,10 @@ private struct ShaftMigrationView: View {
       }
       if let pinned = backup.pinnedArtists, !pinned.isEmpty { LabeledContent("置顶画师", value: "\(pinned.count)") }
       if let saved = backup.savedCollections, !saved.isEmpty { LabeledContent("Shaft 精华", value: "\(saved.count)") }
+      if let saved = backup.readLater { LabeledContent("稍后再看", value: String(saved.count)) }
+      if let dictionary = backup.synonyms {
+        LabeledContent("同义词词典", value: String(dictionary.targets.count))
+      }
       if appliedBackup {
         Label("本机数据已恢复", systemImage: "checkmark.circle")
       }
@@ -353,11 +446,24 @@ private struct ShaftMigrationView: View {
         NavigationLink("手动填写登录配置") { PixivLoginSettingsView() }
       }
     } header: {
-      Text("Pixiv 账号")
+      HStack {
+        Text("Pixiv 账号")
+        Spacer()
+        if !queuedIDs.isEmpty {
+          Button("移除待恢复账号", systemImage: "trash") { prompt = .discard }
+            .labelStyle(.iconOnly)
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityIdentifier("migration.discard")
+        }
+      }
     } footer: {
-      Text(hasLoginConfiguration
-           ? "点按待恢复的账号可以确认批量恢复。"
-           : "点按待配置的账号可添加登录配置，也可以先恢复本机数据。")
+      if !queuedIDs.isEmpty {
+        Text("待恢复的登录信息保存在本机钥匙串，可稍后回来继续。")
+      } else if !pendingAccounts.isEmpty {
+        Text(hasLoginConfiguration
+             ? "点按待恢复的账号可以确认批量恢复。"
+             : "点按待配置的账号可添加登录配置，也可以先恢复本机数据。")
+      }
     }
   }
 
@@ -382,6 +488,24 @@ private struct ShaftMigrationView: View {
     .frame(minHeight: 44)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
+  }
+
+  private func discardPending() {
+    let ids = queuedIDs
+    do {
+      try session.forgetImports(ids)
+      accounts.removeAll { ids.contains($0.id) }
+      accountFailures = accountFailures.filter { !ids.contains($0.key) }
+    } catch {
+      message = error.localizedDescription
+    }
+  }
+
+  private func markRestored(_ account: ShaftAccountImport.Account) {
+    restoredAccounts.insert(account.id)
+    accountFailures[account.id] = nil
+    do { try session.forgetImports([account.id]) }
+    catch { message = "账号已登录，清理待恢复记录失败。请稍后重试。" }
   }
 
   private func selectFile(forLogin: Bool = false) {
@@ -420,8 +544,7 @@ private struct ShaftMigrationView: View {
       message = error
     } else if session.revision != previous, let user = session.user {
       for account in pendingAccounts where account.user?.id == user.id {
-        restoredAccounts.insert(account.id)
-        accountFailures[account.id] = nil
+        markRestored(account)
       }
     }
   }
@@ -453,12 +576,16 @@ private struct ShaftMigrationView: View {
         return
       }
     }
+    do {
+      try session.queueImports(pendingAccounts)
+    } catch {
+      message = "无法将待恢复的账号存入本机钥匙串。请解锁设备后重试。"
+    }
     guard session.canSignIn else { return }
     // The Android export lists the most recently used account first.
     for account in pendingAccounts {
       if await session.restoreAccount(account) {
-        restoredAccounts.insert(account.id)
-        accountFailures[account.id] = nil
+        markRestored(account)
       } else {
         accountFailures[account.id] = session.errorMessage ?? "暂时无法验证此账号。"
       }

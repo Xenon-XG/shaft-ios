@@ -60,6 +60,13 @@ final class BrowsingUITests: XCTestCase {
       field.tap()
       field.typeText("seascape\n")
     }
+    let term = app.buttons["search.term.seascape"]
+    XCTAssertTrue(term.waitForExistence(timeout: 10))
+    term.tap()
+    let editor = app.alerts["编辑搜索词"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    editor.buttons["取消"].tap()
+    XCTAssertTrue(app.buttons["search.pinQuery"].exists)
     app.buttons["search.artists"].tap()
     XCTAssertTrue(app.navigationBars["搜索画师"].waitForExistence(timeout: 8))
     XCTAssertEqual(app.searchFields.firstMatch.value as? String, "seascape")
@@ -80,6 +87,15 @@ final class BrowsingUITests: XCTestCase {
     app.navigationBars.buttons.element(boundBy: 0).tap()
     app.buttons["library.books"].tap()
     XCTAssertTrue(app.navigationBars["本地书库"].waitForExistence(timeout: 8))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    let chat = app.buttons["library.chat"]
+    if !chat.isHittable { app.swipeUp() }
+    chat.tap()
+    XCTAssertTrue(app.navigationBars["Shaft 聊天"].waitForExistence(timeout: 8))
+    app.buttons["连接聊天服务"].tap()
+    XCTAssertTrue(app.navigationBars["聊天服务"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["连接"].isEnabled)
+    app.buttons["取消"].tap()
   }
 
   @MainActor
@@ -181,7 +197,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["本机数据已恢复"].waitForExistence(timeout: 12))
     let configure = app.buttons["migration.configure"]
     XCTAssertTrue(configure.isHittable)
-    XCTAssertTrue(app.staticTexts["2 个账号待恢复"].exists)
+    XCTAssertTrue(app.staticTexts["3 个账号待恢复"].exists)
     capture("12-migration-configuration", app)
     let firstAccount = app.buttons["migration.account.7000000000002"]
     if !firstAccount.isHittable { app.swipeUp() }
@@ -218,6 +234,22 @@ final class BrowsingUITests: XCTestCase {
     collections.tap()
     app.buttons.containing(.staticText, identifier: "迁移测试精华").firstMatch.tap()
     XCTAssertTrue(app.staticTexts["示例作品"].waitForExistence(timeout: 8))
+
+    app.terminate()
+    app.launch()
+    app.tabBars.buttons["我的"].tap()
+    let resume = app.buttons["migration.open"]
+    XCTAssertTrue(resume.waitForExistence(timeout: 8))
+    resume.tap()
+    XCTAssertTrue(configure.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["3 个账号待恢复"].exists)
+    XCTAssertTrue(firstAccount.exists)
+    XCTAssertTrue(app.buttons["migration.account.7000000000004"].exists)
+    capture("13-migration-resume", app)
+    app.buttons["migration.discard"].tap()
+    app.buttons["确认移除"].tap()
+    XCTAssertTrue(configure.waitForNonExistence(timeout: 8))
+    XCTAssertFalse(firstAccount.exists)
   }
 
   @MainActor
@@ -261,6 +293,8 @@ final class BrowsingUITests: XCTestCase {
       }
       return
     }
+    XCTAssertTrue(app.buttons["saved.batch"].exists)
+    capture("14-saved-works", app)
     artwork.tap()
     let preview = app.buttons["artwork.preview"]
     XCTAssertTrue(preview.waitForExistence(timeout: 8))
@@ -307,6 +341,13 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(close.waitForExistence(timeout: 8))
     close.tap()
     XCTAssertTrue(downloadPreview.waitForExistence(timeout: 8))
+    capture("15-downloads", app)
+    app.buttons["download.options"].tap()
+    let links = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "导出原图链接")).firstMatch
+    XCTAssertTrue(links.waitForExistence(timeout: 8))
+    links.tap()
+    XCTAssertTrue(app.buttons["download.links.save"].waitForExistence(timeout: 8))
+    app.buttons["download.links.close"].tap()
   }
 
   @MainActor
@@ -350,6 +391,17 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["海边手记"].waitForExistence(timeout: 8))
     let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", savedPosition), object: progress)
     XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 8), .completed)
+    let find = app.buttons["reader.search"]
+    XCTAssertTrue(find.waitForExistence(timeout: 8))
+    find.tap()
+    let query = app.textFields["reader.search.query"]
+    XCTAssertTrue(query.waitForExistence(timeout: 8))
+    query.tap()
+    query.typeText("30")
+    XCTAssertTrue(app.buttons["reader.search.results"].waitForExistence(timeout: 8))
+    capture("16-novel-search", app)
+    app.buttons["reader.search.close"].tap()
+    XCTAssertTrue(find.waitForExistence(timeout: 8))
   }
 
   @MainActor

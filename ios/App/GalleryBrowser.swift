@@ -146,6 +146,7 @@ struct ArtworkGrid: View {
   @ScaledMetric(relativeTo: .caption) private var captionHeight = 54.0
   let artworks: [Artwork]
   var ownBookmarks = false
+  var managesReadLater = false
   @State private var width = 0.0
   @State private var slideshow: ArtworkSlideshow.Playlist?
   @State private var batch: BatchWorkList?
@@ -163,7 +164,9 @@ struct ArtworkGrid: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { width = $0 }
     .fullScreenCover(item: $slideshow) { playlist in ArtworkSlideshow(playlist: playlist) }
-    .sheet(item: $batch) { list in NavigationStack { BatchWorkSelectionView(list: list) } }
+    .sheet(item: $batch) { list in
+      NavigationStack { BatchWorkSelectionView(list: list, managesReadLater: managesReadLater) }
+    }
     .sheet(isPresented: $choosingLayout) { GalleryOptionsSheet() }
   }
 

@@ -62,9 +62,23 @@ final class DownloadStore {
     schedule()
   }
 
-  func remove(_ id: Int64) async throws {
-    try await ledger.remove(id)
-    if currentID == id { currentTransfer?.cancel() }
+  func apply(_ action: DownloadQueueAction, to ids: Set<Int64>) async throws {
+    try await ledger.apply(action, to: ids)
+    if action == .pause, let currentID, ids.contains(currentID) { currentTransfer?.cancel() }
+    try await updateList()
+    schedule()
+  }
+
+  func remove(_ ids: Set<Int64>, matching filter: DownloadFilter) async throws {
+    do {
+      try await ledger.remove(ids, matching: filter)
+    } catch {
+      await start()
+      throw error
+    }
+    if let currentID, ids.contains(currentID), filter.includes(.downloading) {
+      currentTransfer?.cancel()
+    }
     try await updateList()
     schedule()
   }

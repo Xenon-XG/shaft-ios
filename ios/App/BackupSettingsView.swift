@@ -39,7 +39,7 @@ struct BackupSettingsView: View {
       } header: {
         Text("本地备份")
       } footer: {
-        Text("备份包含外观、屏蔽、置顶画师和搜索记录。浏览记录可选。要恢复本地备份，请前往「我的 → 导入与迁移」。")
+        Text("包含外观、屏蔽、稍后再看、精华、置顶画师和搜索记录。要恢复本地备份，请前往「我的 → 导入与迁移」。")
       }
       Section("WebDAV 连接") {
         TextField("HTTPS 地址", text: $endpoint)

@@ -1,5 +1,96 @@
 import PixShaftCore
 import SwiftUI
+import UIKit
+
+struct SearchTermsBar: View {
+  @Environment(SearchLibrary.self) private var history
+  let keyword: String
+  let scope: SearchScope
+  let changeQuery: (String) -> Void
+  @State private var editing: Int?
+  @State private var draft = ""
+  @State private var removing: Int?
+
+  var body: some View {
+    let terms = SearchTerms(keyword)
+    let entries = history.entries(in: scope)
+    let pinned = entries.first { $0.pinned && terms.matches($0.text) }
+    let current = pinned ?? entries.first { $0.text == keyword }
+    HStack(spacing: 6) {
+      ScrollView(.horizontal) {
+        HStack(spacing: 8) {
+          ForEach(terms.words.indices, id: \.self) { index in
+            let word = terms.words[index]
+            HStack(spacing: 0) {
+              Button {
+                edit(word, index: index)
+              } label: {
+                Text(word)
+                  .lineLimit(1).frame(maxWidth: 224, minHeight: 44)
+                  .padding(.leading, 14)
+              }
+              .accessibilityLabel("编辑搜索词 \(word)")
+              .accessibilityIdentifier("search.term.\(word)")
+              Button {
+                removing = index
+              } label: {
+                Image(systemName: "xmark").font(.caption.bold()).frame(width: 44, height: 44)
+              }
+              .accessibilityLabel("移除搜索词 \(word)")
+              .accessibilityIdentifier("search.removeTerm.\(word)")
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.tint)
+            .background(ShaftTheme.placeholder, in: Capsule())
+            .contextMenu {
+              Button("编辑搜索词", systemImage: "pencil") { edit(word, index: index) }
+              Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = word }
+              Button("移除搜索词", systemImage: "minus.circle", role: .destructive) { removing = index }
+            }
+          }
+        }
+      }
+      .scrollIndicators(.hidden)
+      Button {
+        if let current { history.togglePin(current, in: scope) }
+      } label: {
+        Image(systemName: pinned == nil ? "pin" : "pin.fill")
+          .frame(width: 44, height: 44)
+      }
+      .disabled(current == nil)
+      .accessibilityLabel(pinned == nil ? "固定搜索" : "取消固定搜索")
+      .accessibilityAddTraits(pinned == nil ? [] : .isSelected)
+      .accessibilityIdentifier("search.pinQuery")
+    }
+    .alert(
+      "编辑搜索词",
+      isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
+      presenting: editing
+    ) { index in
+      TextField("搜索词", text: $draft)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+      Button("取消", role: .cancel) {}
+      Button("搜索") { changeQuery(terms.replacingWord(at: index, with: draft)) }
+        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    .confirmationDialog(
+      "从本次搜索中移除这个词？",
+      isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+      titleVisibility: .visible, presenting: removing
+    ) { index in
+      Button("移除搜索词", role: .destructive) { changeQuery(terms.replacingWord(at: index, with: "")) }
+      Button("取消", role: .cancel) {}
+    } message: { index in
+      if terms.words.indices.contains(index) { Text(terms.words[index]) }
+    }
+  }
+
+  private func edit(_ word: String, index: Int) {
+    draft = word
+    editing = index
+  }
+}
 
 struct SearchFiltersButton: View {
   @Binding var options: SearchOptions
@@ -304,6 +395,7 @@ struct PixivSearchBar: ViewModifier {
   @Binding var searchPresented: Bool
   let prompt: String
   let submit: (String) -> Void
+  var openID: ((PixivWorkLink) -> Void)?
   @State private var results: [TrendingTag] = []
   @State private var matchedRequest: Query?
 
@@ -315,14 +407,30 @@ struct PixivSearchBar: ViewModifier {
   func body(content: Content) -> some View {
     let query = Query(
       word: text.trimmingCharacters(in: .whitespacesAndNewlines), session: session.revision)
+    let terms = SearchTerms(query.word)
+    let atWordBoundary = text.last?.isWhitespace == true
     content
       .searchable(text: $text, isPresented: $searchPresented, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
       .searchSuggestions {
-        if query == matchedRequest {
+        if let openID, let id = Int64(query.word), id > 0 {
+          Button("打开作品 \(query.word)", systemImage: "photo") {
+            searchPresented = false
+            openID(.artwork(id))
+          }
+          Button("打开画师 \(query.word)", systemImage: "paintbrush") {
+            searchPresented = false
+            openID(.artist(id))
+          }
+          Button("打开小说 \(query.word)", systemImage: "book") {
+            searchPresented = false
+            openID(.novel(id))
+          }
+        } else if query == matchedRequest && !atWordBoundary {
           ForEach(results.prefix(8)) { item in
             Button {
-              text = item.name
-              submit(item.name)
+              let completed = terms.completing(with: item.name)
+              text = completed
+              submit(completed)
               searchPresented = false
             } label: {
               Label {
@@ -342,14 +450,14 @@ struct PixivSearchBar: ViewModifier {
       }
       .onSubmit(of: .search) { submit(text) }
       .task(id: query) {
-        guard session.user != nil, !query.word.isEmpty,
+        guard session.user != nil, let prefix = terms.completionPrefix,
           !query.word.contains("://"), Int64(query.word) == nil
         else { return }
         do {
           try await Task.sleep(for: .milliseconds(350))
           let tags = try await session.request { access in
             guard let access else { return [TrendingTag]() }
-            return try await session.client.searchTags(query.word, access: access)
+            return try await session.client.searchTags(prefix, access: access)
           }
           try Task.checkCancellation()
           results = tags

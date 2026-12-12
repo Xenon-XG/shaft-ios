@@ -51,6 +51,7 @@ struct NovelReaderView: View {
   @Environment(AppPreferences.self) private var preferences
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.scenePhase) private var scenePhase
   @ScaledMetric(relativeTo: .body) private var baseFontSize = 19.0
   @AppStorage("novelReaderTheme") private var theme = ReaderTheme.system
   @AppStorage("novelReaderFontStep") private var fontStep = 0
@@ -66,6 +67,7 @@ struct NovelReaderView: View {
   @AppStorage("novelSpeechSpeed") private var speechSpeed = 1.0
   @AppStorage("novelSpeechPitch") private var speechPitch = 1.0
   @AppStorage("novelSpeechFollow") private var speechFollow = true
+  @AppStorage("novelReaderBreakMinutes") private var breakMinutes = 0
 
   let source: Source
   var startingServerPage: Int? = nil
@@ -86,6 +88,14 @@ struct NovelReaderView: View {
   @State private var exportNotice: String?
   @State private var speech = NovelSpeechPlayer()
   @State private var speechPreparation: Task<Void, Never>?
+  @State private var finding = false
+  @State private var searchOrigin = 0
+  @State private var search = NovelTextSearch()
+  @State private var results: NovelTextSearch.Results?
+  @State private var hitIndex = 0
+  @State private var searchFailure: String?
+  @State private var breakDue = false
+  @FocusState private var searchFocused: Bool
 
   private struct NovelFileExport {
     let file: BinaryExportFile
@@ -99,7 +109,7 @@ struct NovelReaderView: View {
   }
 
   private enum Panel: String, Identifiable {
-    case contents, settings
+    case contents, settings, results
     var id: Self { self }
   }
 
@@ -123,9 +133,22 @@ struct NovelReaderView: View {
     .toolbar {
       if let document, !blocks.isEmpty {
         ToolbarItemGroup(placement: .topBarTrailing) {
+          if !finding {
+            Button {
+              searchOrigin = currentBlock
+              finding = true
+            } label: {
+              Label("书内查找", systemImage: "magnifyingglass")
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("书内查找")
+            .accessibilityIdentifier("reader.search")
+          }
           bookmarkButton
           if exportTask != nil {
-            Button("取消 EPUB 导出", systemImage: "stop.circle") { exportTask?.cancel() }
+            Button("取消导出", systemImage: "stop.circle") { exportTask?.cancel() }
           } else {
             readerMenu(document)
           }
@@ -138,6 +161,8 @@ struct NovelReaderView: View {
         contentsPanel
       case .settings:
         settingsPanel.presentationDetents([.medium, .large])
+      case .results:
+        resultsPanel
       }
     }
     .fileExporter(
@@ -172,7 +197,7 @@ struct NovelReaderView: View {
     .onDisappear { cancelReaderActions() }
     .onChange(of: session.revision) { _, _ in cancelReaderActions() }
     .onChange(of: speech.blockID) { _, value in
-      if speechFollow, let value { jump(to: value) }
+      if speechFollow, !finding, let value { jump(to: value) }
     }
     .onChange(of: speech.failure) { _, value in
       if let value { actionError = value }
@@ -195,7 +220,7 @@ struct NovelReaderView: View {
   }
 
   private var readingPoint: ReadingPoint? {
-    guard panel == nil, !isExporting, document != nil,
+    guard panel == nil, !isExporting, !finding, document != nil,
       let index = position ?? blocks.first?.id else { return nil }
     return ReadingPoint(
       key: source.key, kind: .novel, pixivID: source.pixivID, title: source.title,
@@ -203,6 +228,33 @@ struct NovelReaderView: View {
   }
 
   private var readingContent: some View {
+    ScrollViewReader { proxy in
+      readingScroll
+        .onChange(of: panel == .results ? nil : currentHit) { _, hit in
+          guard let hit else { return }
+          reveal(hit, with: proxy)
+        }
+    }
+    .safeAreaInset(edge: .top, spacing: 0) {
+      if finding {
+        searchField
+      } else if breakDue {
+        breakBanner
+      }
+    }
+    .task(id: reminderInterval) {
+      let minutes = reminderInterval
+      guard minutes > 0 else { return }
+      do {
+        try await Task.sleep(for: .seconds(minutes * 60))
+        try Task.checkCancellation()
+        breakDue = true
+      } catch {}
+    }
+    .onChange(of: breakMinutes) { _, _ in breakDue = false }
+  }
+
+  private var readingScroll: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: paragraphSpacing) {
         ForEach(blocks) { block in
@@ -223,10 +275,11 @@ struct NovelReaderView: View {
       .frame(maxWidth: .infinity)
     }
     .scrollPosition(id: $position, anchor: .top)
+    .scrollDismissesKeyboard(.interactively)
     .safeAreaInset(edge: .bottom, spacing: 0) {
       VStack(spacing: 0) {
         if speech.state != .idle || speechPreparation != nil { speechControls }
-        readingFooter
+        if finding { searchNavigation } else { readingFooter }
       }
     }
     .onChange(of: position) { _, value in
@@ -238,7 +291,7 @@ struct NovelReaderView: View {
   private func blockView(_ block: NovelBlock) -> some View {
     switch block.content {
     case .paragraph(let parts):
-      Text(attributed(parts, indent: paragraphIndent))
+      Text(attributed(parts, indent: paragraphIndent, blockID: block.id))
         .tracking(letterSpacing)
         .font(.system(
           size: max(14, baseFontSize + Double(fontStep) * 2), weight: fontWeight.weight,
@@ -247,7 +300,7 @@ struct NovelReaderView: View {
         .lineSpacing(lineSpacing)
         .textSelection(.enabled)
     case .chapter(let title):
-      Text(title)
+      Text(highlighted(AttributedString(title), blockID: block.id))
         .font(ShaftTheme.title(24, relativeTo: .title2))
         .foregroundStyle(theme.foreground)
         .padding(.vertical, 10)
@@ -410,6 +463,7 @@ struct NovelReaderView: View {
       } label: {
         Label("导出 TXT", systemImage: "square.and.arrow.up")
       }
+      Button("导出 Markdown", systemImage: "doc.text") { prepareMarkdown(document) }
       Button {
         prepareEPUB(document)
       } label: {
@@ -482,6 +536,33 @@ struct NovelReaderView: View {
     exportTask?.cancel()
     speechPreparation?.cancel()
     speech.stop()
+  }
+
+  private func prepareMarkdown(_ document: NovelDocument) {
+    guard exportTask == nil else { return }
+    let currentBlocks = blocks
+    let title = source.title
+    let creator = source.creator
+    let pixivID = source.pixivID
+    exportTask = Task {
+      defer { exportTask = nil }
+      let encoder = Task.detached(priority: .utility) {
+        try NovelMarkdown.encode(
+          title: title, creator: creator, pixivID: pixivID,
+          blocks: currentBlocks, imageURLs: document.imageURLs)
+      }
+      do {
+        let data = try await withTaskCancellationHandler {
+          try await encoder.value
+        } onCancel: { encoder.cancel() }
+        try Task.checkCancellation()
+        fileExport = NovelFileExport(
+          file: BinaryExportFile(data: data), type: UTType(filenameExtension: "md") ?? .plainText)
+        isExporting = true
+      } catch {
+        if !Task.isCancelled { actionError = error.localizedDescription }
+      }
+    }
   }
 
   private func prepareEPUB(_ document: NovelDocument) {
@@ -650,6 +731,14 @@ struct NovelReaderView: View {
           Stepper("上下边距 \(Int(verticalMargin))", value: $verticalMargin, in: 0...64, step: 2)
           Button("恢复默认排版") { resetTypography() }
         }
+        Section("阅读提醒") {
+          Picker("连续阅读后提醒休息", selection: $breakMinutes) {
+            Text("关闭").tag(0)
+            ForEach([15, 20, 30, 45, 60], id: \.self) { minutes in
+              Text("\(minutes) 分钟").tag(minutes)
+            }
+          }
+        }
         Section("朗读") {
           Picker("语言", selection: $speechLanguage) {
             ForEach(NovelSpeechLanguage.allCases, id: \.self) { language in
@@ -749,20 +838,14 @@ struct NovelReaderView: View {
     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { position = id }
   }
 
-  private func attributed(_ parts: [NovelText], indent: Int = 0) -> AttributedString {
+  private func attributed(_ parts: [NovelText], indent: Int = 0, blockID: Int? = nil) -> AttributedString {
     var result = AttributedString()
     for part in parts {
-      switch part {
-      case .text(let text):
-        result += AttributedString(text)
-      case .ruby(let text, let reading):
-        result += AttributedString("\(text)（\(reading)）")
-      case .link(let label, let url):
-        var link = AttributedString(label)
-        link.link = url
-        result += link
-      }
+      var span = AttributedString(part.readerText)
+      if case .link(_, let url) = part { span.link = url }
+      result += span
     }
+    if let blockID { result = highlighted(result, blockID: blockID) }
     if indent > 0, result.characters.first?.isWhitespace == false {
       result = AttributedString(String(repeating: "\u{3000}", count: indent)) + result
     }
@@ -775,6 +858,8 @@ struct NovelReaderView: View {
   }
 
   private func load() async {
+    closeSearch()
+    breakDue = false
     error = nil
     blocks = []
     document = nil
@@ -819,6 +904,225 @@ struct NovelReaderView: View {
     } catch {
       if !Task.isCancelled, session.revision == revision { self.error = error.localizedDescription }
     }
+  }
+}
+
+private extension NovelReaderView {
+  var reminderInterval: Int {
+    guard scenePhase == .active, !breakDue else { return 0 }
+    return min(max(breakMinutes, 0), 60)
+  }
+
+  var breakBanner: some View {
+    HStack(spacing: 12) {
+      Image(systemName: "eye").foregroundStyle(.tint).accessibilityHidden(true)
+      Text("已连续阅读 \(breakMinutes) 分钟，休息一下眼睛吧。")
+        .font(.subheadline)
+      Spacer(minLength: 0)
+      Button { breakDue = false } label: {
+        Label("关闭休息提醒", systemImage: "xmark.circle.fill")
+          .labelStyle(.iconOnly).frame(width: 44, height: 44)
+      }
+    }
+    .padding(.horizontal, 16)
+    .background(.regularMaterial)
+  }
+
+  var currentHit: NovelTextSearch.Hit? {
+    guard let results, results.hits.indices.contains(hitIndex) else { return nil }
+    return results.hits[hitIndex]
+  }
+
+  var searchField: some View {
+    HStack(spacing: 8) {
+      HStack(spacing: 0) {
+        Menu {
+          Toggle("区分大小写", isOn: $search.caseSensitive)
+          Toggle("正则表达式", isOn: $search.regularExpression)
+        } label: {
+          Label("查找选项", systemImage: search.regularExpression || search.caseSensitive
+            ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            .labelStyle(.iconOnly)
+            .frame(width: 44, height: 44)
+        }
+        .accessibilityIdentifier("reader.search.options")
+        TextField(search.regularExpression ? "输入正则表达式" : "在书中查找", text: $search.query)
+          .frame(minHeight: 44)
+          .autocorrectionDisabled()
+          .textInputAutocapitalization(.never)
+          .focused($searchFocused)
+          .submitLabel(.search)
+          .onSubmit { searchFocused = false }
+          .accessibilityIdentifier("reader.search.query")
+        if !search.query.isEmpty {
+          Button {
+            search.query = ""
+            searchFocused = true
+          } label: {
+            Label("清空查找内容", systemImage: "xmark.circle.fill")
+              .labelStyle(.iconOnly).foregroundStyle(.secondary).frame(width: 44, height: 44)
+          }
+        }
+      }
+      .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 12))
+      Button { closeSearch() } label: {
+        Label("结束查找", systemImage: "xmark").labelStyle(.iconOnly)
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }
+      .accessibilityIdentifier("reader.search.close")
+    }
+    .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 6)
+    .frame(maxWidth: 720).frame(maxWidth: .infinity)
+    .background(.regularMaterial)
+    .onAppear { searchFocused = true }
+    .task(id: search) { await runSearch(search) }
+  }
+
+  var searchNavigation: some View {
+    HStack(spacing: 4) {
+      Button {
+        closeSearch()
+        jump(to: searchOrigin)
+      } label: {
+        Label("返回查找前的阅读位置", systemImage: "arrow.uturn.backward")
+          .frame(width: 44, height: 44)
+      }
+      .accessibilityIdentifier("reader.search.return")
+      Spacer(minLength: 0)
+      if let currentHit, let results {
+        Button {
+          searchFocused = false
+          panel = .results
+        } label: {
+          HStack(spacing: 6) {
+            Image(systemName: "list.bullet")
+            Text("\(currentHit.id + 1) / \(results.hits.count)\(results.truncated ? "+" : "")")
+              .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+          }
+          .frame(minWidth: 44, minHeight: 44)
+          .contentShape(Rectangle())
+        }
+        .accessibilityLabel("查看查找结果")
+        .accessibilityValue("第 \(currentHit.id + 1) 项，共 \(results.hits.count) 项")
+        .accessibilityIdentifier("reader.search.results")
+      } else if let searchFailure {
+        Text(searchFailure).font(.footnote).foregroundStyle(.secondary)
+      } else if !search.query.isEmpty {
+        if results == nil {
+          ProgressView().accessibilityLabel("正在查找")
+        } else {
+          Text("未找到匹配内容").font(.footnote).foregroundStyle(.secondary)
+        }
+      }
+      Spacer(minLength: 0)
+      Group {
+        Button { moveHit(by: -1) } label: {
+          Label("上一个匹配项", systemImage: "chevron.up").frame(width: 44, height: 44)
+        }
+        .accessibilityIdentifier("reader.search.previous")
+        Button { moveHit(by: 1) } label: {
+          Label("下一个匹配项", systemImage: "chevron.down").frame(width: 44, height: 44)
+        }
+        .accessibilityIdentifier("reader.search.next")
+      }
+      .disabled((results?.hits.count ?? 0) < 2)
+    }
+    .labelStyle(.iconOnly)
+    .padding(.horizontal, 12)
+    .frame(maxWidth: 720, minHeight: 48).frame(maxWidth: .infinity)
+    .background(.regularMaterial)
+  }
+
+  var resultsPanel: some View {
+    NavigationStack {
+      ScrollViewReader { proxy in
+        List(results?.hits ?? []) { hit in
+          Button {
+            hitIndex = hit.id
+            panel = nil
+          } label: {
+            VStack(alignment: .leading, spacing: 4) {
+              HStack(spacing: 6) {
+                Text(fraction(at: hit.blockID).formatted(.percent.precision(.fractionLength(0))))
+                  .font(.caption.monospacedDigit())
+                if hit.id == hitIndex {
+                  Image(systemName: "checkmark").font(.caption.bold())
+                }
+              }
+              (Text(hit.leading) + Text(hit.excerpt).bold().foregroundColor(ShaftTheme.accent)
+                + Text(hit.trailing))
+                .foregroundStyle(.primary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityAddTraits(hit.id == hitIndex ? .isSelected : [])
+          .id(hit.id)
+        }
+        .onAppear { proxy.scrollTo(hitIndex, anchor: .center) }
+      }
+      .navigationTitle(results?.truncated == true ? "前 2,000 项匹配" : "查找结果")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("完成") { panel = nil } }
+    }
+  }
+
+  func runSearch(_ request: NovelTextSearch) async {
+    results = nil
+    searchFailure = nil
+    guard !request.query.isEmpty else { return }
+    do {
+      try await Task.sleep(for: .milliseconds(240))
+      let content = blocks
+      let worker = Task.detached(priority: .userInitiated) {
+        try request.find(in: content)
+      }
+      let found = try await withTaskCancellationHandler {
+        try await worker.value
+      } onCancel: { worker.cancel() }
+      try Task.checkCancellation()
+      guard finding, search == request else { return }
+      hitIndex = found.firstIndex(startingAt: searchOrigin) ?? 0
+      results = found
+    } catch {
+      if !Task.isCancelled, finding, search == request { searchFailure = error.localizedDescription }
+    }
+  }
+
+  func moveHit(by delta: Int) {
+    guard let count = results?.hits.count, count > 0 else { return }
+    searchFocused = false
+    hitIndex = (hitIndex + delta + count) % count
+  }
+
+  func reveal(_ hit: NovelTextSearch.Hit, with proxy: ScrollViewProxy) {
+    // Use the position within a paragraph so distant hits in a long TXT line also scroll.
+    let anchor = UnitPoint(x: 0.5, y: hit.fractionInBlock)
+    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+      proxy.scrollTo(hit.blockID, anchor: anchor)
+    }
+  }
+
+  func closeSearch() {
+    finding = false
+    searchFocused = false
+    results = nil
+    searchFailure = nil
+    search.query = ""
+  }
+
+  func highlighted(_ text: AttributedString, blockID: Int) -> AttributedString {
+    guard let matches = results?.byBlock[blockID] else { return text }
+    var highlighted = text
+    for hit in matches {
+      guard let range = Range<AttributedString.Index>(hit.range, in: highlighted) else { continue }
+      let active = hit.id == hitIndex
+      highlighted[range].backgroundColor = active
+        ? Color(red: 0.68, green: 0.07, blue: 0.32) : Color(red: 1, green: 0.83, blue: 0.9)
+      highlighted[range].foregroundColor = active ? Color.white : Color.black
+    }
+    return highlighted
   }
 }
 

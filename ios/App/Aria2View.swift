@@ -5,6 +5,7 @@ import SwiftUI
 struct Aria2View: View {
   @Environment(DownloadStore.self) private var store
   @Environment(AppPreferences.self) private var preferences
+  let ids: Set<Int64>?
   @AppStorage("aria2Endpoint.v1") private var savedEndpoint = ""
   @AppStorage("downloadFilenameTemplate.v1") private var template = "{id}-p{page}"
   @State private var endpoint = ""
@@ -13,6 +14,11 @@ struct Aria2View: View {
   @State private var sent: Set<String> = []
   @State private var operation: Task<Void, Never>?
   @State private var feedback: String?
+
+  private var candidates: [ArtworkDownload] {
+    guard let ids else { return store.downloads }
+    return store.downloads.filter { ids.contains($0.id) }
+  }
 
   var body: some View {
     Form {
@@ -30,8 +36,13 @@ struct Aria2View: View {
         Text("可填写 HTTPS 地址，或使用 .local 主机访问局域网 aria2。默认路径为 /jsonrpc。")
       }
       Section("选择作品") {
-        Button("全选") { selected = Set(store.downloads.map(\.id)) }
-        ForEach(store.downloads) { item in
+        let allIDs = Set(candidates.map(\.id))
+        let allSelected = !allIDs.isEmpty && allIDs.isSubset(of: selected)
+        Button(allSelected ? "取消全选" : "全选", systemImage: allSelected ? "square" : "checkmark.square") {
+          selected = allSelected ? [] : allIDs
+        }
+        .disabled(allIDs.isEmpty)
+        ForEach(candidates) { item in
           Toggle(
             item.title,
             isOn: Binding(
@@ -96,7 +107,7 @@ struct Aria2View: View {
 
   private func send() {
     guard operation == nil, let rpc = Aria2Client(endpoint: endpoint) else { return }
-    let jobs = store.downloads.filter { selected.contains($0.id) }
+    let jobs = candidates.filter { selected.contains($0.id) }
       .flatMap { $0.aria2Jobs(template: template) }.filter { !sent.contains($0.id) }
     let token = token
     let route = preferences.imageRoute
@@ -129,6 +140,7 @@ enum EndpointKeychain {
     case webDAV = "org.pixshaft.ios.webdav"
     case cloudHistory = "org.pixshaft.ios.cloud-history"
     case plaza = "org.pixshaft.ios.plaza"
+    case chat = "org.pixshaft.ios.chat"
   }
 
   static func read(_ service: Service, account: String) throws -> String {

@@ -24,6 +24,7 @@ struct NovelsView: View {
   @State private var searchPresented = false
   @State private var options = SearchOptions()
   @State private var directID: Int64?
+  @State private var invalidLink = false
   @State private var initialQuery: String?
 
   init(query: String? = nil) {
@@ -39,7 +40,12 @@ struct NovelsView: View {
   var body: some View {
     VStack(spacing: 0) {
       if !keyword.isEmpty {
-        NovelFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的小说。")
+        NovelFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的小说。") {
+          SearchTermsBar(keyword: keyword, scope: .novel) { query in
+            input = query
+            submit(query)
+          }
+        }
       } else if session.user == nil {
         ScrollView {
           VStack(alignment: .leading, spacing: 18) {
@@ -95,6 +101,11 @@ struct NovelsView: View {
     .navigationDestination(item: $directID) { id in
       NovelDetailView(id: id, initial: nil)
     }
+    .alert("无法识别小说链接", isPresented: $invalidLink) {
+      Button("好", role: .cancel) {}
+    } message: {
+      Text("请粘贴一条 Pixiv 小说链接，或直接输入小说 ID。")
+    }
   }
 
   private var readingShelf: some View {
@@ -135,6 +146,15 @@ struct NovelsView: View {
 
   private func submit(_ query: String) {
     let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.contains("://") {
+      guard case .novel(let id) = PixivWorkLink(searchInput: value) else {
+        invalidLink = true
+        return
+      }
+      history.record(String(id), in: .novel)
+      directID = id
+      return
+    }
     history.record(value, in: .novel)
     if let id = Novel.id(from: value) {
       directID = id
@@ -214,6 +234,7 @@ struct NovelList: View {
   @Environment(\.openWorkInSplitPane) private var openWork
   let novels: [Novel]
   var ownBookmarks = false
+  var managesReadLater = false
   @State private var batch: BatchWorkList?
 
   var body: some View {
@@ -232,6 +253,7 @@ struct NovelList: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+          SaveNovelForLaterButton(novel: novel)
           Button {
             batch = BatchWorkList(novels: novels, startingAt: novel.id, ownBookmarks: ownBookmarks)
           } label: {
@@ -241,8 +263,24 @@ struct NovelList: View {
       }
     }
     .sheet(item: $batch) { list in
-      NavigationStack { BatchWorkSelectionView(list: list) }
+      NavigationStack { BatchWorkSelectionView(list: list, managesReadLater: managesReadLater) }
     }
+  }
+}
+
+private struct SaveNovelForLaterButton: View {
+  @Environment(LibraryStore.self) private var library
+  let novel: Novel
+
+  var body: some View {
+    let saved = library.containsNovel(novel.id)
+    Button {
+      library.toggle(novel)
+    } label: {
+      Label(saved ? "移出稍后再看" : "稍后再看", systemImage: saved ? "clock.badge.checkmark" : "clock")
+    }
+    .accessibilityIdentifier("novel.later")
+    .accessibilityValue(saved ? "已加入" : "未加入")
   }
 }
 
@@ -353,6 +391,11 @@ struct NovelDetailView: View {
     .navigationTitle("小说详情")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
+      if let novel = fetched ?? initial {
+        ToolbarItem(placement: .topBarTrailing) {
+          SaveNovelForLaterButton(novel: novel)
+        }
+      }
       ToolbarItem(placement: .topBarTrailing) {
         ShareLink(item: Novel.pixivURL(id: id)) {
           Label("分享小说", systemImage: "square.and.arrow.up")

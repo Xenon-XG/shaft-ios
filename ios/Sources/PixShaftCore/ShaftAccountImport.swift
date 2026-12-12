@@ -17,10 +17,16 @@ public enum ShaftAccountImportError: Equatable, LocalizedError {
 public struct ShaftAccountImport: Sendable {
   private static let tokenAlphabet = CharacterSet(
     charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~+/=")
-  public struct Account: Identifiable, Sendable {
-    public let id: UUID = UUID()
+  public struct Account: Identifiable, Codable, Sendable {
+    public let id: UUID
     public let user: PixivTokens.User?
     public let refreshToken: String
+
+    fileprivate init(user: PixivTokens.User?, refreshToken: String) {
+      id = UUID()
+      self.user = user
+      self.refreshToken = refreshToken
+    }
 
     public func verifiedUser(in response: PixivTokens) throws -> PixivTokens.User {
       try verifiedUser(response.user)
@@ -55,8 +61,8 @@ public struct ShaftAccountImport: Sendable {
       }
       let candidates = (payload.userEntityList ?? []).sorted { ($0.loginTime ?? 0) > ($1.loginTime ?? 0) }
         .compactMap { row -> Account? in
-          guard let json = row.userGson, let record = try? decoder.decode(Record.self, from: Data(json.utf8)),
-            let account = record.account, let user = account.user, user.id == row.userID
+          guard let json = row.userGson, let envelope = try? decoder.decode(AccountEnvelope.self, from: Data(json.utf8)),
+            let account = envelope.record?.account, let user = account.user, user.id == row.userID
           else { return nil }
           return account
         }
@@ -78,17 +84,48 @@ public struct ShaftAccountImport: Sendable {
       let userID: Int64?
       let userGson: String?
       let loginTime: Int64?
+
+      private enum CodingKeys: String, CodingKey { case userID, userGson, loginTime }
+
+      init(from decoder: Decoder) throws {
+        let values = try? decoder.container(keyedBy: CodingKeys.self)
+        userID = try? values?.decode(WireID.self, forKey: .userID).value
+        userGson = try? values?.decode(String.self, forKey: .userGson)
+        loginTime = try? values?.decode(WireID.self, forKey: .loginTime).value
+      }
     }
 
     let userEntityList: [Row]?
     let record: Record?
 
-    private enum CodingKeys: String, CodingKey { case userEntityList, response }
+    private enum CodingKeys: String, CodingKey { case userEntityList }
 
     init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
       userEntityList = try container.decodeIfPresent([Row].self, forKey: .userEntityList)
-      record = (try container.decodeIfPresent(Record.self, forKey: .response)) ?? (try? Record(from: decoder))
+      record = try? AccountEnvelope(from: decoder).record
+    }
+  }
+
+  private struct AccountEnvelope: Decodable {
+    let record: Record?
+    private enum CodingKeys: String, CodingKey { case response }
+
+    init(from decoder: Decoder) throws {
+      let values = try decoder.container(keyedBy: CodingKeys.self)
+      let direct = try Record(from: decoder)
+      guard let wrapped = try values.decodeIfPresent(Record.self, forKey: .response) else {
+        record = direct
+        return
+      }
+      guard !direct.isShaftService, !wrapped.isShaftService else {
+        record = direct.isShaftService ? direct : wrapped
+        return
+      }
+      guard direct.user == nil || wrapped.user == nil || direct.user?.id == wrapped.user?.id,
+        direct.refreshToken == nil || wrapped.refreshToken == nil || direct.refreshToken == wrapped.refreshToken
+      else { throw ShaftAccountImportError.accountMismatch }
+      record = Record(refreshToken: wrapped.refreshToken ?? direct.refreshToken, user: wrapped.user ?? direct.user)
     }
   }
 
@@ -118,5 +155,38 @@ public struct ShaftAccountImport: Sendable {
         return token.hasPrefix("ps_rt_") || token.hasPrefix("ps_at_")
       }
     }
+  }
+}
+
+/// Stored only in the device keychain after the user confirms a migration.
+public struct PendingAccountImports: Codable, Sendable {
+  public private(set) var accounts: [ShaftAccountImport.Account] = []
+
+  public init() {}
+
+  public mutating func add(_ incoming: [ShaftAccountImport.Account]) {
+    var seenIDs = Set<Int64>()
+    var seenTokens = Set<String>()
+    accounts = (incoming + accounts).filter { account in
+      if let id = account.user?.id, !seenIDs.insert(id).inserted { return false }
+      return seenTokens.insert(account.refreshToken).inserted
+    }
+  }
+
+  public mutating func remove(_ ids: Set<UUID>) {
+    accounts.removeAll { ids.contains($0.id) }
+  }
+}
+
+extension PixivSessionVault.Session {
+  public func accountDocument() throws -> Data {
+    struct Export: Encodable {
+      let local_user = "pixiv_shaft_local_user"
+      let refresh_token: String
+      let user: PixivTokens.User
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+    return try encoder.encode(Export(refresh_token: refreshToken, user: user))
   }
 }

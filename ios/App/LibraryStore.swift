@@ -5,20 +5,27 @@ import PixShaftCore
 @MainActor
 @Observable
 final class LibraryStore {
-  private static let key = "readLater.v1"
   private static let mangaProgressKey = "mangaProgress.v1"
   private static let mangaBookmarksKey = "mangaPageBookmarks.v1"
-  private(set) var artworks: [Artwork]
+  private var saved = ReadLaterLibrary()
+  var artworks: [Artwork] { saved.artworks }
+  var novels: [Novel] { saved.novels }
+  var failure: String?
   private var mangaProgress: [String: Int]
   private var mangaBookmarks: [String: [Int]]
 
   init() {
-    let data = UserDefaults.standard.data(forKey: Self.key)
-    artworks = data.flatMap { try? JSONDecoder().decode([Artwork].self, from: $0) } ?? []
     mangaProgress =
       UserDefaults.standard.dictionary(forKey: Self.mangaProgressKey) as? [String: Int] ?? [:]
     mangaBookmarks =
       UserDefaults.standard.dictionary(forKey: Self.mangaBookmarksKey) as? [String: [Int]] ?? [:]
+    if !saved.unreadable.isEmpty {
+      failure = "部分「稍后再看」数据无法读取。已保留原始记录。"
+    }
+  }
+
+  func merge(artworks: [Artwork], novels: [Novel]) throws {
+    try saved.merge(artworks: artworks, novels: novels)
   }
 
   func readingPage(for artworkID: Int64) -> Int? {
@@ -50,14 +57,20 @@ final class LibraryStore {
   }
 
   func toggle(_ artwork: Artwork) {
-    var updated = artworks
-    if let index = updated.firstIndex(where: { $0.id == artwork.id }) {
-      updated.remove(at: index)
-    } else {
-      updated.insert(artwork, at: 0)
-    }
-    guard let data = try? JSONEncoder().encode(updated) else { return }
-    UserDefaults.standard.set(data, forKey: Self.key)
-    artworks = updated
+    do { try saved.toggle(artwork) }
+    catch { failure = "无法更新「稍后再看」中的插画与漫画。" }
+  }
+
+  func containsNovel(_ id: Int64) -> Bool {
+    novels.contains { $0.id == id }
+  }
+
+  func toggle(_ novel: Novel) {
+    do { try saved.toggle(novel) }
+    catch { failure = "无法更新「稍后再看」中的小说。" }
+  }
+
+  func remove(_ ids: Set<Int64>, from content: BookmarkContent) throws {
+    try saved.remove(ids, from: content)
   }
 }

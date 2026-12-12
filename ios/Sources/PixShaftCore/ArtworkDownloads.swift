@@ -244,14 +244,69 @@ public actor ArtworkDownloadLedger {
     try transition(id, from: [.failed, .paused], to: .queued)
   }
 
-  public func remove(_ id: Int64) throws {
+  public func apply(_ action: DownloadQueueAction, to ids: Set<Int64>) throws {
     try open()
-    guard records.contains(where: { $0.id == id }) else { return }
-    let folder = folder(for: id)
-    if FileManager.default.fileExists(atPath: folder.path) {
-      try FileManager.default.removeItem(at: folder)
+    var updated = records
+    var changed = false
+    for index in updated.indices {
+      let item = updated[index]
+      guard ids.contains(item.id), action.scope.includes(item.status) else { continue }
+      updated[index].status = action == .pause ? .paused : .queued
+      updated[index].failure = nil
+      changed = true
     }
-    try persist(records.filter { $0.id != id })
+    if changed { try persist(updated) }
+  }
+
+  public func remove(_ id: Int64) throws {
+    try remove([id], matching: .all)
+  }
+
+  public func remove(_ ids: Set<Int64>, matching filter: DownloadFilter) throws {
+    try open()
+    let selected = records.filter { ids.contains($0.id) && filter.includes($0.status) }
+    guard !selected.isEmpty else { return }
+    let removedIDs = Set(selected.map(\.id))
+    let manager = FileManager.default
+    try recoverRemoval(keeping: records)
+    try manager.createDirectory(at: removalDirectory, withIntermediateDirectories: false)
+    do {
+      // A single manifest write commits the batch. On interruption the persisted
+      // IDs determine which staged directories need to be moved back.
+      for id in removedIDs {
+        let source = folder(for: id)
+        if manager.fileExists(atPath: source.path) {
+          try manager.moveItem(at: source, to: removalDirectory.appending(path: String(id)))
+        }
+      }
+      try persist(records.filter { !removedIDs.contains($0.id) })
+    } catch {
+      opened = false
+      try recoverRemoval(keeping: records)
+      throw error
+    }
+    do {
+      try manager.removeItem(at: removalDirectory)
+    } catch {
+      // Clean up the committed removal before an ID can be reused.
+      opened = false
+      throw error
+    }
+  }
+
+  private var removalDirectory: URL {
+    root.appending(path: ".removing", directoryHint: .isDirectory)
+  }
+
+  private func recoverRemoval(keeping saved: [ArtworkDownload]) throws {
+    let manager = FileManager.default
+    guard manager.fileExists(atPath: removalDirectory.path) else { return }
+    let ids = Set(saved.map(\.id))
+    for staged in try manager.contentsOfDirectory(at: removalDirectory, includingPropertiesForKeys: nil) {
+      guard let id = Int64(staged.lastPathComponent), id > 0, ids.contains(id) else { continue }
+      try manager.moveItem(at: staged, to: folder(for: id))
+    }
+    try manager.removeItem(at: removalDirectory)
   }
 
   public func files(for id: Int64) throws -> [URL] {
@@ -352,6 +407,7 @@ public actor ArtworkDownloadLedger {
       return
     }
     let saved = try JSONDecoder().decode([ArtworkDownload].self, from: Data(contentsOf: manifest))
+    try recoverRemoval(keeping: saved)
     var ids = Set<Int64>()
     let verified = saved.filter {
       $0.id > 0 && !$0.originals.isEmpty && $0.originals.allSatisfy(ArtworkDownload.supports)

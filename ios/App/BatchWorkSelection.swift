@@ -55,7 +55,7 @@ struct BatchWorkList: Identifiable {
     self.ownBookmarks = ownBookmarks
   }
 
-  init(novels: [Novel], startingAt initialID: Int64, ownBookmarks: Bool = false) {
+  init(novels: [Novel], startingAt initialID: Int64? = nil, ownBookmarks: Bool = false) {
     works = novels.map(Work.novel)
     self.initialID = initialID
     content = .novel
@@ -68,8 +68,11 @@ struct BatchWorkSelectionView: View {
   @Environment(SessionStore.self) private var session
   @Environment(DownloadStore.self) private var downloads
   @Environment(NovelLibraryStore.self) private var novels
+  @Environment(LibraryStore.self) private var library
   let list: BatchWorkList
+  let managesReadLater: Bool
   @State private var selected: Set<Int64>
+  @State private var pendingRemoval: Set<Int64>?
   @State private var operation: Task<Void, Never>?
   @State private var progress: Int?
   @State private var pending: BookmarkConfirmation?
@@ -98,8 +101,9 @@ struct BatchWorkSelectionView: View {
     let scope: UUID
   }
 
-  init(list: BatchWorkList) {
+  init(list: BatchWorkList, managesReadLater: Bool = false) {
     self.list = list
+    self.managesReadLater = managesReadLater
     _selected = State(initialValue: Set([list.initialID].compactMap { $0 }))
   }
 
@@ -151,6 +155,22 @@ struct BatchWorkSelectionView: View {
       }
     }
     .safeAreaInset(edge: .bottom) { actions }
+    .confirmationDialog(
+      "从稍后再看移除所选作品？", isPresented: Binding(
+        get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+      titleVisibility: .visible, presenting: pendingRemoval
+    ) { ids in
+      Button("移除 \(ids.count) 项", role: .destructive) {
+        do {
+          try library.remove(ids, from: list.content)
+          dismiss()
+        } catch {
+          message = "无法移除所选作品，请重试。"
+        }
+      }
+    } message: { _ in
+      Text("已下载的文件、本地书库和 Pixiv 收藏会保留。")
+    }
     .confirmationDialog(
       pending?.action.title ?? "批量收藏", isPresented: Binding(
         get: { pending != nil }, set: { if !$0 { pending = nil } }),
@@ -205,6 +225,13 @@ struct BatchWorkSelectionView: View {
       saveSelected()
     }
     .buttonStyle(ShaftPrimaryButton())
+    if managesReadLater {
+      Button(role: .destructive) { pendingRemoval = selected } label: {
+        Label("移出稍后再看", systemImage: "trash")
+          .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+      }
+      .accessibilityIdentifier("saved.removeSelected")
+    }
     if session.user != nil {
       Menu {
         ForEach(BookmarkAction.allCases) { action in

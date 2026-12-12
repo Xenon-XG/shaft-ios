@@ -222,9 +222,8 @@ struct SearchView: View {
   @State private var keyword = ""
   @State private var searchPresented = false
   @State private var options = SearchOptions()
-  @State private var route: ArtworkRoute?
-  @State private var artistRoute: ArtistRoute?
-  @State private var novelID: Int64?
+  @State private var direct: PixivWorkLink?
+  @State private var invalidLink = false
   @State private var initialQuery: String?
 
   init(query: String? = nil) {
@@ -238,6 +237,10 @@ struct SearchView: View {
       } else {
         ArtworkFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的作品。") {
           searchDestinations
+          SearchTermsBar(keyword: keyword, scope: .artwork) { query in
+            text = query
+            submit(query)
+          }
         }
       }
     }
@@ -256,7 +259,7 @@ struct SearchView: View {
     .modifier(
       PixivSearchBar(
         text: $text, searchPresented: $searchPresented,
-        prompt: "标签、关键词或作品 ID", submit: submit)
+        prompt: "标签、关键词、ID 或链接", submit: submit, openID: open)
     )
     .onChange(of: text) { _, value in
       if value.isEmpty, searchPresented { keyword = "" }
@@ -268,11 +271,12 @@ struct SearchView: View {
         submit(query)
       }
     }
-    .navigationDestination(item: $route) { route in
-      if case .id(let id) = route { ArtworkDetailView(id: id, initial: nil) }
+    .navigationDestination(item: $direct) { link in PixivLinkScreen(link: link) }
+    .alert("无法识别链接", isPresented: $invalidLink) {
+      Button("好", role: .cancel) {}
+    } message: {
+      Text("请粘贴一条 Pixiv 作品、画师或小说链接。")
     }
-    .navigationDestination(item: $artistRoute) { route in ArtistProfileView(route: route) }
-    .navigationDestination(item: $novelID) { id in NovelDetailView(id: id, initial: nil) }
   }
 
   private var searchLanding: some View {
@@ -286,7 +290,7 @@ struct SearchView: View {
           PasteButton(payloadType: String.self) { values in
             guard let value = values.first?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return }
             text = value
-            if Artwork.id(from: value) != nil || Artist.id(fromLink: value) != nil || Novel.id(from: value) != nil {
+            if value.contains("://") || Int64(value) != nil {
               submit(value)
             } else {
               searchPresented = true
@@ -367,16 +371,27 @@ struct SearchView: View {
 
   private func submit(_ query: String) {
     let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    history.record(value, in: .artwork)
-    if let id = Artwork.id(from: value) {
-      route = .id(id)
-    } else if let id = Artist.id(fromLink: value) {
-      artistRoute = ArtistRoute(id: id)
-    } else if let id = Novel.id(from: value) {
-      novelID = id
+    if let id = Int64(value), id > 0 {
+      open(.artwork(id))
+    } else if value.contains("://") {
+      guard let link = PixivWorkLink(searchInput: value) else {
+        invalidLink = true
+        return
+      }
+      open(link)
     } else {
+      history.record(value, in: .artwork)
       keyword = value
     }
+  }
+
+  private func open(_ link: PixivWorkLink) {
+    switch link {
+    case .artwork(let id): history.record(String(id), in: .artwork)
+    case .artist(let id): history.record(String(id), in: .artist)
+    case .novel(let id): history.record(String(id), in: .novel)
+    }
+    direct = link
   }
 }
 
