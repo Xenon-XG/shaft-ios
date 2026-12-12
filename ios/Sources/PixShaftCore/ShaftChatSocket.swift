@@ -92,7 +92,7 @@ public final class ShaftChatSocket: Sendable {
   private let session: URLSession
   private let socket: URLSessionWebSocketTask
 
-  init(url: URL, accountID: Int64, room: ShaftChatConversation?) {
+  init(request: URLRequest, accountID: Int64, room: ShaftChatConversation?) {
     self.accountID = accountID
     self.room = room
     let config = URLSessionConfiguration.ephemeral
@@ -101,12 +101,14 @@ public final class ShaftChatSocket: Sendable {
     config.timeoutIntervalForRequest = 20
     let session = URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
     self.session = session
-    socket = session.webSocketTask(with: url)
+    socket = session.webSocketTask(with: request)
     socket.maximumMessageSize = 256 * 1024
   }
 
+  var unauthorized: Bool { (socket.response as? HTTPURLResponse)?.statusCode == 401 }
+
   /// Wait for an authenticated hello before exposing the composer.
-  public func connect() async throws -> Bool {
+  func connect() async throws -> Bool {
     socket.resume()
     let data = try await receive()
     guard let frame = try? JSONDecoder().decode(ShaftChatFrame.self, from: data),

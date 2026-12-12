@@ -23,6 +23,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private(set) var followRevision = 0
   private(set) var signingIn = false
   private(set) var pendingImports = PendingAccountImports()
+  @ObservationIgnored private var pendingImportsLoaded = false
   private static let pendingImportsKey = "pixiv-pending-imports-v1"
   private(set) var errorMessage: String?
   private(set) var loginSource = LoginSource.guest
@@ -63,9 +64,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
       hashSalt: value("PixivClientHashSalt"))
     super.init()
     do {
-      if let data = try SessionKeychain.data(for: Self.pendingImportsKey) {
-        pendingImports = try JSONDecoder().decode(PendingAccountImports.self, from: data)
-      }
+      try loadPendingImports()
     } catch {
       errorMessage = "无法读取待恢复的账号。请在解锁设备后重试。"
     }
@@ -90,14 +89,24 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     return try account.accountDocument()
   }
 
+  private func loadPendingImports() throws {
+    guard !pendingImportsLoaded else { return }
+    if let data = try SessionKeychain.data(for: Self.pendingImportsKey) {
+      pendingImports = try JSONDecoder().decode(PendingAccountImports.self, from: data)
+    }
+    pendingImportsLoaded = true
+  }
+
   func queueImports(_ accounts: [ShaftAccountImport.Account]) throws {
     guard !accounts.isEmpty else { return }
+    try loadPendingImports()
     var updated = pendingImports
     updated.add(accounts)
     try savePendingImports(updated)
   }
 
   func forgetImports(_ ids: Set<UUID>) throws {
+    try loadPendingImports()
     var updated = pendingImports
     updated.remove(ids)
     guard updated.accounts.count != pendingImports.accounts.count else { return }
@@ -137,8 +146,8 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     }
   }
 
-  func restoreAccount(_ account: ShaftAccountImport.Account) async -> Bool {
-    await beginSignIn(activate: user == nil) { profile in
+  func restoreAccount(_ account: ShaftAccountImport.Account, activate: Bool = false) async -> Bool {
+    await beginSignIn(activate: activate || user == nil) { profile in
       let stamp = access("", salt: profile.hashSalt)
       let restored = try await client.restoreAccount(
         account, configuration: profile.configuration, clientTime: stamp.clientTime, clientHash: stamp.clientHash)

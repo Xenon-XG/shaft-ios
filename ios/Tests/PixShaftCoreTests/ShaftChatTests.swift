@@ -57,7 +57,7 @@ private func chatSession(_ respond: @escaping @Sendable (URLRequest) throws -> S
   }
   await #expect(throws: ShaftChatError.invalidRoom) { try await other.messages(in: room) }
   await #expect(throws: ShaftChatError.invalidRoom) { try await other.markRead(room, through: 52) }
-  #expect(throws: ShaftChatError.invalidRoom) { try other.socket(for: room) }
+  await #expect(throws: ShaftChatError.invalidRoom) { try await other.socketRequest(for: room) }
   let url = try session.socketURL()
   #expect(url.scheme == "wss")
   #expect(url.path == "/community/api/v1/chat/ws")
@@ -159,3 +159,114 @@ private func chatSession(_ respond: @escaping @Sendable (URLRequest) throws -> S
   #expect(ShaftChatSession(chat: chat, accountID: 1, signingKey: "") == nil)
 }
 #endif
+
+private func sourceChatGrant(generation: Int = 1, source: Bool = true, accessLifetime: Int64 = 120_000) -> Data {
+  let prefix = source ? "dbg_" : ""
+  let now = Int64(Date().timeIntervalSince1970 * 1000)
+  let access = now + accessLifetime
+  let refresh = source && accessLifetime == 120_000 ? access : now + 180_000
+  return Data("""
+    {"token_type":"Bearer","uid":1,"session_id":"chat","device_id":"phone","generation":\(generation),
+     "access_token":"ps_at_\(prefix)fixture\(generation)","access_expires_at":\(access),
+     "refresh_token":"ps_rt_\(prefix)fixture\(generation)","refresh_expires_at":\(refresh)}
+    """.utf8)
+}
+
+@Test func shaftChatSourceAuthorizationRequiresMatchingRootAndAccount() async throws {
+  let source = try ShaftServiceCredential.importSession(sourceChatGrant(), accountID: 1)
+  let normal = try ShaftServiceCredential.importSession(sourceChatGrant(source: false), accountID: 1)
+  let chat = try #require(ShaftPublicChat(endpoint: "https://source.example.test"))
+  let proxy = try #require(ShaftPublicChat(endpoint: "https://source.example.test/forward"))
+  #expect(ShaftChatSession(chat: chat, accountID: 2, sourceCredential: source) == nil)
+  #expect(ShaftChatSession(chat: chat, accountID: 1, sourceCredential: normal) == nil)
+  #expect(ShaftChatSession(chat: proxy, accountID: 1, sourceCredential: source) == nil)
+  let connection = try #require(ShaftChatSession(chat: chat, accountID: 1, sourceCredential: source))
+  await connection.close()
+  await #expect(throws: ShaftServiceSession.Failure.unauthorized) { try await connection.conversations() }
+  await #expect(throws: ShaftServiceSession.Failure.unauthorized) { try await connection.socketRequest(for: nil) }
+}
+
+@Test func shaftChatSourceBearerStaysOnProtectedRoutesAndRefreshesSocketOnce() async throws {
+  let source = try ShaftServiceCredential.importSession(sourceChatGrant(), accountID: 1)
+  let transport = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(url.scheme == "https" && url.host == "source.example.test" && url.port == 8443)
+    #expect(request.value(forHTTPHeaderField: "X-Shaft-Sign") == nil)
+    let authorization = request.value(forHTTPHeaderField: "Authorization")
+    let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    switch url.path {
+    case "/api/v1/chat/conversations":
+      #expect(authorization == "Bearer ps_at_dbg_fixture1")
+      #expect(request.value(forHTTPHeaderField: "X-Pixshaft-Auth-Version") == "2")
+      return (Data(inbox.utf8), response)
+    case "/api/v1/chat/history":
+      #expect(authorization == nil)
+      return (Data(#"{"room":"144115188075855873","items":[]}"#.utf8), response)
+    case "/api/v1/chat/conversations/144115188075855873/read":
+      #expect(authorization == "Bearer ps_at_dbg_fixture2")
+      return (Data(#"{"room":"144115188075855873","ok":true,"last_read_message_id":52}"#.utf8), response)
+    case "/v1/auth/token":
+      #expect(authorization == nil)
+      #expect(request.value(forHTTPHeaderField: "Idempotency-Key") != nil)
+      return (sourceChatGrant(generation: 2), response)
+    default: throw ShaftChatError.invalidResponse
+    }
+  }
+  let chat = try #require(ShaftPublicChat(endpoint: "https://source.example.test:8443/", client: transport))
+  let candidate = ShaftChatSession(chat: chat, accountID: 1, sourceCredential: source, persist: { _ in })
+  let connection = try #require(candidate)
+  let page = try await connection.conversations()
+  let room = try #require(page.conversations.first)
+  _ = try await connection.messages(in: room)
+  let request = try await connection.socketRequest(for: room)
+  let url = try #require(request.url)
+  #expect(url.scheme == "wss" && url.host == "source.example.test" && url.port == 8443)
+  #expect(url.path == "/api/v1/chat/ws")
+  let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+  #expect(query.map(\.name) == ["uid", "v"])
+  #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer ps_at_dbg_fixture1")
+  var wrongHost = request
+  wrongHost.url = URL(string: "wss://other.example.test/api/v1/chat/ws")
+  await #expect(throws: ShaftServiceSession.Failure.invalidRequest) {
+    try await connection.socketRequest(for: room, retrying: wrongHost)
+  }
+  let retry = try await connection.socketRequest(for: room, retrying: request)
+  #expect(retry.value(forHTTPHeaderField: "Authorization") == "Bearer ps_at_dbg_fixture2")
+  try await connection.markRead(room, through: 52)
+}
+
+@Test func shaftChatRenewsNearExpiryAndRejectsCredentialTypeChanges() async throws {
+  let source = try ShaftServiceCredential.importSession(sourceChatGrant(accessLifetime: 10_000), accountID: 1)
+  let transport = PixivClient { request in
+    let url = try #require(request.url)
+    #expect(url.path == "/v1/auth/token")
+    let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (sourceChatGrant(generation: 2, source: false), response)
+  }
+  let chat = try #require(ShaftPublicChat(endpoint: "https://source.example.test", client: transport))
+  let candidate = ShaftChatSession(chat: chat, accountID: 1, sourceCredential: source, persist: { _ in })
+  let connection = try #require(candidate)
+  await #expect(throws: ShaftServiceSession.Failure.incompatibleResponse) {
+    try await connection.socketRequest(for: nil)
+  }
+}
+
+@Test func shaftChatRenewsExpiredAccessBeforeVerifyingAnImportedSession() async throws {
+  let expired = try ShaftServiceCredential.importSession(sourceChatGrant(accessLifetime: -60_000), accountID: 1)
+  let client = PixivClient { request in
+    let url = try #require(request.url)
+    let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    if url.path == "/v1/auth/token" {
+      #expect(request.value(forHTTPHeaderField: "Idempotency-Key") != nil)
+      return (sourceChatGrant(generation: 2), response)
+    }
+    #expect(url.path == "/api/v1/chat/conversations")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer ps_at_dbg_fixture2")
+    return (Data(inbox.utf8), response)
+  }
+  let chat = try #require(ShaftPublicChat(endpoint: "https://source.example.test", client: client))
+  let candidate = ShaftChatSession(chat: chat, accountID: 1, sourceCredential: expired, persist: { _ in })
+  let connection = try #require(candidate)
+  let page = try await connection.conversations()
+  #expect(page.conversations.first?.peerID == 2)
+}

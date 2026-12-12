@@ -42,8 +42,10 @@
     <string>用于验证设备身份并解锁 PixShaft。</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>用于将你选择的下载图片或动图视频存到「照片」。</string>
+    <key>NSCameraUsageDescription</key>
+    <string>用于扫描旧设备上的 Shaft 换机二维码。</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>用于连接你指定的局域网 aria2 下载服务。</string>
+    <string>用于在同一 Wi-Fi 下接收旧设备的 Shaft 换机资料和连接你指定的 aria2 下载服务。</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

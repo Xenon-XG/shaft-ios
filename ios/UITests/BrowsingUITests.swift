@@ -174,6 +174,13 @@ final class BrowsingUITests: XCTestCase {
     app.buttons["library.account"].tap()
     XCTAssertTrue(app.navigationBars["登录 Pixiv"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["migration.open"].exists)
+    app.buttons["accounts.qrLogin"].tap()
+    XCTAssertTrue(app.navigationBars["扫码或 PIN 登录"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["qrLogin.configure"].waitForExistence(timeout: 8))
+    app.buttons["qrLogin.configure"].tap()
+    XCTAssertTrue(app.navigationBars["Pixiv 登录配置"].waitForExistence(timeout: 8))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     app.navigationBars.buttons.element(boundBy: 0).tap()
     app.buttons["library.settings"].tap()
     let backupSettings = app.buttons["备份与 WebDAV"]
@@ -186,6 +193,9 @@ final class BrowsingUITests: XCTestCase {
     app.navigationBars.buttons.element(boundBy: 0).tap()
     app.buttons["migration.open"].tap()
     XCTAssertTrue(app.navigationBars["导入与迁移"].waitForExistence(timeout: 8))
+    app.buttons["migration.transfer"].tap()
+    XCTAssertTrue(app.navigationBars["接收换机资料"].waitForExistence(timeout: 8))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     app.buttons["migration.choose"].tap()
     selectFile("ShaftBackup5-Example", in: app)
     let review = app.buttons["migration.restore"]

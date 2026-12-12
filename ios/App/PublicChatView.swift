@@ -1,6 +1,8 @@
+import CryptoKit
 import PixShaftCore
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct PublicChatView: View {
   @Environment(SessionStore.self) private var session
@@ -21,6 +23,7 @@ private struct ChatHome: View {
   @AppStorage("shaftPublicChatService.v1") private var endpoint = ""
   @State private var editing = false
   @State private var connection: ShaftChatSession?
+  @State private var storage: ShaftCredentialStorage?
   @State private var keychainError: String?
 
   var body: some View {
@@ -34,7 +37,7 @@ private struct ChatHome: View {
       } else {
         VStack(spacing: 12) {
           ShaftStatus(title: "连接 Shaft 聊天", icon: "bubble.left.and.bubble.right",
-                      message: "输入服务地址即可阅读公共消息。登录并添加聊天签名密钥后可以发言和查看私信。")
+                      message: "输入服务地址即可阅读公共消息。登录并连接聊天账号后可以发言和查看私信。")
           Button("连接聊天服务", systemImage: "link") { editing = true }
             .buttonStyle(ShaftPrimaryButton())
         }
@@ -51,20 +54,31 @@ private struct ChatHome: View {
       }
     }
     .sheet(isPresented: $editing) {
-      ChatSettings(owner: owner, endpoint: endpoint) { address in
+      ChatSettings(owner: owner, endpoint: endpoint, storage: storage) { address in
         if endpoint == address { loadConnection() } else { endpoint = address }
       }
     }
   }
 
   private func loadConnection() {
+    if let connection { Task { await connection.close() } }
+    storage?.deactivate()
+    storage = nil
     connection = nil
     keychainError = nil
     guard let owner, let chat = ShaftPublicChat(endpoint: endpoint) else { return }
     do {
-      let key = try EndpointKeychain.read(.chat, account: chatKey(chat, owner: owner))
-      guard !key.isEmpty else { return }
-      connection = ShaftChatSession(chat: chat, accountID: owner, signingKey: key)
+      let key = chatKey(chat, owner: owner)
+      let stored = try EndpointKeychain.read(.chat, account: key)
+      guard !stored.isEmpty else { return }
+      if let credential = try? JSONDecoder().decode(ShaftServiceCredential.self, from: Data(stored.utf8)) {
+        let store = ShaftCredentialStorage(key: key, service: .chat)
+        storage = store
+        connection = ShaftChatSession(chat: chat, accountID: owner, sourceCredential: credential, persist: store.save)
+        if connection == nil { throw ShaftChatError.sourceSession }
+      } else {
+        connection = ShaftChatSession(chat: chat, accountID: owner, signingKey: stored)
+      }
     } catch { keychainError = error.localizedDescription }
   }
 }
@@ -73,7 +87,15 @@ private struct ChatSettings: View {
   @Environment(\.dismiss) private var dismiss
   let owner: Int64?
   let endpoint: String
+  let storage: ShaftCredentialStorage?
   let onSave: (String) -> Void
+  private enum Access { case guest, session, key }
+  @State private var access: Access = .guest
+  @State private var selectingFile = false
+  @State private var selectedFile: URL?
+  @State private var credential: ShaftServiceCredential?
+  @State private var importedSession = false
+  @State private var filename: String?
   @State private var address = ""
   @State private var signingKey = ""
   @State private var failure: String?
@@ -90,12 +112,31 @@ private struct ChatSettings: View {
         }
         if let owner {
           Section {
-            SecureField("签名密钥（可选）", text: $signingKey)
-              .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Picker("连接方式", selection: $access) {
+              Text("只读").tag(Access.guest)
+              Text("会话文件").tag(Access.session)
+              Text("签名密钥").tag(Access.key)
+            }
+            .pickerStyle(.segmented)
+            if access == .key {
+              SecureField("聊天签名密钥", text: $signingKey)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            } else if access == .session {
+              Button("选择会话 JSON", systemImage: "doc.badge.plus") { selectingFile = true }
+                .disabled(chat?.endpoint.path.isEmpty != true)
+              if let filename {
+                Label(filename, systemImage: "checkmark.circle").lineLimit(2)
+              }
+              if selectedFile != nil { ProgressView("正在验证文件…") }
+            }
           } header: {
             Text("Pixiv ID \(String(owner))")
           } footer: {
-            Text("使用聊天服务提供的签名密钥，按账号和服务地址存入本机钥匙串。留空可仅阅读公开消息。")
+            switch access {
+            case .guest: Text("只读模式可以浏览公开消息。保存后会移除本账号在此地址的聊天凭据。")
+            case .session: Text("使用服务方为当前账号签发的 Shaft 源码授权会话。请填写对应的 HTTPS 根地址，凭据将存入钥匙串并自动续期。")
+            case .key: Text("使用聊天服务提供的签名密钥，按账号和服务地址存入本机钥匙串。")
+            }
           }
         }
         if let failure { Text(failure).font(.footnote).foregroundStyle(.secondary) }
@@ -104,15 +145,28 @@ private struct ChatSettings: View {
         }
       }
       .onAppear { address = endpoint }
-      .onChange(of: chat?.endpoint, initial: true) {
-        signingKey = ""
-        failure = nil
-        if let owner, let chat {
-          do { signingKey = try EndpointKeychain.read(.chat, account: chatKey(chat, owner: owner)) }
-          catch { failure = error.localizedDescription }
+      .onChange(of: chat?.endpoint, initial: true) { loadStoredAccess() }
+      .disabled(saving || selectedFile != nil)
+      .fileImporter(isPresented: $selectingFile, allowedContentTypes: [.data]) { result in
+        do { selectedFile = try result.get() }
+        catch { if (error as? CocoaError)?.code != .userCancelled { failure = error.localizedDescription } }
+      }
+      .task(id: selectedFile) {
+        guard let selectedFile, let owner, let chat else { return }
+        defer { self.selectedFile = nil }
+        do {
+          let input = try await ShaftServiceCredential.readSession(at: selectedFile, accountID: owner)
+          guard ShaftChatSession(chat: chat, accountID: owner, sourceCredential: input) != nil else {
+            throw ShaftChatError.sourceSession
+          }
+          credential = input
+          importedSession = true
+          filename = selectedFile.lastPathComponent
+          failure = nil
+        } catch {
+          if !Task.isCancelled { failure = error.localizedDescription }
         }
       }
-      .disabled(saving)
       .navigationTitle("聊天服务").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
@@ -120,7 +174,7 @@ private struct ChatSettings: View {
           if saving {
             ProgressView()
           } else {
-            Button("连接") { saving = true }.disabled(chat == nil)
+            Button("连接") { saving = true }.disabled(!canSave)
           }
         }
       }
@@ -128,19 +182,60 @@ private struct ChatSettings: View {
     }
   }
 
+  private var canSave: Bool {
+    guard chat != nil, selectedFile == nil else { return false }
+    switch access {
+    case .guest: return true
+    case .key: return !signingKey.isEmpty
+    case .session: return credential != nil
+    }
+  }
+
+  private func loadStoredAccess() {
+    access = .guest
+    signingKey = ""
+    credential = nil
+    importedSession = false
+    filename = nil
+    failure = nil
+    guard let owner, let chat else { return }
+    do {
+      let stored = try EndpointKeychain.read(.chat, account: chatKey(chat, owner: owner))
+      guard !stored.isEmpty else { return }
+      if let saved = try? JSONDecoder().decode(ShaftServiceCredential.self, from: Data(stored.utf8)) {
+        credential = saved
+        filename = "已保存的授权会话"
+        access = .session
+      } else {
+        signingKey = stored
+        access = .key
+      }
+    } catch { failure = error.localizedDescription }
+  }
+
   private func save() async {
     defer { saving = false }
     guard let chat else { return }
     do {
       if let owner {
-        if !signingKey.isEmpty {
-          guard let connection = ShaftChatSession(chat: chat, accountID: owner, signingKey: signingKey) else {
-            throw ShaftChatError.configuration
+        let key = chatKey(chat, owner: owner)
+        let existing = endpoint == chat.endpoint.absoluteString ? storage : nil
+        switch access {
+        case .guest, .key:
+          if access == .key {
+            guard let candidate = ShaftChatSession(chat: chat, accountID: owner, signingKey: signingKey) else {
+              throw ShaftChatError.configuration
+            }
+            _ = try await candidate.conversations()
+            try Task.checkCancellation()
           }
-          _ = try await connection.conversations()
-          try Task.checkCancellation()
+          existing?.deactivate()
+          try EndpointKeychain.write(access == .key ? signingKey : "", service: .chat, account: key)
+        case .session:
+          if importedSession, let credential {
+            try await verifyAndStore(credential, owner: owner, chat: chat, key: key, existing: existing)
+          }
         }
-        try EndpointKeychain.write(signingKey, service: .chat, account: chatKey(chat, owner: owner))
       }
       onSave(chat.endpoint.absoluteString)
       dismiss()
@@ -149,9 +244,36 @@ private struct ChatSettings: View {
     }
   }
 
+  private func verifyAndStore(
+    _ input: ShaftServiceCredential, owner: Int64, chat: ShaftPublicChat, key: String,
+    existing: ShaftCredentialStorage?
+  ) async throws {
+    // A refresh can rotate a token before validation finishes. Keep its retry ID and
+    // replacement in a separate keychain entry until the inbox confirms the account.
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let digest = SHA256.hash(data: try encoder.encode(input)).map { String(format: "%02x", $0) }.joined()
+    let pending = ShaftCredentialStorage(key: "pending.\(key).\(digest)", service: .chat)
+    let credential = try pending.load() ?? input
+    guard let candidate = ShaftChatSession(
+      chat: chat, accountID: owner, sourceCredential: credential, persist: pending.save)
+    else { throw ShaftChatError.sourceSession }
+    _ = try await candidate.conversations()
+    try Task.checkCancellation()
+    let verified = try pending.load() ?? credential
+    if let existing {
+      try existing.replace(with: verified)
+    } else {
+      try ShaftCredentialStorage(key: key, service: .chat).save(verified)
+    }
+    try? pending.remove()
+  }
+
   private func disconnect() {
     do {
-      if let owner, let old = ShaftPublicChat(endpoint: endpoint) {
+      if let storage {
+        try storage.remove()
+      } else if let owner, let old = ShaftPublicChat(endpoint: endpoint) {
         try EndpointKeychain.write("", service: .chat, account: chatKey(old, owner: owner))
       }
       onSave("")
@@ -184,7 +306,7 @@ private struct ChatInbox: View {
         if let connection {
           conversations(connection)
         } else if owner != nil {
-          Button("添加聊天签名密钥", systemImage: "key", action: configure)
+          Button("连接聊天账号", systemImage: "key", action: configure)
           if let keychainError { Text(keychainError).foregroundStyle(.secondary) }
         } else {
           NavigationLink { AccountsView() } label: { Label("登录 Pixiv 后使用私信", systemImage: "person.circle") }
@@ -525,7 +647,7 @@ private struct ChatRoom: View {
   private func listen(_ connection: ShaftChatSession, proxy: ScrollViewProxy) async {
     socketError = nil
     do {
-      let live = try connection.socket(for: room)
+      let (live, allowed) = try await connection.connect(to: room)
       defer {
         live.close()
         if socket === live {
@@ -535,7 +657,6 @@ private struct ChatRoom: View {
         }
       }
       try await withTaskCancellationHandler {
-        let allowed = try await live.connect()
         try Task.checkCancellation()
         enabled = allowed
         socket = live

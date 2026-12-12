@@ -123,16 +123,17 @@ struct LibraryView: View {
 
   @ViewBuilder
   private var accountAction: some View {
-    if session.signingIn {
-      VStack(alignment: .leading) { identity; ProgressView("正在登录…") }
-    } else {
-      NavigationLink {
-        AccountsView()
-      } label: {
+    NavigationLink {
+      AccountsView()
+    } label: {
+      if session.signingIn {
+        VStack(alignment: .leading) { identity; ProgressView("正在登录…") }
+      } else {
         accountLabel(action: session.accounts.isEmpty ? "登录 Pixiv" : "账号管理")
       }
-        .buttonStyle(.plain)
     }
+    .buttonStyle(.plain)
+    .disabled(session.signingIn)
   }
 
   private func accountLabel(action: String) -> some View {

@@ -35,6 +35,11 @@ struct AccountsView: View {
         } else {
           configurationLink
         }
+        NavigationLink { QRLoginView() } label: {
+          Label("扫码或 PIN 登录", systemImage: "qrcode")
+        }
+        .disabled(session.signingIn)
+        .accessibilityIdentifier("accounts.qrLogin")
       } header: {
         Text(session.accounts.isEmpty ? "登录 Pixiv" : "添加账号")
       } footer: {
@@ -243,6 +248,12 @@ private struct ShaftMigrationView: View {
       Section {
         Button("选择文件", systemImage: "folder") { selectFile() }
           .accessibilityIdentifier("migration.choose")
+        if !hasPreview || (backup == nil && !queuedIDs.isEmpty) {
+          NavigationLink { DeviceTransferView() } label: {
+            Label("从 Android 设备接收", systemImage: "qrcode.viewfinder")
+          }
+          .accessibilityIdentifier("migration.transfer")
+        }
         if selectedFile != nil { ProgressView("正在读取文件…") }
         if let filename { LabeledContent("最近选择", value: filename) }
       } footer: {
@@ -313,6 +324,16 @@ private struct ShaftMigrationView: View {
       case .configuration:
         Button("选择配置文件") { selectFile(forLogin: true) }
         Button("手动填写配置") { showingManualLogin = true }
+        if !pendingBackup && queuedIDs.count < pendingAccounts.count {
+          Button("先保存全部到本机钥匙串") {
+            do {
+              try session.queueImports(pendingAccounts)
+              message = "已保存待恢复的账号。下次打开「导入与迁移」即可继续。"
+            } catch {
+              message = "无法保存待恢复的账号。请解锁设备后重试。"
+            }
+          }
+        }
       case .discard:
         Button("确认移除", role: .destructive) { discardPending() }
       }

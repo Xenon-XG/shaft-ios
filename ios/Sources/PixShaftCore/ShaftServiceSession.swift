@@ -20,6 +20,9 @@ public struct ShaftServiceCredential: Codable, Sendable {
   fileprivate var attempt: UUID?
 
   public var canRenew: Bool { renewal != nil }
+  var isSourceSession: Bool {
+    accessToken.hasPrefix("ps_at_dbg_") && renewal?.refreshToken.hasPrefix("ps_rt_dbg_") == true
+  }
 
   public init?(accessToken: String) {
     let value = accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,8 +51,10 @@ public struct ShaftServiceCredential: Codable, Sendable {
     return renewal.accountID == accountID && renewal.generation > 0 &&
       Self.validIdentifier(renewal.sessionID) && Self.validIdentifier(renewal.deviceID) &&
       accessToken.hasPrefix("ps_at_") && renewal.refreshToken.hasPrefix("ps_rt_") &&
+      accessToken.hasPrefix("ps_at_dbg_") == renewal.refreshToken.hasPrefix("ps_rt_dbg_") &&
       Self.validToken(renewal.refreshToken) && renewal.accessExpiresAt > 0 &&
-      renewal.refreshExpiresAt > renewal.accessExpiresAt
+      (renewal.refreshExpiresAt > renewal.accessExpiresAt ||
+       (isSourceSession && renewal.refreshExpiresAt == renewal.accessExpiresAt))
   }
 
   fileprivate static var millisecondsNow: Int64 { Int64(Date.now.timeIntervalSince1970 * 1_000) }
@@ -161,6 +166,30 @@ public actor ShaftServiceSession {
     guard credential != nil else { throw Failure.unauthorized }
   }
 
+  /// A source-authorized chat token may only go to this session's exact secure origin.
+  func chatSocketRequest(retrying rejected: URLRequest? = nil) async throws -> URLRequest {
+    try checkOpen()
+    guard let credential, credential.isSourceSession, let renewal = credential.renewal,
+      renewal.refreshExpiresAt > ShaftServiceCredential.millisecondsNow, endpoint.path.isEmpty,
+      var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { throw Failure.unauthorized }
+    parts.scheme = "wss"
+    parts.path = "/api/v1/chat/ws"
+    parts.queryItems = [URLQueryItem(name: "uid", value: String(accountID)), URLQueryItem(name: "v", value: "43800")]
+    guard let url = parts.url else { throw Failure.invalidRequest }
+    var token = credential.accessToken
+    if let rejected {
+      guard rejected.url == url, let header = rejected.value(forHTTPHeaderField: "Authorization"),
+        header.hasPrefix("Bearer ps_at_dbg_") else { throw Failure.invalidRequest }
+      token = try await renew(replacing: String(header.dropFirst("Bearer ".count)))
+    } else if canRenew, renewal.accessExpiresAt <= ShaftServiceCredential.millisecondsNow + 15_000 {
+      token = try await renew(replacing: token)
+    }
+    try checkOpen()
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    return request
+  }
+
   func response(
     _ method: String, path: String, parameters: [(String, String)] = [], body: Data? = nil
   ) async throws -> (Data, HTTPURLResponse) {
@@ -232,7 +261,8 @@ public actor ShaftServiceSession {
     guard let replacement = result.credential(accountID: accountID, deviceID: current.deviceID),
       let renewal = replacement.renewal, renewal.sessionID == current.sessionID,
       renewal.generation > current.generation, renewal.accessExpiresAt > ShaftServiceCredential.millisecondsNow,
-      credential?.renewal?.generation == current.generation
+      credential?.renewal?.generation == current.generation,
+      credential?.isSourceSession == replacement.isSourceSession
     else { throw Failure.incompatibleResponse }
     try Task.checkCancellation()
     try persist(replacement)

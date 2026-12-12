@@ -217,14 +217,15 @@ struct PixivSignInAction: View {
   @Environment(SessionStore.self) private var session
 
   var body: some View {
-    if session.signingIn {
-      ProgressView("正在登录…")
-    } else {
-      NavigationLink { AccountsView() } label: {
+    NavigationLink { AccountsView() } label: {
+      if session.signingIn {
+        ProgressView("正在登录…")
+      } else {
         Label(session.accounts.isEmpty ? "登录 Pixiv" : "选择已有账号", systemImage: "person.crop.circle")
       }
-      .buttonStyle(ShaftPrimaryButton())
     }
+    .buttonStyle(ShaftPrimaryButton())
+    .disabled(session.signingIn)
     if let error = session.errorMessage { Text(error).font(.footnote).foregroundStyle(.secondary) }
   }
 }
