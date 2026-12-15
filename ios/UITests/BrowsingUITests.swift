@@ -111,6 +111,28 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testEmptyNovelShelfUsesOneCompactLabeledImportEntry() throws {
+    let app = launch()
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["library.books"].tap()
+    let empty = app.staticTexts["书库为空"]
+    guard empty.waitForExistence(timeout: 5) else {
+      throw XCTSkip("This check needs an empty local novel shelf.")
+    }
+    let imports = app.buttons.matching(identifier: "shelf.import")
+    XCTAssertEqual(imports.count, 1)
+    let button = imports.firstMatch
+    XCTAssertTrue(button.isHittable)
+    XCTAssertTrue(button.label.contains("导入 TXT"))
+    XCTAssertLessThan(button.frame.height, 78)
+    XCTAssertFalse(app.searchFields.firstMatch.exists)
+    capture("16-novel-shelf-empty", app)
+    button.tap()
+    XCTAssertTrue(app.buttons["选择 TXT 文件"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["选择 TXT 文件夹"].exists)
+  }
+
+  @MainActor
   func testMigrationRecognizesLegacyBackupAndLoginConfigurationInOnePlace() throws {
     guard ProcessInfo.processInfo.environment["EXPECT_LOGIN_FIXTURE"] == "1" else {
       throw XCTSkip("This test requires the migration fixtures in Files.")

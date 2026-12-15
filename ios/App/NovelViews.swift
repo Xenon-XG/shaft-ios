@@ -611,7 +611,7 @@ struct NovelShelfView: View {
     }
   }
 
-  var body: some View {
+  private var shelfList: some View {
     List {
       let entries = matches
       if let loadError = library.loadError {
@@ -619,16 +619,28 @@ struct NovelShelfView: View {
           library.reload()
         }
       } else if library.entries.isEmpty {
-        ContentUnavailableView {
-          Label("书库为空", systemImage: "books.vertical")
-        } description: {
-          Text("从「文件」导入 TXT，或在小说阅读器里将正文存入书库。")
-        } actions: {
-          Button("导入 TXT", systemImage: "square.and.arrow.down") { browseFiles(choosingDirectory: false) }
-            .buttonStyle(ShaftPrimaryButton())
-            .disabled(importing)
+        VStack(spacing: 12) {
+          Image(systemName: "books.vertical")
+            .font(.system(size: 36))
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+          Text("书库为空").font(.headline)
+          Text("导入 TXT，或在小说阅读器里将正文存入书库。")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+          importMenu(emptyShelf: true)
+            .buttonStyle(.borderedProminent)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 4)
         }
+        .frame(maxWidth: 340)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 36)
+        .frame(maxWidth: .infinity)
         .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
       } else if entries.isEmpty {
         ContentUnavailableView.search(text: query)
           .listRowBackground(Color.clear)
@@ -663,26 +675,22 @@ struct NovelShelfView: View {
     .scrollContentBackground(.hidden)
     .background(ShaftTheme.background)
     .navigationTitle("本地书库")
-    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索书名或作者")
+  }
+
+  var body: some View {
+    Group {
+      if library.entries.isEmpty {
+        shelfList
+      } else {
+        shelfList.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
+                             prompt: "搜索书名或作者")
+      }
+    }
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          Button("选择 TXT 文件", systemImage: "doc") { browseFiles(choosingDirectory: false) }
-          Button("选择 TXT 文件夹", systemImage: "folder") { browseFiles(choosingDirectory: true) }
-          Picker("文本编码", selection: $encoding) {
-            ForEach(LocalNovelEncoding.allCases) { item in
-              Text(item.rawValue).tag(item)
-            }
-          }
-        } label: {
-          if importing {
-            ProgressView().accessibilityLabel("正在导入 TXT")
-          } else {
-            Label("导入 TXT", systemImage: "plus")
-          }
+      if !library.entries.isEmpty || library.loadError != nil {
+        ToolbarItem(placement: .topBarTrailing) {
+          importMenu(emptyShelf: false)
         }
-        .disabled(importing)
-        .accessibilityIdentifier("shelf.import")
       }
     }
     .fileImporter(
@@ -725,6 +733,33 @@ struct NovelShelfView: View {
     } message: {
       Text(error ?? "")
     }
+  }
+
+  private func importMenu(emptyShelf: Bool) -> some View {
+    Menu {
+      Button("选择 TXT 文件", systemImage: "doc") { browseFiles(choosingDirectory: false) }
+      Button("选择 TXT 文件夹", systemImage: "folder") { browseFiles(choosingDirectory: true) }
+      Picker("文本编码", selection: $encoding) {
+        ForEach(LocalNovelEncoding.allCases) { item in
+          Text(item.rawValue).tag(item)
+        }
+      }
+    } label: {
+      if importing {
+        ProgressView().accessibilityLabel("正在导入 TXT")
+      } else if emptyShelf {
+        Label {
+          Text("导入 TXT")
+        } icon: {
+          Image(systemName: "square.and.arrow.down")
+        }
+        .labelStyle(.titleAndIcon)
+      } else {
+        Label("导入 TXT", systemImage: "plus")
+      }
+    }
+    .disabled(importing)
+    .accessibilityIdentifier("shelf.import")
   }
 
   private func browseFiles(choosingDirectory: Bool) {
