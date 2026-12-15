@@ -45,6 +45,25 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testPureBrowsingHidesChromeAndCanAlwaysBeExited() {
+    let app = launch()
+    let exit = app.buttons["discover.exitPureBrowsing"]
+    if exit.exists { exit.tap() }
+    let enter = app.buttons["discover.pureBrowsing"]
+    XCTAssertTrue(enter.waitForExistence(timeout: 12))
+    enter.tap()
+    XCTAssertTrue(exit.waitForExistence(timeout: 8))
+    XCTAssertTrue(exit.isHittable)
+    XCTAssertFalse(app.navigationBars["发现"].exists)
+    XCTAssertFalse(app.buttons["discover.rankings"].exists)
+    XCTAssertFalse(app.tabBars.buttons["首页"].isHittable)
+    capture("17-discover-immersive", app)
+    exit.tap()
+    XCTAssertTrue(enter.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.tabBars.buttons["首页"].exists)
+  }
+
+  @MainActor
   func testGalleryCardHasIndependentBookmarkAndRelatedActions() throws {
     let app = launch()
     let related = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "artwork.related."))

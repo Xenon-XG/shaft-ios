@@ -6,6 +6,8 @@ import PixShaftCore
 @Observable
 final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   private(set) var items: [Item] = []
+  private(set) var arrivalRevision = 0
+  private(set) var arrivalIDs: [Item.ID] = []
   private(set) var cursor: PageCursor?
   private(set) var isLoading = false
   private(set) var isLoadingMore = false
@@ -32,6 +34,9 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       || currentContentRevision != contentRevision
     {
       items = []
+      cursor = nil
+      seenCursors.removeAll()
+      arrivalIDs = []
     }
     currentFeed = feed
     currentSession = revision
@@ -42,8 +47,6 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     isLoadingMore = false
     error = nil
     pagingError = nil
-    cursor = nil
-    seenCursors.removeAll()
     defer { if requestID == id { isLoading = false } }
 
     if items.isEmpty, let snapshot {
@@ -58,6 +61,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       }
       try Task.checkCancellation()
       guard requestID == id, session.revision == revision else { return }
+      seenCursors.removeAll()
       merge(batch, replacing: true)
     } catch {
       guard requestID == id, session.revision == revision, !Task.isCancelled else { return }
@@ -99,11 +103,18 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   }
 
   private func merge(_ batch: FeedBatch<Item>, replacing: Bool) {
-    if replacing { items = [] }
-    var ids = Set(items.map(\.id))
+    let previous = Set(items.map(\.id))
+    var ids = replacing ? Set<Item.ID>() : previous
     let newItems = batch.items.filter { ids.insert($0.id).inserted }
     pageAddedItems = !newItems.isEmpty
-    items.append(contentsOf: newItems)
+    if replacing {
+      let arrivals = newItems.map(\.id).filter { !previous.contains($0) }
+      arrivalRevision &+= 1
+      arrivalIDs = Array(arrivals.prefix(8))
+      items = newItems
+    } else {
+      items.append(contentsOf: newItems)
+    }
     cursor = batch.next.flatMap { seenCursors.contains($0) ? nil : $0 }
   }
 }

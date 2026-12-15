@@ -9,6 +9,10 @@ struct PixShaftApp: App {
   @UIApplicationDelegateAdaptor(WebDAVBackgroundDelegate.self) private var delegate
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.colorScheme) private var systemScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Namespace private var tabSelection
+  @AppStorage("discoverPureBrowsing.v1") private var discoverPureBrowsing = false
   @State private var session = SessionStore()
   @State private var novelLibrary = NovelLibraryStore()
   @State private var readingStatistics = ReadingStatisticsStore()
@@ -36,8 +40,11 @@ struct PixShaftApp: App {
               get: { selectedTab == .restricted ? lastStandardTab : selectedTab },
               set: { lastStandardTab = $0; selectedTab = $0 }
             )) {
-              AppNavigation(resetID: discoveryRoot) { DiscoverView { selectedTab = .rankings } }
-                .toolbar(preferences.showsRestrictedRanking ? .hidden : .automatic, for: .tabBar)
+              AppNavigation(resetID: discoveryRoot) {
+                DiscoverView { selectedTab = .rankings }
+                  .toolbar(preferences.showsRestrictedRanking || discoverPureBrowsing ? .hidden : .automatic, for: .tabBar)
+              }
+                .toolbar(preferences.showsRestrictedRanking || discoverPureBrowsing ? .hidden : .automatic, for: .tabBar)
                 .tag(AppTab.discover)
                 .tabItem { Label("首页", systemImage: "square.grid.2x2") }
               AppNavigation(resetID: rankingsRoot) { RankingsView() }
@@ -65,7 +72,9 @@ struct PixShaftApp: App {
             }
           }
           .safeAreaInset(edge: .bottom, spacing: 0) {
-            if preferences.showsRestrictedRanking { extendedTabBar }
+            if preferences.showsRestrictedRanking && !(discoverPureBrowsing && selectedTab == .discover) {
+              extendedTabBar
+            }
           }
           .onChange(of: preferences.showsRestrictedRanking) { _, enabled in
             if !enabled && selectedTab == .restricted { selectedTab = .discover }
@@ -166,10 +175,11 @@ struct PixShaftApp: App {
       tabButton(.restricted, title: "R-18", icon: "18.circle")
       tabButton(.library, title: "我的", icon: "person.crop.circle")
     }
-    .padding(.horizontal, 4)
-    .padding(.vertical, 2)
-    .background(.bar)
-    .overlay(alignment: .top) { Divider() }
+    .padding(4)
+    .modifier(ExtendedTabSurface(reduceTransparency: reduceTransparency))
+    .padding(.horizontal, 12)
+    .padding(.bottom, 4)
+    .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: selectedTab)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("标签栏")
   }
@@ -185,6 +195,14 @@ struct PixShaftApp: App {
         Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
       }
       .frame(maxWidth: .infinity, minHeight: 48)
+      .background {
+        if selectedTab == tab {
+          Capsule()
+            .fill(Color.accentColor.opacity(reduceTransparency ? 0.22 : 0.16))
+            .matchedGeometryEffect(id: "selected-tab", in: tabSelection)
+            .padding(.horizontal, 1)
+        }
+      }
       .contentShape(Rectangle())
       .foregroundStyle(selectedTab == tab ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
     }
@@ -192,6 +210,34 @@ struct PixShaftApp: App {
     .accessibilityLabel(title)
     .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
     .accessibilityIdentifier("extendedTab.\(tab)")
+  }
+}
+
+private struct ExtendedTabSurface: ViewModifier {
+  let reduceTransparency: Bool
+
+  func body(content: Content) -> some View {
+    if reduceTransparency {
+      content
+        .background(ShaftTheme.surface, in: Capsule())
+        .overlay { Capsule().strokeBorder(ShaftTheme.border) }
+    } else {
+      #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+          content.glassEffect(.regular, in: .capsule)
+        } else {
+          fallback(content)
+        }
+      #else
+        fallback(content)
+      #endif
+    }
+  }
+
+  private func fallback(_ content: Content) -> some View {
+    content
+      .background(.regularMaterial, in: Capsule())
+      .overlay { Capsule().strokeBorder(ShaftTheme.border) }
   }
 }
 

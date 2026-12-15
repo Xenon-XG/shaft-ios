@@ -265,6 +265,7 @@ struct ArtworkGrid: View {
           .padding(4)
         }
     }
+    .modifier(GalleryArrivalMotion(artworkID: artwork.id))
   }
 }
 

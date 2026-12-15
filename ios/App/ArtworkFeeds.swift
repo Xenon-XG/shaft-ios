@@ -6,6 +6,7 @@ struct DiscoverView: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   let openRankings: () -> Void
   @State private var section = DiscoverSection.recommendations
+  @AppStorage("discoverPureBrowsing.v1") private var pureBrowsing = false
 
   private enum DiscoverSection: String, CaseIterable {
     case recommendations = "推荐"
@@ -23,7 +24,30 @@ struct DiscoverView: View {
 
   var body: some View {
     Group {
-      if session.user != nil || section == .recommendations {
+      if pureBrowsing {
+        GeometryReader { geometry in
+          ArtworkFeedView(feed: .recommendations, emptyMessage: "暂时没有作品。", immersive: true)
+            .overlay(alignment: .top) {
+              LinearGradient(colors: [ShaftTheme.background.opacity(0.82), .clear],
+                             startPoint: .top, endPoint: .bottom)
+                .frame(height: geometry.safeAreaInsets.top + 10)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .overlay(alignment: .bottomLeading) {
+              Button { pureBrowsing = false } label: {
+                Label("退出纯看图", systemImage: "rectangle.compress.vertical")
+                  .labelStyle(.iconOnly)
+                  .frame(width: 44, height: 44)
+              }
+              .buttonStyle(.plain)
+              .background(.regularMaterial, in: Circle())
+              .accessibilityIdentifier("discover.exitPureBrowsing")
+              .padding(14)
+            }
+          .ignoresSafeArea(.container, edges: .top)
+        }
+      } else if session.user != nil || section == .recommendations {
         ArtworkFeedView(feed: section.feed, emptyMessage: "暂时没有作品。") { header }
       } else {
         ScrollView {
@@ -40,7 +64,19 @@ struct DiscoverView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(ShaftTheme.background)
     .navigationTitle("发现")
-    .toolbar { ToolbarItem(placement: .topBarTrailing) { GalleryOptionsButton() } }
+    .toolbar(pureBrowsing ? .hidden : .automatic, for: .navigationBar)
+    .toolbar {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        Button {
+          pureBrowsing = true
+        } label: {
+          Label("纯看图", systemImage: "rectangle.expand.vertical")
+            .labelStyle(.iconOnly)
+        }
+        .accessibilityIdentifier("discover.pureBrowsing")
+        GalleryOptionsButton()
+      }
+    }
   }
 
   private var header: some View {
@@ -399,12 +435,14 @@ struct ArtworkFeedView<Header: View>: View {
   let emptyMessage: String
   var contentRevision: Int = 0
   let header: () -> Header
+  var immersive = false
 
-  init(feed: ArtworkFeed, emptyMessage: String, contentRevision: Int = 0,
+  init(feed: ArtworkFeed, emptyMessage: String, contentRevision: Int = 0, immersive: Bool = false,
        @ViewBuilder header: @escaping () -> Header = { EmptyView() }) {
     self.feed = feed
     self.emptyMessage = emptyMessage
     self.contentRevision = contentRevision
+    self.immersive = immersive
     self.header = header
   }
 
@@ -429,6 +467,7 @@ struct ArtworkFeedView<Header: View>: View {
       feed: feed, emptyMessage: emptyMessage,
       contentRevision: contentRevision &+ preferences.filterRevision,
       fallbackURL: feed.pixivWebURL,
+      immersive: immersive,
       snapshot: key.map { key in
         {
           let cached: [Artwork] = await session.snapshots.load(for: key)
@@ -458,6 +497,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   var contentRevision: Int = 0
   var usesAccount = true
   var fallbackURL: URL?
+  var immersive = false
   var snapshot: FeedModel<Source, Item>.SnapshotReader? = nil
   let header: () -> Header
   let loadPage: FeedModel<Source, Item>.Loader
@@ -466,7 +506,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
 
   init(
     feed: Source, emptyMessage: String, contentRevision: Int = 0, usesAccount: Bool = true,
-    fallbackURL: URL? = nil, snapshot: FeedModel<Source, Item>.SnapshotReader? = nil,
+    fallbackURL: URL? = nil, immersive: Bool = false,
+    snapshot: FeedModel<Source, Item>.SnapshotReader? = nil,
     @ViewBuilder header: @escaping () -> Header = { EmptyView() },
     loadPage: @escaping FeedModel<Source, Item>.Loader, @ViewBuilder content: @escaping ([Item]) -> Content
   ) {
@@ -475,6 +516,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     self.contentRevision = contentRevision
     self.usesAccount = usesAccount
     self.fallbackURL = fallbackURL
+    self.immersive = immersive
     self.snapshot = snapshot
     self.header = header
     self.loadPage = loadPage
@@ -518,6 +560,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
               }
             }
             content(model.items)
+              .environment(\.galleryArrival, GalleryArrival(
+                revision: model.arrivalRevision, ids: model.arrivalIDs.compactMap { $0 as? Int64 }))
           }
 
           if model.isLoadingMore {
@@ -535,8 +579,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
               }
           }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.horizontal, immersive ? 4 : 20)
+        .padding(.vertical, immersive ? 4 : 12)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
         .id("feed-start")
@@ -575,6 +619,53 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     await model.load(
       feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
       usesAccount: usesAccount, using: loadPage)
+  }
+}
+
+// Only cards new to a successful first page receive a cue; pagination and unchanged refreshes do not.
+struct GalleryArrival: Equatable, Sendable {
+  var revision = 0
+  var ids: [Int64] = []
+}
+
+private struct GalleryArrivalKey: EnvironmentKey {
+  static let defaultValue = GalleryArrival()
+}
+
+extension EnvironmentValues {
+  var galleryArrival: GalleryArrival {
+    get { self[GalleryArrivalKey.self] }
+    set { self[GalleryArrivalKey.self] = newValue }
+  }
+}
+
+struct GalleryArrivalMotion: ViewModifier {
+  @Environment(\.galleryArrival) private var arrival
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let artworkID: Int64
+  @State private var latestArrival: Int?
+  @State private var appeared = true
+
+  func body(content: Content) -> some View {
+    let index = arrival.ids.firstIndex(of: artworkID)
+    content
+      .offset(x: !reduceMotion && !appeared ? ((index ?? 0).isMultiple(of: 2) ? -20 : 20) : 0)
+      .opacity(reduceMotion || appeared ? 1 : 0.30)
+      .task(id: arrival.revision) {
+        guard !reduceMotion, let index, latestArrival != arrival.revision else {
+          appeared = true
+          return
+        }
+        latestArrival = arrival.revision
+        appeared = false
+        do {
+          try await Task.sleep(for: .milliseconds(12 + index * 23))
+          try Task.checkCancellation()
+          withAnimation(.easeOut(duration: 0.27)) { appeared = true }
+        } catch {
+          appeared = true
+        }
+      }
   }
 }
 
