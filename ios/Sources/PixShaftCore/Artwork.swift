@@ -79,6 +79,14 @@ public enum Ranking: String, CaseIterable, Sendable {
   }
 }
 
+public enum RestrictedRanking: String, CaseIterable, Sendable {
+  case daily = "day_r18"
+  case weekly = "week_r18"
+  case male = "day_male_r18"
+  case female = "day_female_r18"
+  case ai = "day_r18_ai"
+}
+
 public enum ArtworkFeed: Hashable, Sendable {
   case recommendations
   case latest(ArtworkCategory)
@@ -181,8 +189,17 @@ struct AppArtwork: Decodable {
   var artwork: Artwork? { artwork(assumingBookmarked: nil) }
 
   func artwork(assumingBookmarked bookmark: Bool?) -> Artwork? {
+    guard x_restrict == 0, (sanity_level ?? 0) <= 4 else { return nil }
+    return makeArtwork(assumingBookmarked: bookmark)
+  }
+
+  var restrictedRankingArtwork: Artwork? {
+    guard x_restrict == 1 else { return nil }
+    return makeArtwork(assumingBookmarked: nil)
+  }
+
+  private func makeArtwork(assumingBookmarked bookmark: Bool?) -> Artwork? {
     guard id > 0, let title, !title.isEmpty, visible != false, is_muted != true,
-      x_restrict == 0, (sanity_level ?? 0) <= 4,
       let thumbnail = image_urls?.thumbnail ?? image_urls?.display
     else { return nil }
 

@@ -35,6 +35,24 @@ import Testing
   }
 }
 
+@Test func restrictedRankingsRequireAuthorizationAndDoNotReusePublicResults() async throws {
+  let client = fixtureClient()
+  let first = try await client.restrictedRanking(.daily, access: testAccess)
+  #expect(first.artworks.map(\.id) == [18])
+  let next = try #require(first.next)
+  let second = try await client.restrictedRanking(.daily, cursor: next, access: testAccess)
+  #expect(second.artworks.isEmpty)
+  #expect(second.next == nil)
+  let publicFeed = try await client.feed(.ranking(.weekly), access: testAccess)
+  #expect(publicFeed.artworks.map(\.id) == [17])
+  await #expect(throws: PixivError.authenticationRequired) {
+    try await client.restrictedRanking(.daily, access: nil)
+  }
+  await #expect(throws: PixivError.invalidURL) {
+    try await client.restrictedRanking(.weekly, cursor: next, access: testAccess)
+  }
+}
+
 @Test func guestSearchEscapesItsPathAndQueryAndKeepsTheNextPage() async throws {
   let batch = try await fixtureClient().feed(.search("猫/犬 + &"))
   #expect(batch.artworks.map(\.id) == [921])
@@ -237,6 +255,19 @@ private enum FixtureTransport {
           {"id":19,"title":"Invalid image","x_restrict":0,
            "image_urls":{"medium":"https://example.org/invalid.jpg"}}],
          "next_url":"https://example.org/v1/walkthrough/illusts?offset=30"}
+        """)
+    case ("app-api.pixiv.net", "/v1/illust/ranking") where signed && query("mode") == "day_r18":
+      if query("offset") == "30" {
+        return success(#"{"illusts":[],"next_url":null}"#)
+      }
+      return success(
+        """
+        {"illusts":[\(artwork),
+           {"id":18,"title":"Restricted fixture","x_restrict":1,
+            "image_urls":{"medium":"https://i.pximg.net/fixture.jpg"}},
+           {"id":20,"title":"Other rating","x_restrict":2,
+            "image_urls":{"medium":"https://i.pximg.net/other.jpg"}}],
+         "next_url":"https://app-api.pixiv.net/v1/illust/ranking?mode=day_r18&offset=30"}
         """)
     case ("app-api.pixiv.net", "/v1/illust/ranking") where signed && query("mode") == "week":
       if query("offset") == "30" {

@@ -99,6 +99,24 @@ public struct PixivClient: Sendable {
     return batch
   }
 
+  /// Dedicated, authenticated ranking. Normal feeds and guest Web fallbacks stay unchanged.
+  public func restrictedRanking(
+    _ mode: RestrictedRanking, cursor: PageCursor? = nil, access: PixivAccess?
+  ) async throws -> ArtworkBatch {
+    guard let access, !access.token.isEmpty else { throw PixivError.authenticationRequired }
+    let path = "/v1/illust/ranking"
+    let url = try appPageURL(path: path, parameters: [("filter", "for_ios"), ("mode", mode.rawValue)], cursor: cursor)
+    func matchesMode(_ url: URL) -> Bool {
+      let modes = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+        .filter { $0.name == "mode" }.map(\.value) ?? []
+      return modes.count == 1 && modes[0] == mode.rawValue
+    }
+    guard matchesMode(url) else { throw PixivError.invalidURL }
+    let result: AppFeedResponse = try await decode(fetch(request(url, access: access)))
+    let next = result.nextURL.flatMap { matchesMode($0) ? nextAppPage($0, after: url) : nil }
+    return ArtworkBatch(items: result.illusts.compactMap(\.restrictedRankingArtwork), next: next)
+  }
+
   func appPageURL(
     path: String, parameters: [(String, String)], cursor: PageCursor?
   ) throws -> URL {

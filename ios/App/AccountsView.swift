@@ -44,9 +44,9 @@ struct AccountsView: View {
         Text(session.accounts.isEmpty ? "登录 Pixiv" : "添加账号")
       } footer: {
         if !session.canSignIn {
-          Text("在应用内登录或注册需要 Pixiv OAuth 客户端配置。已有配置文件或旧备份，请前往「我的 → 导入与迁移」。")
+          Text("在应用内登录或注册需要 Pixiv OAuth 客户端配置。已有配置文件或旧备份，请前往「我的 → 设置 → 导入与迁移」。")
         } else {
-          Text("旧账号和备份可在「我的 → 导入与迁移」恢复。")
+          Text("旧账号和备份可在「我的 → 设置 → 导入与迁移」恢复。")
         }
       }
       if session.canSignIn {
@@ -164,16 +164,21 @@ struct AccountsView: View {
 
 struct MigrationLink: View {
   @Environment(SessionStore.self) private var session
+  var compact = false
 
   var body: some View {
     let count = session.pendingImports.accounts.count
     NavigationLink {
       ShaftMigrationView(pending: session.pendingImports.accounts)
     } label: {
-      BrowseRow(title: "导入与迁移", symbol: "square.and.arrow.down",
-                detail: count == 0 ? "Shaft 备份、旧账号和登录配置" : "\(count) 个账号待恢复，点此继续")
-        .padding(.horizontal, 12)
-        .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 14))
+      if compact {
+        Label("导入与迁移", systemImage: "square.and.arrow.down")
+      } else {
+        BrowseRow(title: "导入与迁移", symbol: "square.and.arrow.down",
+                  detail: count == 0 ? "Shaft 备份、旧账号和登录配置" : "\(count) 个账号待恢复，点此继续")
+          .padding(.horizontal, 12)
+          .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 14))
+      }
     }
     .accessibilityIdentifier("migration.open")
   }

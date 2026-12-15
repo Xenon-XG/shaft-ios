@@ -237,6 +237,7 @@ struct SearchView: View {
       } else {
         ArtworkFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的作品。") {
           searchDestinations
+          SearchQuickFilters(options: $options, keyword: keyword)
           SearchTermsBar(keyword: keyword, scope: .artwork) { query in
             text = query
             submit(query)
@@ -248,7 +249,6 @@ struct SearchView: View {
     .navigationTitle("搜索")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
-        SearchFiltersButton(options: $options, keyword: keyword)
         SearchHistoryButton(scope: .artwork) { query in
           text = query
           submit(query)
@@ -283,6 +283,7 @@ struct SearchView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         searchDestinations
+        SearchQuickFilters(options: $options, keyword: keyword)
         HStack(spacing: 12) {
           Image(systemName: "link").font(.headline).foregroundStyle(.tint).accessibilityHidden(true)
           Text("Pixiv 链接或作品 ID").font(.subheadline.weight(.medium))

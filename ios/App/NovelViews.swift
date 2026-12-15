@@ -41,6 +41,7 @@ struct NovelsView: View {
     VStack(spacing: 0) {
       if !keyword.isEmpty {
         NovelFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的小说。") {
+          SearchQuickFilters(options: $options, keyword: keyword, novel: true)
           SearchTermsBar(keyword: keyword, scope: .novel) { query in
             input = query
             submit(query)
@@ -73,7 +74,7 @@ struct NovelsView: View {
     .navigationTitle("小说")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
-        SearchFiltersButton(options: $options, keyword: keyword, novel: true)
+        if keyword.isEmpty { SearchFiltersButton(options: $options, keyword: keyword, novel: true) }
         SearchHistoryButton(scope: .novel) { query in
           input = query
           submit(query)

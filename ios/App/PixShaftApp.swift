@@ -15,6 +15,7 @@ struct PixShaftApp: App {
   @State private var downloads = DownloadStore()
   @State private var plaza = PlazaConnection()
   @State private var selectedTab = AppTab.discover
+  @State private var lastStandardTab = AppTab.discover
   @State private var discoveryRoot = UUID()
   @State private var rankingsRoot = UUID()
   @State private var link: PixivWorkLink?
@@ -30,22 +31,44 @@ struct PixShaftApp: App {
         if preferences.locked {
           AppLockScreen()
         } else {
-          TabView(selection: $selectedTab) {
-            AppNavigation(resetID: discoveryRoot) { DiscoverView { selectedTab = .rankings } }
-              .tag(AppTab.discover)
-              .tabItem { Label("首页", systemImage: "square.grid.2x2") }
-            AppNavigation(resetID: rankingsRoot) { RankingsView() }
-              .tag(AppTab.rankings)
-              .tabItem { Label("排行", systemImage: "chart.bar.xaxis") }
-            AppNavigation { NovelsView() }
-              .tag(AppTab.novels)
-              .tabItem { Label("小说", systemImage: "book.closed") }
-            AppNavigation { SearchView() }
-              .tag(AppTab.search)
-              .tabItem { Label("搜索", systemImage: "magnifyingglass") }
-            AppNavigation { LibraryView() }
-              .tag(AppTab.library)
-              .tabItem { Label("我的", systemImage: "person.crop.circle") }
+          ZStack {
+            TabView(selection: Binding(
+              get: { selectedTab == .restricted ? lastStandardTab : selectedTab },
+              set: { lastStandardTab = $0; selectedTab = $0 }
+            )) {
+              AppNavigation(resetID: discoveryRoot) { DiscoverView { selectedTab = .rankings } }
+                .toolbar(preferences.showsRestrictedRanking ? .hidden : .automatic, for: .tabBar)
+                .tag(AppTab.discover)
+                .tabItem { Label("首页", systemImage: "square.grid.2x2") }
+              AppNavigation(resetID: rankingsRoot) { RankingsView() }
+                .toolbar(preferences.showsRestrictedRanking ? .hidden : .automatic, for: .tabBar)
+                .tag(AppTab.rankings)
+                .tabItem { Label("排行", systemImage: "chart.bar.xaxis") }
+              AppNavigation { NovelsView() }
+                .toolbar(preferences.showsRestrictedRanking ? .hidden : .automatic, for: .tabBar)
+                .tag(AppTab.novels)
+                .tabItem { Label("小说", systemImage: "book.closed") }
+              AppNavigation { SearchView() }
+                .toolbar(preferences.showsRestrictedRanking ? .hidden : .automatic, for: .tabBar)
+                .tag(AppTab.search)
+                .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+              AppNavigation { LibraryView() }
+                .toolbar(preferences.showsRestrictedRanking ? .hidden : .automatic, for: .tabBar)
+                .tag(AppTab.library)
+                .tabItem { Label("我的", systemImage: "person.crop.circle") }
+            }
+            .opacity(selectedTab == .restricted ? 0 : 1)
+            .accessibilityHidden(selectedTab == .restricted)
+            .allowsHitTesting(selectedTab != .restricted)
+            if preferences.showsRestrictedRanking && selectedTab == .restricted {
+              AppNavigation { RestrictedRankingView() }
+            }
+          }
+          .safeAreaInset(edge: .bottom, spacing: 0) {
+            if preferences.showsRestrictedRanking { extendedTabBar }
+          }
+          .onChange(of: preferences.showsRestrictedRanking) { _, enabled in
+            if !enabled && selectedTab == .restricted { selectedTab = .discover }
           }
           .sheet(item: $link) { target in
             AppNavigation(allowsSplitView: false) {
@@ -133,6 +156,131 @@ struct PixShaftApp: App {
       }
     }
   }
+
+  private var extendedTabBar: some View {
+    HStack(spacing: 0) {
+      tabButton(.discover, title: "首页", icon: "square.grid.2x2")
+      tabButton(.rankings, title: "排行", icon: "chart.bar.xaxis")
+      tabButton(.novels, title: "小说", icon: "book.closed")
+      tabButton(.search, title: "搜索", icon: "magnifyingglass")
+      tabButton(.restricted, title: "R-18", icon: "18.circle")
+      tabButton(.library, title: "我的", icon: "person.crop.circle")
+    }
+    .padding(.horizontal, 4)
+    .padding(.vertical, 2)
+    .background(.bar)
+    .overlay(alignment: .top) { Divider() }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("标签栏")
+  }
+
+  private func tabButton(_ tab: AppTab, title: String, icon: String) -> some View {
+    Button {
+      if tab == .restricted { lastStandardTab = selectedTab == .restricted ? lastStandardTab : selectedTab }
+      else { lastStandardTab = tab }
+      selectedTab = tab
+    } label: {
+      VStack(spacing: 3) {
+        Image(systemName: icon).font(.body)
+        Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
+      }
+      .frame(maxWidth: .infinity, minHeight: 48)
+      .contentShape(Rectangle())
+      .foregroundStyle(selectedTab == tab ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(title)
+    .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
+    .accessibilityIdentifier("extendedTab.\(tab)")
+  }
+}
+
+private struct RestrictedRankingView: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
+  @State private var ranking = RestrictedRanking.daily
+
+  var body: some View {
+    Group {
+      if let user = session.user {
+        PagedFeedView(
+          feed: ranking, emptyMessage: "没有可显示的作品。内容范围由 Pixiv 账号设定。",
+          contentRevision: preferences.filterRevision,
+          header: { rankings },
+          loadPage: { mode, cursor, access in
+            let feed = try await session.client.restrictedRanking(mode, cursor: cursor, access: access)
+            return feed.filtering { preferences.filter.allows($0) }
+          }
+        ) { items in
+          ForEach(items) { artwork in
+            Link(destination: artwork.pixivURL) {
+              HStack(spacing: 12) {
+                RestrictedRankingThumbnail(url: artwork.thumbnail)
+                  .frame(width: 60, height: 60)
+                  .clipShape(.rect(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(artwork.title).font(.headline).lineLimit(2)
+                  Text(artwork.creator).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.right").font(.caption).accessibilityHidden(true)
+              }
+              .padding(10)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .background(ShaftTheme.surface, in: .rect(cornerRadius: 12))
+            }
+          }
+        }
+        .id(user.id)
+      } else {
+        ContentUnavailableView {
+          Label("请先登录 Pixiv", systemImage: "18.circle")
+        } description: {
+          Text("仅显示当前 Pixiv 账号有权访问的排行。")
+        } actions: {
+          PixivSignInAction()
+        }
+      }
+    }
+    .navigationTitle("R-18 排行")
+  }
+
+  private var rankings: some View {
+    BrowseSections(title: "R-18 排行", values: RestrictedRanking.allCases, selection: $ranking) { mode in
+      switch mode {
+      case .daily: "日榜"
+      case .weekly: "周榜"
+      case .male: "男性"
+      case .female: "女性"
+      case .ai: "AI"
+      }
+    }
+  }
+}
+
+private struct RestrictedRankingThumbnail: View {
+  @Environment(SessionStore.self) private var session
+  let url: URL?
+  @State private var image: UIImage?
+
+  var body: some View {
+    ZStack {
+      ShaftTheme.placeholder
+      if let image {
+        Image(uiImage: image).resizable().scaledToFill()
+      } else {
+        Image(systemName: "photo").foregroundStyle(.secondary)
+      }
+    }
+    .clipped()
+    .accessibilityHidden(true)
+    .task(id: url) {
+      image = nil
+      guard let url, let bytes = try? await session.client.image(at: url, route: .official),
+        !Task.isCancelled else { return }
+      image = UIImage(data: bytes)
+    }
+  }
 }
 
 @MainActor @Observable
@@ -161,7 +309,7 @@ final class ExternalLinkSceneDelegate: NSObject, UIWindowSceneDelegate {
   }
 }
 
-private enum AppTab: Hashable { case discover, rankings, novels, search, library }
+private enum AppTab: Hashable { case discover, rankings, novels, search, restricted, library }
 
 enum ArtworkRoute: Hashable {
   case artwork(Artwork)

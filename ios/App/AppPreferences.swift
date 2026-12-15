@@ -85,6 +85,9 @@ final class AppPreferences {
   var tabletTwoPane: Bool {
     didSet { UserDefaults.standard.set(tabletTwoPane, forKey: Keys.tabletTwoPane) }
   }
+  var showsRestrictedRanking: Bool {
+    didSet { UserDefaults.standard.set(showsRestrictedRanking, forKey: Keys.restrictedRanking) }
+  }
   var imageSource: AppImageSource {
     didSet { UserDefaults.standard.set(imageSource.rawValue, forKey: Keys.imageSource) }
   }
@@ -115,6 +118,7 @@ final class AppPreferences {
     static let galleryLayout = "galleryLayout.v1"
     static let galleryColumns = "galleryColumns.v1"
     static let tabletTwoPane = "tabletTwoPane.v1"
+    static let restrictedRanking = "showRestrictedRanking.v1"
     static let imageSource = "networkImageSource.v1"
     static let imageProxy = "networkImageProxy.v1"
   }
@@ -131,6 +135,7 @@ final class AppPreferences {
     galleryLayout = defaults.string(forKey: Keys.galleryLayout).flatMap(GalleryLayout.init(rawValue:)) ?? .masonry
     galleryColumns = min(4, max(2, defaults.integer(forKey: Keys.galleryColumns)))
     tabletTwoPane = defaults.bool(forKey: Keys.tabletTwoPane)
+    showsRestrictedRanking = defaults.bool(forKey: Keys.restrictedRanking)
     imageSource =
       defaults.string(forKey: Keys.imageSource).flatMap(AppImageSource.init(rawValue:)) ?? .official
     imageProxy = defaults.string(forKey: Keys.imageProxy) ?? ""

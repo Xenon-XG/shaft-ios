@@ -31,6 +31,7 @@ struct SettingsView: View {
         NavigationLink {
           PixivLoginSettingsView()
         } label: { Label("Pixiv 登录配置", systemImage: "key") }
+        MigrationLink(compact: true)
       }
       Section("网络与存储") {
         NavigationLink {
@@ -42,6 +43,13 @@ struct SettingsView: View {
         } label: { Label("备份与 WebDAV", systemImage: "externaldrive") }
       }
       Section("内容") {
+        Toggle("显示 R-18 排行标签页", isOn: $preferences.showsRestrictedRanking)
+          .accessibilityIdentifier("settings.restrictedRanking")
+        if preferences.showsRestrictedRanking {
+          Text("只显示 Pixiv 账号有权访问的排行。不会改变首页或搜索的内容设置。")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
         Toggle("记录浏览历史与阅读统计", isOn: $recordHistory)
         Picker("AI 作品", selection: $preferences.filter.aiVisibility) {
           Text("不限").tag(ContentFilter.AIVisibility.all)

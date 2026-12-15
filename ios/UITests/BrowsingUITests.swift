@@ -51,8 +51,13 @@ final class BrowsingUITests: XCTestCase {
     let field = app.searchFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 8))
     capture("04-search", app)
-    app.buttons["search.filters"].tap()
+    let filters = app.buttons["search.filters"]
+    XCTAssertTrue(filters.exists)
+    XCTAssertTrue(filters.label.contains("搜索筛选"))
+    XCTAssertTrue(app.buttons["search.quickSort"].exists)
+    filters.tap()
     XCTAssertTrue(app.buttons["search.filters.apply"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["search.filters.datePresets"].exists)
     app.buttons["search.filters.cancel"].tap()
     if app.buttons["search.entry.seascape"].exists {
       app.buttons["search.entry.seascape"].tap()
@@ -60,6 +65,9 @@ final class BrowsingUITests: XCTestCase {
       field.tap()
       field.typeText("seascape\n")
     }
+    let resultFilters = app.buttons["search.filters"]
+    XCTAssertTrue(resultFilters.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["search.quickSort"].exists)
     let term = app.buttons["search.term.seascape"]
     XCTAssertTrue(term.waitForExistence(timeout: 10))
     term.tap()
@@ -130,6 +138,46 @@ final class BrowsingUITests: XCTestCase {
     button.tap()
     XCTAssertTrue(app.buttons["选择 TXT 文件"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["选择 TXT 文件夹"].exists)
+  }
+
+  @MainActor
+  func testSettingsExposeMigrationAndOptInRankingTab() {
+    let app = launch()
+    let tab = app.buttons["extendedTab.restricted"]
+    XCTAssertFalse(tab.exists)
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["library.settings"].tap()
+    XCTAssertTrue(app.buttons["migration.open"].waitForExistence(timeout: 8))
+    let setting = app.switches["settings.restrictedRanking"]
+    if !setting.isHittable { app.swipeUp() }
+    XCTAssertTrue(setting.waitForExistence(timeout: 8))
+    setting.tap()
+    XCTAssertTrue(tab.waitForExistence(timeout: 8))
+    tab.tap()
+    XCTAssertTrue(app.navigationBars["R-18 排行"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["请先登录 Pixiv"].exists)
+    app.buttons["extendedTab.library"].tap()
+    if !setting.isHittable { app.buttons["library.settings"].tap() }
+    if !setting.isHittable { app.swipeUp() }
+    setting.tap()
+    XCTAssertFalse(tab.exists)
+  }
+
+  @MainActor
+  func testRemoveActiveSearchWordDoesNotAskForConfirmation() {
+    let app = launch()
+    app.tabBars.buttons["搜索"].tap()
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    field.tap()
+    field.typeText("coast clouds\n")
+    let remove = app.buttons["search.removeTerm.clouds"]
+    XCTAssertTrue(remove.waitForExistence(timeout: 10))
+    remove.tap()
+    XCTAssertTrue(app.buttons["search.term.coast"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["search.term.clouds"].exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    XCTAssertFalse(app.sheets.firstMatch.exists)
   }
 
   @MainActor

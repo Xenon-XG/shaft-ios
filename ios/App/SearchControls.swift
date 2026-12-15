@@ -9,7 +9,6 @@ struct SearchTermsBar: View {
   let changeQuery: (String) -> Void
   @State private var editing: Int?
   @State private var draft = ""
-  @State private var removing: Int?
 
   var body: some View {
     let terms = SearchTerms(keyword)
@@ -32,7 +31,7 @@ struct SearchTermsBar: View {
               .accessibilityLabel("编辑搜索词 \(word)")
               .accessibilityIdentifier("search.term.\(word)")
               Button {
-                removing = index
+                changeQuery(terms.replacingWord(at: index, with: ""))
               } label: {
                 Image(systemName: "xmark").font(.caption.bold()).frame(width: 44, height: 44)
               }
@@ -45,7 +44,9 @@ struct SearchTermsBar: View {
             .contextMenu {
               Button("编辑搜索词", systemImage: "pencil") { edit(word, index: index) }
               Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = word }
-              Button("移除搜索词", systemImage: "minus.circle", role: .destructive) { removing = index }
+              Button("移除搜索词", systemImage: "minus.circle") {
+                changeQuery(terms.replacingWord(at: index, with: ""))
+              }
             }
           }
         }
@@ -74,16 +75,6 @@ struct SearchTermsBar: View {
       Button("搜索") { changeQuery(terms.replacingWord(at: index, with: draft)) }
         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
-    .confirmationDialog(
-      "从本次搜索中移除这个词？",
-      isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-      titleVisibility: .visible, presenting: removing
-    ) { index in
-      Button("移除搜索词", role: .destructive) { changeQuery(terms.replacingWord(at: index, with: "")) }
-      Button("取消", role: .cancel) {}
-    } message: { index in
-      if terms.words.indices.contains(index) { Text(terms.words[index]) }
-    }
   }
 
   private func edit(_ word: String, index: Int) {
@@ -96,6 +87,7 @@ struct SearchFiltersButton: View {
   @Binding var options: SearchOptions
   let keyword: String
   var novel = false
+  var showsTitle = false
   @State private var showFilters = false
 
   var body: some View {
@@ -104,9 +96,9 @@ struct SearchFiltersButton: View {
       showFilters = true
     } label: {
       Label(
-        "搜索筛选",
+        active && showsTitle ? "筛选已启用" : "搜索筛选",
         systemImage: active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-        .labelStyle(.iconOnly)
+        .modifier(SearchFilterLabelStyle(showsTitle: showsTitle))
         .frame(minWidth: 44, minHeight: 44)
     }
     .accessibilityValue(active ? "已启用筛选" : "默认筛选")
@@ -118,6 +110,67 @@ struct SearchFiltersButton: View {
     }
     .sheet(isPresented: $showFilters) {
       SearchFiltersSheet(options: $options, keyword: keyword, novel: novel)
+    }
+  }
+}
+
+private struct SearchFilterLabelStyle: ViewModifier {
+  let showsTitle: Bool
+
+  func body(content: Content) -> some View {
+    if showsTitle {
+      content.labelStyle(.titleAndIcon)
+    } else {
+      content.labelStyle(.iconOnly)
+    }
+  }
+}
+
+struct SearchQuickFilters: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Binding var options: SearchOptions
+  let keyword: String
+  var novel = false
+
+  var body: some View {
+    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+      : AnyLayout(HStackLayout(spacing: 12))
+    layout {
+      SearchFiltersButton(options: $options, keyword: keyword, novel: novel, showsTitle: true)
+        .buttonStyle(.bordered)
+      Menu {
+        Picker("排序", selection: $options.sort) {
+          Text("最新优先").tag(SearchOptions.Sort.newest)
+          Text("最早优先").tag(SearchOptions.Sort.oldest)
+          if session.user != nil {
+            Text("人气预览").tag(SearchOptions.Sort.popularPreview)
+            Text("人气（Pixiv 会员）").tag(SearchOptions.Sort.popular)
+            if !novel {
+              Text("男性用户人气（Pixiv 会员）").tag(SearchOptions.Sort.popularMale)
+              Text("女性用户人气（Pixiv 会员）").tag(SearchOptions.Sort.popularFemale)
+            }
+          }
+        }
+      } label: {
+        Label(sortTitle, systemImage: "arrow.up.arrow.down")
+          .labelStyle(.titleAndIcon)
+          .frame(minHeight: 44)
+      }
+      .accessibilityIdentifier("search.quickSort")
+    }
+    .font(.subheadline.weight(.medium))
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var sortTitle: String {
+    switch options.sort {
+    case .newest: "最新优先"
+    case .oldest: "最早优先"
+    case .popularPreview: "人气预览"
+    case .popular: "人气优先"
+    case .popularMale: "男性用户人气"
+    case .popularFemale: "女性用户人气"
     }
   }
 }
@@ -176,6 +229,14 @@ private struct SearchFiltersSheet: View {
           }
         }
         Section("投稿期间") {
+          Menu("快捷期间", systemImage: "calendar") {
+            Button("不限") { hasStart = false; hasEnd = false }
+            Button("最近 7 天") { setRecentDays(7) }
+            Button("最近 30 天") { setRecentDays(30) }
+            Button("最近 180 天") { setRecentDays(180) }
+            Button("最近 365 天") { setRecentDays(365) }
+          }
+          .accessibilityIdentifier("search.filters.datePresets")
           Toggle("指定起始日期", isOn: $hasStart)
           if hasStart {
             DatePicker(
@@ -279,6 +340,15 @@ private struct SearchFiltersSheet: View {
     }
     .padding(.horizontal, 20).padding(.vertical, 8)
     .background(.bar)
+  }
+
+  private func setRecentDays(_ days: Int) {
+    let today = Calendar.current.startOfDay(for: .now)
+    guard let first = Calendar.current.date(byAdding: .day, value: 1 - days, to: today) else { return }
+    startDate = first
+    endDate = today
+    hasStart = true
+    hasEnd = true
   }
 
   private var effectiveOptions: SearchOptions {
