@@ -550,6 +550,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   @Environment(SessionStore.self) private var session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var showsBackToTop = false
+  @State private var animatedArrivalRevision: Int?
   let feed: Source
   let emptyMessage: String
   var contentRevision: Int = 0
@@ -620,7 +621,9 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
             content(model.items)
               .environment(\.galleryPureBrowsing, immersive)
               .environment(\.galleryArrival, GalleryArrival(
-                revision: model.arrivalRevision, ids: model.arrivalIDs.compactMap { $0 as? Int64 }))
+                revision: model.arrivalRevision,
+                ids: animatedArrivalRevision == model.arrivalRevision
+                  ? model.arrivalIDs.compactMap { $0 as? Int64 } : []))
           }
 
           if model.isLoadingMore {
@@ -662,7 +665,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
       .onChange(of: feed) { _, _ in proxy.scrollTo("feed-start", anchor: .top) }
     }
     .background(ShaftTheme.background)
-    .refreshable { await refresh() }
+    .refreshable { await refresh(animateArrival: true) }
     .task(id: FeedIdentity(feed: feed, session: session.revision, content: contentRevision)) {
       await refresh()
     }
@@ -674,10 +677,15 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     }
   }
 
-  private func refresh() async {
+  private func refresh(animateArrival: Bool = false) async {
+    animatedArrivalRevision = nil
+    let previousRevision = model.arrivalRevision
     await model.load(
       feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
       usesAccount: usesAccount, using: loadPage)
+    if animateArrival, !Task.isCancelled, model.arrivalRevision != previousRevision {
+      animatedArrivalRevision = model.arrivalRevision
+    }
   }
 }
 
@@ -719,7 +727,7 @@ struct GalleryArrivalMotion: ViewModifier {
     content
       .offset(x: !reduceMotion && !appeared ? ((index ?? 0).isMultiple(of: 2) ? -20 : 20) : 0)
       .opacity(reduceMotion || appeared ? 1 : 0.30)
-      .task(id: arrival.revision) {
+      .task(id: arrival) {
         guard !reduceMotion, let index, latestArrival != arrival.revision else {
           appeared = true
           return
