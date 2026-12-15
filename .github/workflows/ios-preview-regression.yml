@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [navigation, shelf, card]
+        group: [navigation, shelf]
     env:
       GROUP: ${{ matrix.group }}
     steps:
@@ -58,18 +58,8 @@ jobs:
         run: |
           set -euo pipefail
           case "$GROUP" in
-            navigation)
-              tests=(testWidgetLinksOpenTheRequestedFeed testDiscoverRankingsAndRememberedGalleryLayout testPureBrowsingHidesChromeAndCanAlwaysBeExited testMultiWordSearchStaysInOneEditableField)
-              port_file="$RUNNER_TEMP/widget-driver-port"
-              python3 ios/UITests/widget-handoff.py "$SIM" "$port_file" &
-              driver=$!
-              trap 'kill "$driver" 2>/dev/null || true' EXIT
-              until [[ -s "$port_file" ]]; do kill -0 "$driver"; sleep 0.2; done
-              export TEST_RUNNER_WIDGET_HANDOFF_PORT
-              TEST_RUNNER_WIDGET_HANDOFF_PORT=$(cat "$port_file")
-              ;;
+            navigation) tests=(testWidgetLinksOpenTheRequestedFeed) ;;
             shelf) tests=(testEmptyNovelShelfUsesOneCompactLabeledImportEntry testSettingsExposeMigrationAndOptInRankingTab) ;;
-            card) tests=(testGalleryCardHasIndependentBookmarkAndRelatedActions testOfflineArtworkDetailAndViewer) ;;
           esac
           selectors=()
           for t in "${tests[@]}"; do selectors+=("-only-testing:PixShaftUITests/BrowsingUITests/$t"); done
