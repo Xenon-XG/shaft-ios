@@ -13,17 +13,16 @@ struct AccountsView: View {
 
   var body: some View {
     List {
-      if !session.accounts.isEmpty {
-        Section("Pixiv 账号") {
-          ForEach(session.accounts, id: \.id) { account in
-            accountRow(account)
-              .swipeActions(allowsFullSwipe: false) {
-                Button("移除", systemImage: "trash", role: .destructive) { deleting = account }
-              }
-          }
+      Section("浏览身份") {
+        guestRow
+        ForEach(session.accounts, id: \.id) { account in
+          accountRow(account)
+            .swipeActions(allowsFullSwipe: false) {
+              Button("移除", systemImage: "trash", role: .destructive) { deleting = account }
+            }
         }
-        .disabled(session.signingIn)
       }
+      .disabled(session.signingIn)
       Section {
         if session.signingIn {
           ProgressView("正在登录…")
@@ -52,9 +51,6 @@ struct AccountsView: View {
       if session.canSignIn {
         Section {
           configurationLink
-          if session.user != nil {
-            Button("切换为访客", systemImage: "person.crop.circle.dashed") { session.switchAccount(to: nil) }
-          }
         }
         .disabled(session.signingIn)
       } else {
@@ -119,6 +115,35 @@ struct AccountsView: View {
       Label(session.canSignIn ? "Pixiv 登录配置" : "设置 Pixiv 登录配置", systemImage: "key")
     }
     .accessibilityIdentifier("accounts.configuration")
+  }
+
+  private var guestRow: some View {
+    let current = session.user == nil
+    return Button {
+      if !current { session.switchAccount(to: nil) }
+    } label: {
+      HStack(spacing: 12) {
+        Image(systemName: "person.crop.circle.dashed")
+          .font(.title2).foregroundStyle(.tint)
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 4) {
+          Text("访客").foregroundStyle(.primary)
+          Text("无需登录，浏览公开作品").font(.footnote).foregroundStyle(ShaftTheme.muted)
+        }
+        Spacer(minLength: 0)
+        if current {
+          Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+            .accessibilityHidden(true)
+        }
+      }
+      .frame(minHeight: 48)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("访客")
+    .accessibilityValue(current ? "当前浏览身份" : "无需登录")
+    .accessibilityAddTraits(current ? .isSelected : [])
+    .accessibilityIdentifier("accounts.guest")
   }
 
   private func accountRow(_ account: PixivTokens.User) -> some View {

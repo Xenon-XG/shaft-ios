@@ -136,6 +136,21 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testGuestIsTheDefaultAccountRow() {
+    let app = launch()
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["library.account"].tap()
+    let guest = app.buttons["accounts.guest"]
+    XCTAssertTrue(guest.waitForExistence(timeout: 8))
+    XCTAssertEqual(guest.label, "访客")
+    XCTAssertEqual(guest.value as? String, "当前浏览身份")
+    XCTAssertFalse(app.buttons["切换为访客"].exists)
+    guest.tap()
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    XCTAssertEqual(guest.value as? String, "当前浏览身份")
+  }
+
+  @MainActor
   func testSettingsExposeMigrationAndOptInRankingTab() {
     let app = launch()
     let tab = app.buttons["extendedTab.restricted"]
