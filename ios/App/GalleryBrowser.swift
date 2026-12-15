@@ -151,6 +151,8 @@ struct ArtworkGrid: View {
   @State private var slideshow: ArtworkSlideshow.Playlist?
   @State private var batch: BatchWorkList?
   @State private var choosingLayout = false
+  @State private var relatedArtwork: Artwork?
+  @State private var showBookmarkLogin = false
   private let spacing = 8.0
 
   var body: some View {
@@ -168,6 +170,12 @@ struct ArtworkGrid: View {
       NavigationStack { BatchWorkSelectionView(list: list, managesReadLater: managesReadLater) }
     }
     .sheet(isPresented: $choosingLayout) { GalleryOptionsSheet() }
+    .sheet(item: $relatedArtwork) { artwork in
+      AppNavigation(allowsSplitView: false) { GalleryRelatedWorks(artwork: artwork) }
+    }
+    .sheet(isPresented: $showBookmarkLogin) {
+      AppNavigation(allowsSplitView: false) { AccountsView() }
+    }
   }
 
   @ViewBuilder
@@ -245,6 +253,145 @@ struct ArtworkGrid: View {
       ShareLink(item: artwork.pixivURL)
     }
     .accessibilityIdentifier("artwork-\(artwork.id)")
+    .overlay(alignment: .top) {
+      Color.clear
+        .aspectRatio(ratio, contentMode: .fit)
+        .allowsHitTesting(false)
+        .overlay(alignment: .bottomTrailing) {
+          GalleryCardActions(
+            artwork: artwork, showRelated: { relatedArtwork = artwork },
+            signIn: { showBookmarkLogin = true }
+          )
+          .padding(4)
+        }
+    }
+  }
+}
+
+private struct GalleryCardActions: View {
+  @Environment(SessionStore.self) private var session
+  @State private var localBookmark: Bool?
+  @State private var busy = false
+  @State private var error: String?
+  let artwork: Artwork
+  let showRelated: () -> Void
+  let signIn: () -> Void
+
+  var body: some View {
+    let change = session.pendingChange(.artworkBookmark, targetID: artwork.id)
+    let bookmarked = session.user != nil && (change?.enabled ?? localBookmark ?? artwork.isBookmarked)
+    HStack(spacing: 0) {
+      Button(action: showRelated) {
+        buttonIcon("sparkles.rectangle.stack")
+      }
+      .accessibilityLabel("找相似作品")
+      .accessibilityIdentifier("artwork.related.\(artwork.id)")
+      Button {
+        if session.user == nil { signIn() }
+        else { toggleBookmark(to: !bookmarked) }
+      } label: {
+        buttonIcon(bookmarked ? "heart.fill" : "heart",
+                   color: bookmarked ? Color(red: 1, green: 0.46, blue: 0.57) : .white)
+        .overlay(alignment: .topTrailing) {
+          if change != nil {
+            Image(systemName: change?.failure == nil ? "clock.fill" : "exclamationmark.circle.fill")
+              .font(.system(size: 9, weight: .bold)).foregroundStyle(.white).padding(5)
+          }
+        }
+      }
+      .disabled(busy)
+      .accessibilityLabel(session.user == nil ? "登录后收藏" : bookmarked ? "取消 Pixiv 收藏" : "收藏到 Pixiv")
+      .accessibilityValue(change?.failure != nil ? "同步失败" : change != nil ? "待同步" : "")
+      .accessibilityAddTraits(bookmarked ? .isSelected : [])
+      .accessibilityIdentifier("artwork.quickBookmark.\(artwork.id)")
+    }
+    .buttonStyle(.plain)
+    .background(.black.opacity(0.72), in: Capsule())
+    .onChange(of: session.revision) { _, _ in localBookmark = nil; busy = false; error = nil }
+    .alert("收藏未保存", isPresented: Binding(
+      get: { error != nil }, set: { if !$0 { error = nil } }
+    )) {
+      Button("好", role: .cancel) {}
+    } message: { Text(error ?? "") }
+  }
+
+  private func buttonIcon(_ symbol: String, color: Color = .white) -> some View {
+    Image(systemName: symbol)
+      .font(.system(size: 15, weight: .semibold))
+      .foregroundStyle(color)
+      .frame(width: 44, height: 44)
+      .contentShape(Rectangle())
+  }
+
+  private func toggleBookmark(to enabled: Bool) {
+    let revision = session.revision
+    busy = true
+    Task { @MainActor in
+      defer { if session.revision == revision { busy = false } }
+      do {
+        try await session.setBookmark(enabled, artworkID: artwork.id)
+        if session.revision == revision { localBookmark = enabled }
+      } catch {
+        if session.revision == revision { self.error = error.localizedDescription }
+      }
+    }
+  }
+}
+
+private struct GalleryRelatedWorks: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(SessionStore.self) private var session
+  let artwork: Artwork
+  @State private var selectedTag: String?
+
+  private var tags: [String] {
+    var seen = Set<String>()
+    return Array(artwork.tags.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(8))
+  }
+  private var activeTag: String? { selectedTag ?? (session.user == nil ? tags.first : nil) }
+  private var feed: ArtworkFeed? {
+    if let activeTag {
+      var options = SearchOptions()
+      options.match = .exactTag
+      return .search(activeTag, options: options)
+    }
+    return session.user == nil ? nil : .related(artwork.id)
+  }
+
+  var body: some View {
+    Group {
+      if let feed {
+        ArtworkFeedView(feed: feed, emptyMessage: "暂时没有相似作品。") { tagStrip }
+      } else {
+        ContentUnavailableView("没有可用的关联标签", systemImage: "sparkles.rectangle.stack")
+      }
+    }
+    .navigationTitle("找相似")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+    }
+  }
+
+  private var tagStrip: some View {
+    ScrollView(.horizontal) {
+      HStack(spacing: 8) {
+        if session.user != nil {
+          tagButton("相关作品", selected: activeTag == nil) { selectedTag = nil }
+        }
+        ForEach(tags, id: \.self) { tag in
+          tagButton(tag, selected: activeTag == tag) { selectedTag = tag }
+        }
+      }
+    }
+    .scrollIndicators(.hidden)
+  }
+
+  private func tagButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) { Text(title).lineLimit(1).frame(minHeight: 44) }
+      .buttonStyle(.bordered)
+      .tint(selected ? Color.accentColor : .gray)
+      .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 

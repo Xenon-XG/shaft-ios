@@ -45,6 +45,24 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testGalleryCardHasIndependentBookmarkAndRelatedActions() throws {
+    let app = launch()
+    let related = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "artwork.related."))
+      .firstMatch
+    guard related.waitForExistence(timeout: 18) else {
+      throw XCTSkip("The public artwork feed is not available in this environment.")
+    }
+    let id = related.identifier.replacingOccurrences(of: "artwork.related.", with: "")
+    let heart = app.buttons["artwork.quickBookmark.\(id)"]
+    XCTAssertTrue(related.isHittable)
+    XCTAssertTrue(heart.isHittable)
+    XCTAssertEqual(heart.label, "登录后收藏")
+    XCTAssertFalse(related.frame.intersects(heart.frame))
+    heart.tap()
+    XCTAssertTrue(app.navigationBars["登录 Pixiv"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
   func testSearchLibraryAndDownloads() throws {
     let app = launch()
     app.tabBars.buttons["搜索"].tap()
