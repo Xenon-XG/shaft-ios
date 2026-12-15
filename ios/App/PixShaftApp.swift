@@ -286,7 +286,7 @@ extension EnvironmentValues {
   }
 }
 
-private struct AppNavigation<Content: View>: View {
+struct AppNavigation<Content: View>: View {
   @Environment(AppPreferences.self) private var preferences
   var allowsSplitView = true
   var resetID: UUID? = nil
@@ -295,6 +295,12 @@ private struct AppNavigation<Content: View>: View {
   @State private var detailPath = NavigationPath()
   @State private var selected: SplitWork?
   @State private var columns = NavigationSplitViewVisibility.all
+
+  init(allowsSplitView: Bool = true, resetID: UUID? = nil, @ViewBuilder content: @escaping () -> Content) {
+    self.allowsSplitView = allowsSplitView
+    self.resetID = resetID
+    self.content = content
+  }
 
   var body: some View {
     GeometryReader { geometry in
