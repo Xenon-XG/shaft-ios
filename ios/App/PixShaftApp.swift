@@ -17,7 +17,7 @@ struct PixShaftApp: App {
   @State private var plaza = PlazaConnection()
   @State private var selectedTab = AppTab.discover
   @State private var discoveryRoot = UUID()
-  @State private var showsRankings = false
+  @State private var discoveryPath = NavigationPath()
   @State private var link: PixivWorkLink?
   @State private var externalLinks = ExternalLinkInbox.shared
 
@@ -32,10 +32,9 @@ struct PixShaftApp: App {
           AppLockScreen()
         } else {
           TabView(selection: $selectedTab) {
-            AppNavigation(resetID: discoveryRoot) {
-              DiscoverView { showsRankings = true }
-                .navigationDestination(isPresented: $showsRankings) { RankingsView() }
-                .toolbar(discoverPureBrowsing && !showsRankings ? .hidden : .automatic, for: .tabBar)
+            AppNavigation(resetID: discoveryRoot, path: $discoveryPath) {
+              DiscoverView { discoveryPath.append(DiscoveryPage.rankings) }
+                .toolbar(discoverPureBrowsing && discoveryPath.isEmpty ? .hidden : .automatic, for: .tabBar)
             }
             .tag(AppTab.discover)
             .tabItem { Label("首页", systemImage: "square.grid.2x2") }
@@ -76,17 +75,16 @@ struct PixShaftApp: App {
             } else if let source = WidgetArtworkSource(browseURL: url) {
               ExternalLinkInbox.log.notice("Open public widget feed \(source.rawValue, privacy: .public)")
               link = nil
+              discoverPureBrowsing = false
+              var path = NavigationPath()
               switch source {
               case .rankings:
-                discoverPureBrowsing = false
-                discoveryRoot = UUID()
-                selectedTab = .discover
-                showsRankings = true
+                path.append(DiscoveryPage.rankings)
               case .recommendations:
-                showsRankings = false
                 discoveryRoot = UUID()
-                selectedTab = .discover
               }
+              discoveryPath = path
+              selectedTab = .discover
             }
           }
         }
@@ -264,6 +262,7 @@ final class ExternalLinkSceneDelegate: NSObject, UIWindowSceneDelegate {
 }
 
 private enum AppTab: Hashable { case discover, search, novels, restricted, library }
+private enum DiscoveryPage: Hashable { case rankings }
 
 enum ArtworkRoute: Hashable {
   case artwork(Artwork)
@@ -290,15 +289,18 @@ struct AppNavigation<Content: View>: View {
   @Environment(AppPreferences.self) private var preferences
   var allowsSplitView = true
   var resetID: UUID? = nil
+  private let externalPath: Binding<NavigationPath>?
   @ViewBuilder let content: () -> Content
   @State private var sidebarPath = NavigationPath()
   @State private var detailPath = NavigationPath()
   @State private var selected: SplitWork?
   @State private var columns = NavigationSplitViewVisibility.all
 
-  init(allowsSplitView: Bool = true, resetID: UUID? = nil, @ViewBuilder content: @escaping () -> Content) {
+  init(allowsSplitView: Bool = true, resetID: UUID? = nil, path: Binding<NavigationPath>? = nil,
+       @ViewBuilder content: @escaping () -> Content) {
     self.allowsSplitView = allowsSplitView
     self.resetID = resetID
+    self.externalPath = path
     self.content = content
   }
 
@@ -321,7 +323,7 @@ struct AppNavigation<Content: View>: View {
   }
 
   private var sidebar: some View {
-    NavigationStack(path: $sidebarPath) {
+    NavigationStack(path: externalPath ?? $sidebarPath) {
       content().id(resetID).modifier(PixShaftDestinations())
     }
   }
@@ -361,6 +363,11 @@ struct AppNavigation<Content: View>: View {
 private struct PixShaftDestinations: ViewModifier {
   func body(content: Content) -> some View {
     content
+      .navigationDestination(for: DiscoveryPage.self) { page in
+        switch page {
+        case .rankings: RankingsView()
+        }
+      }
       .navigationDestination(for: ArtworkRoute.self) { route in
         switch route {
         case .artwork(let artwork): ArtworkDetailView(id: artwork.id, initial: artwork)
