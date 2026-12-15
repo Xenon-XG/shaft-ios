@@ -68,12 +68,7 @@ final class BrowsingUITests: XCTestCase {
     let resultFilters = app.buttons["search.filters"]
     XCTAssertTrue(resultFilters.waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["search.quickSort"].exists)
-    let term = app.buttons["search.term.seascape"]
-    XCTAssertTrue(term.waitForExistence(timeout: 10))
-    term.tap()
-    let editor = app.alerts["编辑搜索词"]
-    XCTAssertTrue(editor.waitForExistence(timeout: 8))
-    editor.buttons["取消"].tap()
+    XCTAssertEqual(app.searchFields.firstMatch.value as? String, "seascape")
     XCTAssertTrue(app.buttons["search.pinQuery"].exists)
     app.buttons["search.artists"].tap()
     XCTAssertTrue(app.navigationBars["搜索画师"].waitForExistence(timeout: 8))
@@ -164,20 +159,18 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
-  func testRemoveActiveSearchWordDoesNotAskForConfirmation() {
+  func testMultiWordSearchStaysInOneEditableField() {
     let app = launch()
     app.tabBars.buttons["搜索"].tap()
     let field = app.searchFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 8))
     field.tap()
     field.typeText("coast clouds\n")
-    let remove = app.buttons["search.removeTerm.clouds"]
-    XCTAssertTrue(remove.waitForExistence(timeout: 10))
-    remove.tap()
-    XCTAssertTrue(app.buttons["search.term.coast"].waitForExistence(timeout: 8))
-    XCTAssertFalse(app.buttons["search.term.clouds"].exists)
+    XCTAssertTrue(app.buttons["search.pinQuery"].waitForExistence(timeout: 10))
+    XCTAssertEqual(app.searchFields.firstMatch.value as? String, "coast clouds")
+    XCTAssertFalse(app.buttons["search.term.coast"].exists)
+    XCTAssertFalse(app.buttons["search.removeTerm.clouds"].exists)
     XCTAssertFalse(app.alerts.firstMatch.exists)
-    XCTAssertFalse(app.sheets.firstMatch.exists)
   }
 
   @MainActor

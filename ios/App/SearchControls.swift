@@ -1,85 +1,26 @@
 import PixShaftCore
 import SwiftUI
-import UIKit
-
-struct SearchTermsBar: View {
+struct SearchPinButton: View {
   @Environment(SearchLibrary.self) private var history
   let keyword: String
   let scope: SearchScope
-  let changeQuery: (String) -> Void
-  @State private var editing: Int?
-  @State private var draft = ""
 
   var body: some View {
     let terms = SearchTerms(keyword)
     let entries = history.entries(in: scope)
     let pinned = entries.first { $0.pinned && terms.matches($0.text) }
     let current = pinned ?? entries.first { $0.text == keyword }
-    HStack(spacing: 6) {
-      ScrollView(.horizontal) {
-        HStack(spacing: 8) {
-          ForEach(terms.words.indices, id: \.self) { index in
-            let word = terms.words[index]
-            HStack(spacing: 0) {
-              Button {
-                edit(word, index: index)
-              } label: {
-                Text(word)
-                  .lineLimit(1).frame(maxWidth: 224, minHeight: 44)
-                  .padding(.leading, 14)
-              }
-              .accessibilityLabel("编辑搜索词 \(word)")
-              .accessibilityIdentifier("search.term.\(word)")
-              Button {
-                changeQuery(terms.replacingWord(at: index, with: ""))
-              } label: {
-                Image(systemName: "xmark").font(.caption.bold()).frame(width: 44, height: 44)
-              }
-              .accessibilityLabel("移除搜索词 \(word)")
-              .accessibilityIdentifier("search.removeTerm.\(word)")
-            }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.tint)
-            .background(ShaftTheme.placeholder, in: Capsule())
-            .contextMenu {
-              Button("编辑搜索词", systemImage: "pencil") { edit(word, index: index) }
-              Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = word }
-              Button("移除搜索词", systemImage: "minus.circle") {
-                changeQuery(terms.replacingWord(at: index, with: ""))
-              }
-            }
-          }
-        }
-      }
-      .scrollIndicators(.hidden)
-      Button {
-        if let current { history.togglePin(current, in: scope) }
-      } label: {
-        Image(systemName: pinned == nil ? "pin" : "pin.fill")
-          .frame(width: 44, height: 44)
-      }
-      .disabled(current == nil)
-      .accessibilityLabel(pinned == nil ? "固定搜索" : "取消固定搜索")
-      .accessibilityAddTraits(pinned == nil ? [] : .isSelected)
-      .accessibilityIdentifier("search.pinQuery")
+    Button {
+      if let current { history.togglePin(current, in: scope) }
+    } label: {
+      Label(pinned == nil ? "收藏此搜索" : "取消收藏此搜索",
+            systemImage: pinned == nil ? "pin" : "pin.fill")
+        .labelStyle(.iconOnly)
+        .frame(width: 44, height: 44)
     }
-    .alert(
-      "编辑搜索词",
-      isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
-      presenting: editing
-    ) { index in
-      TextField("搜索词", text: $draft)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-      Button("取消", role: .cancel) {}
-      Button("搜索") { changeQuery(terms.replacingWord(at: index, with: draft)) }
-        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    }
-  }
-
-  private func edit(_ word: String, index: Int) {
-    draft = word
-    editing = index
+    .disabled(current == nil)
+    .accessibilityAddTraits(pinned == nil ? [] : .isSelected)
+    .accessibilityIdentifier("search.pinQuery")
   }
 }
 
@@ -158,6 +99,9 @@ struct SearchQuickFilters: View {
           .frame(minHeight: 44)
       }
       .accessibilityIdentifier("search.quickSort")
+      if !keyword.isEmpty {
+        SearchPinButton(keyword: keyword, scope: novel ? .novel : .artwork)
+      }
     }
     .font(.subheadline.weight(.medium))
     .frame(maxWidth: .infinity, alignment: .leading)

@@ -238,10 +238,6 @@ struct SearchView: View {
         ArtworkFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的作品。") {
           searchDestinations
           SearchQuickFilters(options: $options, keyword: keyword)
-          SearchTermsBar(keyword: keyword, scope: .artwork) { query in
-            text = query
-            submit(query)
-          }
         }
       }
     }
