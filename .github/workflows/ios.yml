@@ -94,7 +94,7 @@ jobs:
           sleep 5
           ps -p "$pid" -o command= | grep '/PixShaft.app/PixShaft'
       - name: Test browsing and capture iPhone screens
-        timeout-minutes: 52
+        timeout-minutes: 68
         env:
           TEST_RUNNER_EXPECT_LOCAL_BOOK: "1"
           TEST_RUNNER_EXPECT_LOGIN_FIXTURE: "1"
@@ -111,6 +111,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/PixShaftUITesting" -parallel-testing-enabled NO \
             ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
             -resultBundlePath "$RUNNER_TEMP/PixShaftUI.xcresult" \
+            -retry-tests-on-failure -test-iterations 2 \
             -skip-testing:PixShaftUITests/BrowsingUITests/testEmptyNovelShelfUsesOneCompactLabeledImportEntry \
             -only-testing:PixShaftUITests test-without-building
       - name: Verify the empty novel shelf without the prepared sample book

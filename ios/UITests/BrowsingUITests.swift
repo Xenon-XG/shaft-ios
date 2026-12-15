@@ -86,17 +86,23 @@ final class BrowsingUITests: XCTestCase {
   @MainActor
   func testGalleryCardHasIndependentBookmarkAndRelatedActions() throws {
     let app = launch()
-    let related = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "artwork.related."))
-      .firstMatch
-    guard related.waitForExistence(timeout: 18) else {
-      throw XCTSkip("The public artwork feed is not available in this environment.")
-    }
-    let id = related.identifier.replacingOccurrences(of: "artwork.related.", with: "")
-    let heart = app.buttons["artwork.quickBookmark.\(id)"]
+    let mine = app.tabBars.buttons["我的"]
+    XCTAssertTrue(mine.waitForExistence(timeout: 15))
+    mine.tap()
+    let saved = app.buttons["library.savedWorks"]
+    XCTAssertTrue(saved.waitForExistence(timeout: 15))
+    saved.tap()
+    let related = app.buttons["artwork.related.\(offlineArtworkID)"]
+    let heart = app.buttons["artwork.quickBookmark.\(offlineArtworkID)"]
+    XCTAssertTrue(related.waitForExistence(timeout: 15))
     XCTAssertTrue(related.isHittable)
     XCTAssertTrue(heart.isHittable)
     XCTAssertEqual(heart.label, "登录后收藏")
     XCTAssertFalse(related.frame.intersects(heart.frame))
+    related.tap()
+    XCTAssertTrue(app.navigationBars["找相似"].waitForExistence(timeout: 12))
+    app.navigationBars["找相似"].buttons["关闭"].tap()
+    XCTAssertTrue(heart.waitForExistence(timeout: 12))
     heart.tap()
     XCTAssertTrue(app.navigationBars["登录 Pixiv"].waitForExistence(timeout: 8))
   }
@@ -217,16 +223,21 @@ final class BrowsingUITests: XCTestCase {
     let setting = app.switches["settings.restrictedRanking"]
     if !setting.isHittable { app.swipeUp() }
     XCTAssertTrue(setting.waitForExistence(timeout: 8))
-    setting.tap()
-    XCTAssertTrue(tab.waitForExistence(timeout: 8))
+    XCTAssertEqual(setting.value as? String, "0")
+    // SwiftUI exposes the whole form row as a switch, but only the trailing
+    // UISwitch hit zone changes its value on the native iOS 26 test device.
+    setting.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.50)).tap()
+    XCTAssertEqual(setting.value as? String, "1", app.debugDescription)
+    XCTAssertTrue(tab.waitForExistence(timeout: 12), app.debugDescription)
     XCTAssertEqual(app.tabBars.buttons.count, 5)
     tab.tap()
-    XCTAssertTrue(app.navigationBars["R-18 排行"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.navigationBars["R-18 排行"].waitForExistence(timeout: 12))
     XCTAssertTrue(app.staticTexts["请先登录 Pixiv"].exists)
     app.tabBars.buttons["我的"].tap()
-    if !setting.isHittable { app.buttons["library.settings"].tap() }
+    if !setting.exists { app.buttons["library.settings"].tap() }
     if !setting.isHittable { app.swipeUp() }
-    setting.tap()
+    setting.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.50)).tap()
+    XCTAssertEqual(setting.value as? String, "0", app.debugDescription)
     XCTAssertFalse(tab.exists)
   }
 
