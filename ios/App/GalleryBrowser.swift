@@ -139,6 +139,7 @@ private struct GalleryLayoutSample: View {
 
 struct ArtworkGrid: View {
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.galleryPureBrowsing) private var pureBrowsing
   @Environment(\.openWorkInSplitPane) private var openWork
   @Environment(AppPreferences.self) private var preferences
   @Environment(LibraryStore.self) private var library
@@ -180,7 +181,8 @@ struct ArtworkGrid: View {
 
   @ViewBuilder
   private var gallery: some View {
-    let layout: GalleryLayout = typeSize.isAccessibilitySize ? .single : preferences.galleryLayout
+    let layout: GalleryLayout = typeSize.isAccessibilitySize ? .single
+      : pureBrowsing ? .masonry : preferences.galleryLayout
     let downloaded = Set(downloads.downloads.lazy.filter { $0.status == .complete }.map(\.id))
     let count = GalleryLayout.columnCount(width: width, preferred: preferences.galleryColumns)
     let cardWidth = (width - Double(count - 1) * spacing) / Double(count)
@@ -197,7 +199,7 @@ struct ArtworkGrid: View {
     case .masonry:
       let columns = GalleryLayout.masonryColumns(
         ratios: artworks.map(\.galleryRatio), columns: count, cardWidth: cardWidth,
-        captionHeight: captionHeight, spacing: spacing)
+        captionHeight: pureBrowsing ? 0 : captionHeight, spacing: spacing)
       HStack(alignment: .top, spacing: spacing) {
         ForEach(columns.indices, id: \.self) { column in
           LazyVStack(spacing: spacing) {
@@ -225,7 +227,8 @@ struct ArtworkGrid: View {
   }
 
   private func card(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>) -> some View {
-    let label = ArtworkCard(artwork: artwork, ratio: ratio, square: square, downloaded: downloaded.contains(artwork.id))
+    let label = ArtworkCard(artwork: artwork, ratio: ratio, square: square,
+                            downloaded: downloaded.contains(artwork.id), showsCaption: !pureBrowsing)
     return Group {
       if let openWork {
         Button { openWork(.artwork(artwork)) } label: { label }
@@ -235,6 +238,11 @@ struct ArtworkGrid: View {
     }
     .buttonStyle(.plain)
     .contextMenu {
+      if pureBrowsing {
+        Button { relatedArtwork = artwork } label: {
+          Label("找相似作品", systemImage: "sparkles.rectangle.stack")
+        }
+      }
       Button { library.toggle(artwork) } label: {
         Label(library.contains(artwork.id) ? "移出稍后再看" : "稍后再看", systemImage: "clock")
       }
@@ -254,16 +262,18 @@ struct ArtworkGrid: View {
     }
     .accessibilityIdentifier("artwork-\(artwork.id)")
     .overlay(alignment: .top) {
-      Color.clear
-        .aspectRatio(ratio, contentMode: .fit)
-        .allowsHitTesting(false)
-        .overlay(alignment: .bottomTrailing) {
-          GalleryCardActions(
-            artwork: artwork, showRelated: { relatedArtwork = artwork },
-            signIn: { showBookmarkLogin = true }
-          )
-          .padding(4)
-        }
+      if !pureBrowsing {
+        Color.clear
+          .aspectRatio(ratio, contentMode: .fit)
+          .allowsHitTesting(false)
+          .overlay(alignment: .bottomTrailing) {
+            GalleryCardActions(
+              artwork: artwork, showRelated: { relatedArtwork = artwork },
+              signIn: { showBookmarkLogin = true }
+            )
+            .padding(4)
+          }
+      }
     }
     .modifier(GalleryArrivalMotion(artworkID: artwork.id))
   }
@@ -402,6 +412,7 @@ private struct ArtworkCard: View {
   let ratio: Double
   let square: Bool
   let downloaded: Bool
+  let showsCaption: Bool
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -415,7 +426,7 @@ private struct ArtworkCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {
-          if artwork.pageCount > 1 || artwork.kind == .animation {
+          if showsCaption && (artwork.pageCount > 1 || artwork.kind == .animation) {
             Label(
               artwork.kind == .animation ? "动图" : String(artwork.pageCount),
               systemImage: artwork.kind == .animation ? "play.fill" : "square.on.square")
@@ -425,19 +436,22 @@ private struct ArtworkCard: View {
           }
         }
         .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(artwork.title).font(.subheadline.weight(.semibold))
-          .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-        if !artwork.creator.isEmpty {
-          Text(artwork.creator).font(.caption).foregroundStyle(ShaftTheme.muted).lineLimit(1)
+      if showsCaption {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(artwork.title).font(.subheadline.weight(.semibold))
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+          if !artwork.creator.isEmpty {
+            Text(artwork.creator).font(.caption).foregroundStyle(ShaftTheme.muted).lineLimit(1)
+          }
         }
+        .padding(.horizontal, 2)
+        .padding(.bottom, 6)
       }
-      .padding(.horizontal, 2)
-      .padding(.bottom, 6)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
+    .accessibilityLabel(artwork.title)
     .accessibilityValue(artwork.pageCount > 1 ? "\(artwork.pageCount) 页" : "")
   }
 }

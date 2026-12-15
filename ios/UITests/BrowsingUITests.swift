@@ -190,8 +190,9 @@ final class BrowsingUITests: XCTestCase {
   @MainActor
   func testSettingsExposeMigrationAndOptInRankingTab() {
     let app = launch()
-    let tab = app.buttons["extendedTab.restricted"]
+    let tab = app.tabBars.buttons["R-18"]
     XCTAssertFalse(tab.exists)
+    XCTAssertEqual(app.tabBars.buttons.count, 4)
     app.tabBars.buttons["我的"].tap()
     app.buttons["library.settings"].tap()
     XCTAssertTrue(app.buttons["migration.open"].waitForExistence(timeout: 8))
@@ -200,10 +201,11 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(setting.waitForExistence(timeout: 8))
     setting.tap()
     XCTAssertTrue(tab.waitForExistence(timeout: 8))
+    XCTAssertEqual(app.tabBars.buttons.count, 5)
     tab.tap()
     XCTAssertTrue(app.navigationBars["R-18 排行"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["请先登录 Pixiv"].exists)
-    app.buttons["extendedTab.library"].tap()
+    app.tabBars.buttons["我的"].tap()
     if !setting.isHittable { app.buttons["library.settings"].tap() }
     if !setting.isHittable { app.swipeUp() }
     setting.tap()

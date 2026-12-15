@@ -9,9 +9,6 @@ struct PixShaftApp: App {
   @UIApplicationDelegateAdaptor(WebDAVBackgroundDelegate.self) private var delegate
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.colorScheme) private var systemScheme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-  @Namespace private var tabSelection
   @AppStorage("discoverPureBrowsing.v1") private var discoverPureBrowsing = false
   @State private var session = SessionStore()
   @State private var novelLibrary = NovelLibraryStore()
@@ -19,9 +16,8 @@ struct PixShaftApp: App {
   @State private var downloads = DownloadStore()
   @State private var plaza = PlazaConnection()
   @State private var selectedTab = AppTab.discover
-  @State private var lastStandardTab = AppTab.discover
   @State private var discoveryRoot = UUID()
-  @State private var rankingsRoot = UUID()
+  @State private var showsRankings = false
   @State private var link: PixivWorkLink?
   @State private var externalLinks = ExternalLinkInbox.shared
 
@@ -35,46 +31,28 @@ struct PixShaftApp: App {
         if preferences.locked {
           AppLockScreen()
         } else {
-          ZStack {
-            TabView(selection: Binding(
-              get: { selectedTab == .restricted ? lastStandardTab : selectedTab },
-              set: { lastStandardTab = $0; selectedTab = $0 }
-            )) {
-              AppNavigation(resetID: discoveryRoot) {
-                DiscoverView { selectedTab = .rankings }
-                  .toolbar(preferences.showsRestrictedRanking || discoverPureBrowsing ? .hidden : .automatic, for: .tabBar)
-              }
-                .toolbar(preferences.showsRestrictedRanking || discoverPureBrowsing ? .hidden : .automatic, for: .tabBar)
-                .tag(AppTab.discover)
-                .tabItem { Label("首页", systemImage: "square.grid.2x2") }
-              AppNavigation(resetID: rankingsRoot) { RankingsView() }
-                .toolbar(preferences.showsRestrictedRanking ? .hidden : .automatic, for: .tabBar)
-                .tag(AppTab.rankings)
-                .tabItem { Label("排行", systemImage: "chart.bar.xaxis") }
-              AppNavigation { NovelsView() }
-                .toolbar(preferences.showsRestrictedRanking ? .hidden : .automatic, for: .tabBar)
-                .tag(AppTab.novels)
-                .tabItem { Label("小说", systemImage: "book.closed") }
-              AppNavigation { SearchView() }
-                .toolbar(preferences.showsRestrictedRanking ? .hidden : .automatic, for: .tabBar)
-                .tag(AppTab.search)
-                .tabItem { Label("搜索", systemImage: "magnifyingglass") }
-              AppNavigation { LibraryView() }
-                .toolbar(preferences.showsRestrictedRanking ? .hidden : .automatic, for: .tabBar)
-                .tag(AppTab.library)
-                .tabItem { Label("我的", systemImage: "person.crop.circle") }
+          TabView(selection: $selectedTab) {
+            AppNavigation(resetID: discoveryRoot) {
+              DiscoverView { showsRankings = true }
+                .navigationDestination(isPresented: $showsRankings) { RankingsView() }
+                .toolbar(discoverPureBrowsing && !showsRankings ? .hidden : .automatic, for: .tabBar)
             }
-            .opacity(selectedTab == .restricted ? 0 : 1)
-            .accessibilityHidden(selectedTab == .restricted)
-            .allowsHitTesting(selectedTab != .restricted)
-            if preferences.showsRestrictedRanking && selectedTab == .restricted {
+            .tag(AppTab.discover)
+            .tabItem { Label("首页", systemImage: "square.grid.2x2") }
+            AppNavigation { SearchView() }
+              .tag(AppTab.search)
+              .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+            AppNavigation { NovelsView() }
+              .tag(AppTab.novels)
+              .tabItem { Label("小说", systemImage: "book.closed") }
+            if preferences.showsRestrictedRanking {
               AppNavigation { RestrictedRankingView() }
+                .tag(AppTab.restricted)
+                .tabItem { Label("R-18", systemImage: "18.circle") }
             }
-          }
-          .safeAreaInset(edge: .bottom, spacing: 0) {
-            if preferences.showsRestrictedRanking && !(discoverPureBrowsing && selectedTab == .discover) {
-              extendedTabBar
-            }
+            AppNavigation { LibraryView() }
+              .tag(AppTab.library)
+              .tabItem { Label("我的", systemImage: "person.crop.circle") }
           }
           .onChange(of: preferences.showsRestrictedRanking) { _, enabled in
             if !enabled && selectedTab == .restricted { selectedTab = .discover }
@@ -100,9 +78,12 @@ struct PixShaftApp: App {
               link = nil
               switch source {
               case .rankings:
-                rankingsRoot = UUID()
-                selectedTab = .rankings
+                discoverPureBrowsing = false
+                discoveryRoot = UUID()
+                selectedTab = .discover
+                showsRankings = true
               case .recommendations:
+                showsRankings = false
                 discoveryRoot = UUID()
                 selectedTab = .discover
               }
@@ -166,79 +147,6 @@ struct PixShaftApp: App {
     }
   }
 
-  private var extendedTabBar: some View {
-    HStack(spacing: 0) {
-      tabButton(.discover, title: "首页", icon: "square.grid.2x2")
-      tabButton(.rankings, title: "排行", icon: "chart.bar.xaxis")
-      tabButton(.novels, title: "小说", icon: "book.closed")
-      tabButton(.search, title: "搜索", icon: "magnifyingglass")
-      tabButton(.restricted, title: "R-18", icon: "18.circle")
-      tabButton(.library, title: "我的", icon: "person.crop.circle")
-    }
-    .padding(4)
-    .modifier(ExtendedTabSurface(reduceTransparency: reduceTransparency))
-    .padding(.horizontal, 12)
-    .padding(.bottom, 4)
-    .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: selectedTab)
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel("标签栏")
-  }
-
-  private func tabButton(_ tab: AppTab, title: String, icon: String) -> some View {
-    Button {
-      if tab == .restricted { lastStandardTab = selectedTab == .restricted ? lastStandardTab : selectedTab }
-      else { lastStandardTab = tab }
-      selectedTab = tab
-    } label: {
-      VStack(spacing: 3) {
-        Image(systemName: icon).font(.body)
-        Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
-      }
-      .frame(maxWidth: .infinity, minHeight: 48)
-      .background {
-        if selectedTab == tab {
-          Capsule()
-            .fill(Color.accentColor.opacity(reduceTransparency ? 0.22 : 0.16))
-            .matchedGeometryEffect(id: "selected-tab", in: tabSelection)
-            .padding(.horizontal, 1)
-        }
-      }
-      .contentShape(Rectangle())
-      .foregroundStyle(selectedTab == tab ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(title)
-    .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
-    .accessibilityIdentifier("extendedTab.\(tab)")
-  }
-}
-
-private struct ExtendedTabSurface: ViewModifier {
-  let reduceTransparency: Bool
-
-  func body(content: Content) -> some View {
-    if reduceTransparency {
-      content
-        .background(ShaftTheme.surface, in: Capsule())
-        .overlay { Capsule().strokeBorder(ShaftTheme.border) }
-    } else {
-      #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-          content.glassEffect(.regular, in: .capsule)
-        } else {
-          fallback(content)
-        }
-      #else
-        fallback(content)
-      #endif
-    }
-  }
-
-  private func fallback(_ content: Content) -> some View {
-    content
-      .background(.regularMaterial, in: Capsule())
-      .overlay { Capsule().strokeBorder(ShaftTheme.border) }
-  }
 }
 
 private struct RestrictedRankingView: View {
@@ -355,7 +263,7 @@ final class ExternalLinkSceneDelegate: NSObject, UIWindowSceneDelegate {
   }
 }
 
-private enum AppTab: Hashable { case discover, rankings, novels, search, restricted, library }
+private enum AppTab: Hashable { case discover, search, novels, restricted, library }
 
 enum ArtworkRoute: Hashable {
   case artwork(Artwork)

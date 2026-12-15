@@ -24,17 +24,25 @@ struct DiscoverView: View {
 
   var body: some View {
     Group {
-      if pureBrowsing {
+      if pureBrowsing || session.user != nil || section == .recommendations {
         GeometryReader { geometry in
-          ArtworkFeedView(feed: .recommendations, emptyMessage: "暂时没有作品。", immersive: true)
-            .overlay(alignment: .top) {
+          ArtworkFeedView(
+            feed: session.user == nil ? .recommendations : section.feed,
+            emptyMessage: "暂时没有作品。", immersive: pureBrowsing
+          ) {
+            if !pureBrowsing { header }
+          }
+          .overlay(alignment: .top) {
+            if pureBrowsing {
               LinearGradient(colors: [ShaftTheme.background.opacity(0.82), .clear],
                              startPoint: .top, endPoint: .bottom)
                 .frame(height: geometry.safeAreaInsets.top + 10)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
-            .overlay(alignment: .bottomLeading) {
+          }
+          .overlay(alignment: .bottomLeading) {
+            if pureBrowsing {
               Button { pureBrowsing = false } label: {
                 Label("退出纯看图", systemImage: "rectangle.compress.vertical")
                   .labelStyle(.iconOnly)
@@ -45,10 +53,9 @@ struct DiscoverView: View {
               .accessibilityIdentifier("discover.exitPureBrowsing")
               .padding(14)
             }
-          .ignoresSafeArea(.container, edges: .top)
+          }
+          .ignoresSafeArea(.container, edges: pureBrowsing ? .top : [])
         }
-      } else if session.user != nil || section == .recommendations {
-        ArtworkFeedView(feed: section.feed, emptyMessage: "暂时没有作品。") { header }
       } else {
         ScrollView {
           VStack(alignment: .leading, spacing: 16) {
@@ -560,6 +567,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
               }
             }
             content(model.items)
+              .environment(\.galleryPureBrowsing, immersive)
               .environment(\.galleryArrival, GalleryArrival(
                 revision: model.arrivalRevision, ids: model.arrivalIDs.compactMap { $0 as? Int64 }))
           }
@@ -589,7 +597,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
         } action: { showsBackToTop = $0 }
       }
       .overlay(alignment: .bottomTrailing) {
-        if showsBackToTop {
+        if showsBackToTop && !immersive {
           Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { proxy.scrollTo("feed-start", anchor: .top) }
           } label: {
@@ -628,11 +636,20 @@ struct GalleryArrival: Equatable, Sendable {
   var ids: [Int64] = []
 }
 
+private struct GalleryPureBrowsingKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
 private struct GalleryArrivalKey: EnvironmentKey {
   static let defaultValue = GalleryArrival()
 }
 
 extension EnvironmentValues {
+  var galleryPureBrowsing: Bool {
+    get { self[GalleryPureBrowsingKey.self] }
+    set { self[GalleryPureBrowsingKey.self] = newValue }
+  }
+
   var galleryArrival: GalleryArrival {
     get { self[GalleryArrivalKey.self] }
     set { self[GalleryArrivalKey.self] = newValue }
