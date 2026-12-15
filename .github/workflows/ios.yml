@@ -10,11 +10,21 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v6
+      - name: Verify iOS 26 or newer SDK
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iPhone SDK: $sdk"
+          [[ "${sdk%%.*}" -ge 26 ]]
       - name: Test Swift package
         run: swift test --package-path ios -j 3
       - name: Build for iOS simulator
@@ -47,15 +57,20 @@ jobs:
           name: PixShaft-iOS-builds
           path: ${{ runner.temp }}/PixShaftArtifacts/*.zip
           if-no-files-found: error
-      - name: Select iPhone 16 and build the UI tests
+      - name: Select an iOS 26+ iPhone simulator and build the UI tests
         run: |
-          version=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${version//./-}"
-          device=$(xcrun simctl list devices available -j | jq -er --arg runtime "$runtime" '
-            [.devices[$runtime][]? | select(.name == "iPhone 16") | .udid] | first
+          device=$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[]
+              | select(.key | test("SimRuntime[.]iOS-(2[6-9]|[3-9][0-9])-"))
+              | (.key | split("iOS-")[1] | split("-") | map(tonumber)) as $version
+              | .value[]
+              | select(.isAvailable and (.name | startswith("iPhone")))
+              | {udid, name, version: $version}]
+              | sort_by(.version, (.name == "iPhone 17"), (.name == "iPhone 16"))
+              | last.udid
           ')
           echo "PIXSHAFT_SIMULATOR=$device" >> "$GITHUB_ENV"
-          echo "Selected iPhone 16 ($device) on iOS $version"
+          echo "Selected simulator $device"
           xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
             -destination "platform=iOS Simulator,id=$device" \
             -derivedDataPath "$RUNNER_TEMP/PixShaftUITesting" \

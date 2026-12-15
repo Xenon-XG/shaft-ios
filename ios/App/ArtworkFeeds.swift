@@ -3,10 +3,15 @@ import SwiftUI
 
 struct DiscoverView: View {
   @Environment(SessionStore.self) private var session
-  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let openRankings: () -> Void
   @State private var section = DiscoverSection.recommendations
+  @State private var destination: DiscoveryDestination?
   @AppStorage("discoverPureBrowsing.v1") private var pureBrowsing = false
+
+  private enum DiscoveryDestination: Hashable {
+    case trending, following, shaft
+  }
 
   private enum DiscoverSection: String, CaseIterable {
     case recommendations = "推荐"
@@ -24,42 +29,43 @@ struct DiscoverView: View {
 
   var body: some View {
     Group {
-      if pureBrowsing || session.user != nil || section == .recommendations {
+      if session.user != nil || section == .recommendations {
+        // Keep a single feed and scroll container alive as the chrome changes.
+        // No hero/header is inserted above the artwork, even in normal mode.
         GeometryReader { geometry in
-          ArtworkFeedView(
-            feed: session.user == nil ? .recommendations : section.feed,
-            emptyMessage: "暂时没有作品。", immersive: pureBrowsing
-          ) {
-            if !pureBrowsing { header }
-          }
-          .overlay(alignment: .top) {
-            if pureBrowsing {
-              LinearGradient(colors: [ShaftTheme.background.opacity(0.82), .clear],
-                             startPoint: .top, endPoint: .bottom)
-                .frame(height: geometry.safeAreaInsets.top + 10)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-          }
-          .overlay(alignment: .bottomLeading) {
-            if pureBrowsing {
-              Button { pureBrowsing = false } label: {
-                Label("退出纯看图", systemImage: "rectangle.compress.vertical")
-                  .labelStyle(.iconOnly)
-                  .frame(width: 44, height: 44)
+          ArtworkFeedView(feed: section.feed, emptyMessage: "暂时没有作品。", immersive: pureBrowsing)
+            .overlay(alignment: .top) {
+              if pureBrowsing {
+                LinearGradient(colors: [ShaftTheme.background.opacity(0.82), .clear],
+                               startPoint: .top, endPoint: .bottom)
+                  .frame(height: geometry.safeAreaInsets.top + 10)
+                  .allowsHitTesting(false)
+                  .accessibilityHidden(true)
               }
-              .buttonStyle(.plain)
-              .background(.regularMaterial, in: Circle())
-              .accessibilityIdentifier("discover.exitPureBrowsing")
-              .padding(14)
             }
-          }
-          .ignoresSafeArea(.container, edges: pureBrowsing ? .top : [])
+            .overlay(alignment: .bottomLeading) {
+              ZStack {
+                if pureBrowsing {
+                  Button { pureBrowsing = false } label: {
+                    Label("退出纯看图", systemImage: "rectangle.compress.vertical")
+                      .labelStyle(.iconOnly)
+                      .frame(width: 44, height: 44)
+                      .contentShape(Circle())
+                  }
+                  .buttonStyle(.plain)
+                  .modifier(DiscoverExitSurface())
+                  .accessibilityIdentifier("discover.exitPureBrowsing")
+                  .padding(14)
+                  .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
+              }
+              .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: pureBrowsing)
+            }
+            .ignoresSafeArea(.container, edges: pureBrowsing ? .top : [])
         }
       } else {
         ScrollView {
           VStack(alignment: .leading, spacing: 16) {
-            header
             ShaftStatus(title: "登录后浏览最新投稿", icon: "person.crop.circle")
             PixivSignInAction().frame(maxWidth: .infinity)
           }
@@ -70,53 +76,98 @@ struct DiscoverView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(ShaftTheme.background)
-    .navigationTitle("发现")
+    .navigationTitle(section.rawValue)
+    .navigationBarTitleDisplayMode(.inline)
     .toolbar(pureBrowsing ? .hidden : .automatic, for: .navigationBar)
     .toolbar {
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        Button {
-          pureBrowsing = true
-        } label: {
-          Label("纯看图", systemImage: "rectangle.expand.vertical")
-            .labelStyle(.iconOnly)
+      if !pureBrowsing {
+        ToolbarItem(placement: .topBarLeading) { exploreMenu }
+        ToolbarTitleMenu {
+          Picker("发现分类", selection: $section) {
+            ForEach(DiscoverSection.allCases, id: \.self) { source in
+              Text(source.rawValue).tag(source)
+            }
+          }
+          .pickerStyle(.inline)
         }
-        .accessibilityIdentifier("discover.pureBrowsing")
-        GalleryOptionsButton()
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          GalleryOptionsButton()
+          if session.user != nil || section == .recommendations {
+            Button {
+              pureBrowsing = true
+            } label: {
+              Label("纯看图", systemImage: "rectangle.expand.vertical")
+                .labelStyle(.iconOnly)
+            }
+            .accessibilityIdentifier("discover.pureBrowsing")
+          }
+        }
       }
     }
-  }
-
-  private var header: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      RanksCover(open: openRankings)
-      Group {
-        if typeSize.isAccessibilitySize {
-          VStack(spacing: 2) { discoveryLinks }
-        } else {
-          HStack(alignment: .top, spacing: 8) { discoveryLinks }
-        }
+    .navigationDestination(item: $destination) { target in
+      switch target {
+      case .trending: DiscoveryViews()
+      case .following: FollowingWorksView()
+      case .shaft: ShaftDiscoveryView().navigationTitle("Shaft 发现")
       }
-      .buttonStyle(.plain)
-      BrowseSections(title: "发现分类", values: DiscoverSection.allCases, selection: $section) { $0.rawValue }
+    }
+    .onChange(of: session.user?.id) { _, userID in
+      if userID == nil { section = .recommendations }
     }
   }
 
-  @ViewBuilder
-  private var discoveryLinks: some View {
-    NavigationLink { DiscoveryViews() } label: {
-      BrowseShortcutLabel(title: "热门与特辑", symbol: "flame.fill")
+  private var exploreMenu: some View {
+    Menu {
+      Button(action: openRankings) {
+        Label("作品排行榜", systemImage: "chart.bar.xaxis")
+      }
+      .accessibilityIdentifier("discover.rankings")
+      Button { destination = .trending } label: {
+        Label("热门与特辑", systemImage: "flame")
+      }
+      .accessibilityIdentifier("discover.trending")
+      Button { destination = .following } label: {
+        Label("关注动态", systemImage: "person.2")
+      }
+      .accessibilityIdentifier("discover.following")
+      Divider()
+      Button { destination = .shaft } label: {
+        Label("Shaft 发现", systemImage: "safari")
+      }
+      .accessibilityIdentifier("discover.shaft")
+    } label: {
+      Label("探索", systemImage: "safari")
+        .labelStyle(.titleAndIcon)
     }
-    .accessibilityIdentifier("discover.trending")
-    NavigationLink { FollowingWorksView() } label: {
-      BrowseShortcutLabel(title: "关注动态", symbol: "person.2.fill")
-    }
-    .accessibilityIdentifier("discover.following")
-    NavigationLink { ShaftDiscoveryView().navigationTitle("Shaft 发现") } label: {
-      BrowseShortcutLabel(title: "Shaft 发现", symbol: "safari.fill")
-    }
-    .accessibilityIdentifier("discover.shaft")
+    .accessibilityIdentifier("discover.explore")
+    .accessibilityHint("作品排行榜、热门与特辑、关注动态和 Shaft 发现")
   }
+}
 
+// Native toolbars provide their own material. Only the standalone exit control
+// floats on the artwork, so it alone needs an explicit adaptive surface.
+private struct DiscoverExitSurface: ViewModifier {
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  func body(content: Content) -> some View {
+    if reduceTransparency || contrast == .increased {
+      content
+        .background(ShaftTheme.surface, in: Circle())
+        .overlay { Circle().strokeBorder(Color.primary.opacity(0.5), lineWidth: 1) }
+    } else {
+      #if compiler(>=6.2)
+      if #available(iOS 26.0, *) {
+        content.glassEffect(.regular.interactive(!reduceMotion), in: Circle())
+      } else {
+        content.background(.regularMaterial, in: Circle())
+      }
+      #else
+      content.background(.regularMaterial, in: Circle())
+      #endif
+    }
+  }
 }
 
 struct RankingsView: View {

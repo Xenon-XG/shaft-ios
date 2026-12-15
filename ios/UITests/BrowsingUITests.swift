@@ -10,14 +10,25 @@ final class BrowsingUITests: XCTestCase {
   @MainActor
   func testDiscoverRankingsAndRememberedGalleryLayout() {
     let app = launch()
-    let hero = app.buttons["discover.rankings"]
-    XCTAssertTrue(hero.waitForExistence(timeout: 20))
-    XCTAssertTrue(hero.isHittable)
+    let explore = app.buttons["discover.explore"]
+    XCTAssertTrue(explore.waitForExistence(timeout: 20))
+    XCTAssertTrue(explore.isHittable)
+    XCTAssertFalse(app.buttons["discover.rankings"].exists)
+    XCTAssertFalse(app.buttons["discover.trending"].exists)
+    XCTAssertFalse(app.buttons["discover.following"].exists)
+    XCTAssertFalse(app.buttons["discover.shaft"].exists)
     // Give the real guest feed time to appear in the release preview, including on a cold start.
     let firstWork = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "artwork-")).firstMatch
     _ = firstWork.waitForExistence(timeout: 10)
     capture("01-discover", app)
-    app.buttons["discover.trending"].tap()
+    explore.tap()
+    let trending = app.buttons["discover.trending"]
+    XCTAssertTrue(trending.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["discover.rankings"].exists)
+    XCTAssertTrue(app.buttons["discover.following"].exists)
+    XCTAssertTrue(app.buttons["discover.shaft"].exists)
+    capture("01b-explore-menu", app)
+    trending.tap()
     XCTAssertTrue(app.navigationBars["热门与特辑"].waitForExistence(timeout: 8))
     app.navigationBars.buttons.element(boundBy: 0).tap()
     app.buttons["gallery.options"].tap()
@@ -30,7 +41,10 @@ final class BrowsingUITests: XCTestCase {
     app.buttons["gallery.mode.justified"].tap()
     capture("02-gallery-options", app)
     app.buttons["gallery.done"].tap()
-    hero.tap()
+    explore.tap()
+    let ranking = app.buttons["discover.rankings"]
+    XCTAssertTrue(ranking.waitForExistence(timeout: 5))
+    ranking.tap()
     XCTAssertTrue(app.navigationBars["排行榜"].waitForExistence(timeout: 8))
     app.buttons["rankings.date"].tap()
     XCTAssertTrue(app.navigationBars["选择榜单日期"].waitForExistence(timeout: 5))
@@ -54,13 +68,19 @@ final class BrowsingUITests: XCTestCase {
     enter.tap()
     XCTAssertTrue(exit.waitForExistence(timeout: 8))
     XCTAssertTrue(exit.isHittable)
-    XCTAssertFalse(app.navigationBars["发现"].exists)
+    XCTAssertFalse(app.navigationBars["推荐"].isHittable)
+    XCTAssertFalse(app.buttons["discover.explore"].exists)
+    XCTAssertFalse(app.buttons["gallery.options"].exists)
+    XCTAssertFalse(enter.exists)
+    XCTAssertGreaterThanOrEqual(exit.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(exit.frame.height, 44)
     XCTAssertFalse(app.buttons["discover.rankings"].exists)
     XCTAssertFalse(app.tabBars.buttons["首页"].isHittable)
     capture("17-discover-immersive", app)
     exit.tap()
     XCTAssertTrue(enter.waitForExistence(timeout: 8))
     XCTAssertTrue(app.tabBars.buttons["首页"].exists)
+    XCTAssertTrue(app.buttons["discover.explore"].exists)
   }
 
   @MainActor
@@ -569,7 +589,7 @@ final class BrowsingUITests: XCTestCase {
     let app = launch()
     app.terminate()
     try await openWidgetFeed("rankings", in: app, destination: app.navigationBars["排行榜"])
-    try await openWidgetFeed("recommendations", in: app, destination: app.buttons["discover.rankings"])
+    try await openWidgetFeed("recommendations", in: app, destination: app.buttons["discover.explore"])
   }
 
   @MainActor
