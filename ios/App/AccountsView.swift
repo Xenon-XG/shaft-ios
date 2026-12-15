@@ -224,6 +224,17 @@ private struct ShaftMigrationView: View {
     }
   }
 
+  @ViewBuilder
+  private var restoreExplanation: some View {
+    if pendingAccounts.isEmpty {
+      Text("将恢复此页列出的内容。")
+    } else if hasLoginConfiguration {
+      Text("将恢复本页内容，并向 Pixiv 验证待恢复的账号。")
+    } else {
+      Text("先恢复本机数据，待恢复的登录信息将保存在设备钥匙串。添加配置后，可以继续恢复 \(pendingAccounts.count) 个账号。")
+    }
+  }
+
   @Environment(SessionStore.self) private var session
   @Environment(WebDAVAutomaticBackup.self) private var backups
   @State private var choosingFile = false
@@ -348,14 +359,35 @@ private struct ShaftMigrationView: View {
         if !Task.isCancelled { report(error) }
       }
     }
+    .alert("确认恢复？", isPresented: Binding(
+      get: { if case .restore = prompt { return true }; return false },
+      set: { if !$0, case .restore = prompt { prompt = nil } }
+    )) {
+      Button("取消", role: .cancel) {}
+      Button("确认恢复", action: startRestore)
+    } message: {
+      restoreExplanation
+    }
     .confirmationDialog(
       prompt?.title ?? "", isPresented: Binding(
-        get: { prompt != nil }, set: { if !$0 { prompt = nil } }
+        get: {
+          switch prompt {
+          case .configuration, .discard: true
+          case .restore, nil: false
+          }
+        }, set: {
+          if !$0 {
+            switch prompt {
+            case .configuration, .discard: prompt = nil
+            case .restore, nil: break
+            }
+          }
+        }
       ), titleVisibility: .visible, presenting: prompt
     ) { action in
       switch action {
       case .restore:
-        Button("确认恢复", action: startRestore)
+        EmptyView()
       case .configuration:
         Button("选择配置文件") { selectFile(forLogin: true) }
         Button("手动填写配置") { showingManualLogin = true }
@@ -376,13 +408,7 @@ private struct ShaftMigrationView: View {
     } message: { action in
       switch action {
       case .restore:
-        if pendingAccounts.isEmpty {
-          Text("将恢复此页列出的内容。")
-        } else if hasLoginConfiguration {
-          Text("将恢复本页内容，并向 Pixiv 验证待恢复的账号。")
-        } else {
-          Text("先恢复本机数据，待恢复的登录信息将保存在设备钥匙串。添加配置后，可以继续恢复 \(pendingAccounts.count) 个账号。")
-        }
+        restoreExplanation
       case .discard:
         Text("仅从本机钥匙串移除待恢复的登录信息。已恢复的资料和已登录账号会保留。")
       case .configuration:

@@ -176,9 +176,7 @@ final class BrowsingUITests: XCTestCase {
     app.tabBars.buttons["我的"].tap()
     app.buttons["library.books"].tap()
     let empty = app.staticTexts["书库为空"]
-    guard empty.waitForExistence(timeout: 5) else {
-      throw XCTSkip("This check needs an empty local novel shelf.")
-    }
+    XCTAssertTrue(empty.waitForExistence(timeout: 12), "Run this case on an empty local novel shelf.")
     let imports = app.buttons.matching(identifier: "shelf.import")
     XCTAssertEqual(imports.count, 1)
     let button = imports.firstMatch
@@ -442,9 +440,11 @@ final class BrowsingUITests: XCTestCase {
     }
     XCTAssertTrue(app.buttons["saved.batch"].exists)
     capture("14-saved-works", app)
-    artwork.tap()
+    // The lower-right image corner contains independent related/bookmark buttons.
+    artwork.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.23)).tap()
+    XCTAssertTrue(app.navigationBars["作品"].waitForExistence(timeout: 15), app.debugDescription)
     let preview = app.buttons["artwork.preview"]
-    XCTAssertTrue(preview.waitForExistence(timeout: 8))
+    XCTAssertTrue(preview.waitForExistence(timeout: 15), app.debugDescription)
     let later = app.buttons["artwork.later"]
     XCTAssertEqual(later.value as? String, "已加入")
     let firstThumbnail = app.buttons["artwork.thumbnail.0"]

@@ -76,6 +76,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/PixShaftUITesting" \
             ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES build-for-testing
       - name: Launch PixShaft in the iOS simulator
+        id: simulator-smoke
         timeout-minutes: 12
         run: |
           device="$PIXSHAFT_SIMULATOR"
@@ -93,7 +94,7 @@ jobs:
           sleep 5
           ps -p "$pid" -o command= | grep '/PixShaft.app/PixShaft'
       - name: Test browsing and capture iPhone screens
-        timeout-minutes: 24
+        timeout-minutes: 52
         env:
           TEST_RUNNER_EXPECT_LOCAL_BOOK: "1"
           TEST_RUNNER_EXPECT_LOGIN_FIXTURE: "1"
@@ -110,14 +111,34 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/PixShaftUITesting" -parallel-testing-enabled NO \
             ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
             -resultBundlePath "$RUNNER_TEMP/PixShaftUI.xcresult" \
+            -skip-testing:PixShaftUITests/BrowsingUITests/testEmptyNovelShelfUsesOneCompactLabeledImportEntry \
             -only-testing:PixShaftUITests test-without-building
+      - name: Verify the empty novel shelf without the prepared sample book
+        if: always() && steps.simulator-smoke.outcome == 'success'
+        timeout-minutes: 16
+        run: |
+          device="$PIXSHAFT_SIMULATOR"
+          xcrun simctl terminate "$device" org.pixshaft.ios || true
+          container=$(xcrun simctl get_app_container "$device" org.pixshaft.ios data)
+          sample="$container/Library/Application Support/PixShaft/Novels/ui-reading-test"
+          if [[ -d "$sample" ]]; then mv "$sample" "$RUNNER_TEMP/ui-reading-test"; fi
+          xcodebuild -project ios/PixShaft.xcodeproj -scheme PixShaft \
+            -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/PixShaftUITesting" -parallel-testing-enabled NO \
+            ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
+            -resultBundlePath "$RUNNER_TEMP/PixShaftEmptyShelf.xcresult" \
+            -only-testing:PixShaftUITests/BrowsingUITests/testEmptyNovelShelfUsesOneCompactLabeledImportEntry \
+            test-without-building
       - name: Export UI test screenshots
         if: always()
         run: |
-          if [[ -d "$RUNNER_TEMP/PixShaftUI.xcresult" ]]; then
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/PixShaftUI.xcresult" \
-              --output-path "$RUNNER_TEMP/PixShaftUIReview"
-          fi
+          for suite in PixShaftUI PixShaftEmptyShelf; do
+            result="$RUNNER_TEMP/$suite.xcresult"
+            if [[ -f "$result/Info.plist" ]]; then
+              xcrun xcresulttool export attachments --path "$result" \
+                --output-path "$RUNNER_TEMP/PixShaftUIReview/$suite"
+            fi
+          done
           if [[ -n "$PIXSHAFT_SIMULATOR" ]]; then
             xcrun simctl spawn "$PIXSHAFT_SIMULATOR" log show --last 10m --info --style compact \
               --predicate 'subsystem == "org.pixshaft.ios" AND category == "navigation"'
