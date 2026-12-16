@@ -1700,23 +1700,30 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertFalse(field.exists)
     app.buttons["search.editQuery"].tap()
     XCTAssertTrue(field.waitForExistence(timeout: 8))
-    XCTAssertEqual(field.value as? String, "harbor clouds")
-    field.tap()
-    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "harbor clouds".count))
-    field.typeText("new draft")
+    func replace(_ current: String, with next: String) {
+      XCTAssertEqual(field.value as? String, current)
+      // A tap in a focused, horizontally scrolled TextField can put the
+      // insertion point in the middle of the URL. Exercise the public clear
+      // affordance, then type at the one unambiguous position.
+      let clear = app.buttons["search.clearDraft"]
+      XCTAssertTrue(clear.waitForExistence(timeout: 5))
+      clear.tap()
+      XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+      field.tap()
+      field.typeText(next)
+      XCTAssertEqual(field.value as? String, next)
+    }
+    replace("harbor clouds", with: "new draft")
     let recent = app.buttons["search.focusedRecent.harbor clouds"]
     XCTAssertTrue(recent.waitForExistence(timeout: 8))
+    capture("29a-recent-with-draft", app)
     recent.tap()
     XCTAssertTrue(app.buttons["artwork-17"].waitForExistence(timeout: 10))
     XCTAssertFalse(field.exists)
     XCTAssertEqual(committed.label, "harbor clouds")
     XCTAssertFalse(app.buttons["search.focusedRecent.harbor clouds"].exists)
 
-    func replace(_ current: String, with next: String) {
-      field.tap()
-      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
-      field.typeText(next)
-    }
+    capture("29b-search-committed", app)
 
     let disallowed = "https://www.pixiv.net.example.org/en/artworks/17"
     app.buttons["search.editQuery"].tap()
@@ -1734,6 +1741,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["搜索"].exists, "Typing should not navigate")
     let open = app.buttons["search.openPixivLink"]
     XCTAssertTrue(open.waitForExistence(timeout: 8))
+    capture("29c-link-ready", app)
     open.tap()
     XCTAssertTrue(app.navigationBars["作品"].waitForExistence(timeout: 12))
   }
