@@ -58,6 +58,18 @@ public final class ArtworkArrivalQueue {
 
   public func contains(_ id: Int64) -> Bool { pending[id] != nil }
 
+  /// Only newly inserted children enter hidden. Unrelated feed loads retain
+  /// their original placeholders and ordinary tap behaviour.
+  public func awaitsSurface(_ id: Int64) -> Bool { pending[id]?.sourceID != nil }
+
+  /// An unavailable thumbnail has landed in its failure state. Retrying or
+  /// recycling the cell should not resurrect an origin whose time has passed.
+  public func settleUnavailableSurface(_ id: Int64) {
+    guard awaitsSurface(id) else { return }
+    pending.removeValue(forKey: id)
+    order.removeAll { $0 == id }
+  }
+
   /// Called by the decoded image layer when it intersects the viewport.
   /// Reduced motion consumes the ticket too, so toggling it later can't replay.
   public func take(_ id: Int64, visible: Bool, reduceMotion: Bool) -> Cue? {

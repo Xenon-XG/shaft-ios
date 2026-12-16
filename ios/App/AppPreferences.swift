@@ -109,6 +109,9 @@ final class AppPreferences {
   private(set) var lockEnabled: Bool
   private(set) var locked: Bool
   private(set) var authenticating = false
+  #if DEBUG && targetEnvironment(simulator)
+  @ObservationIgnored private var fixtureAttempts = 0
+  #endif
 
   private enum Keys {
     static let appearance = "appAppearance.v1"
@@ -154,6 +157,9 @@ final class AppPreferences {
   }
 
   func lockWhenBackgrounded() {
+    #if DEBUG && targetEnvironment(simulator)
+    GalleryMotionFixture.noteLifecycleBackground()
+    #endif
     if lockEnabled { locked = true }
   }
 
@@ -164,6 +170,17 @@ final class AppPreferences {
 
   private func authenticate(_ reason: String) async throws -> Bool {
     guard !authenticating else { return false }
+    #if DEBUG && targetEnvironment(simulator)
+    if let scenario = GalleryMotionFixture.lifecycleScenario {
+      authenticating = true
+      defer { authenticating = false }
+      fixtureAttempts += 1
+      try await Task.sleep(for: .milliseconds(180))
+      let success = scenario != "lock" || fixtureAttempts > 1
+      GalleryMotionFixture.note(success ? "authOK" : "authCancel", id: Int64(fixtureAttempts))
+      return success
+    }
+    #endif
     let context = LAContext()
     var error: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
@@ -206,6 +223,7 @@ struct AppLockScreen: View {
       }
       .buttonStyle(ShaftPrimaryButton())
       .disabled(preferences.authenticating)
+      .accessibilityIdentifier("appLock.unlock")
     }
     .padding(24)
     .frame(maxWidth: .infinity, maxHeight: .infinity)

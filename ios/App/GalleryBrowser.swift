@@ -1,5 +1,7 @@
+import Observation
 import PixShaftCore
 import SwiftUI
+import UIKit
 
 extension GalleryLayout {
   var title: String {
@@ -138,6 +140,10 @@ private struct GalleryLayoutSample: View {
 }
 
 struct ArtworkGrid: View {
+  @Environment(\.galleryArrivals) private var arrivals
+  @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.colorScheme) private var scheme
+  @Environment(SessionStore.self) private var session
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.galleryPureBrowsing) private var pureBrowsing
   @Environment(\.openWorkInSplitPane) private var openWork
@@ -237,6 +243,10 @@ struct ArtworkGrid: View {
   }
 
   private func card(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>) -> some View {
+    let waiting = arrivals?.awaitsSurface(artwork.id) == true
+    let surface = waiting ? GalleryCardSurface(
+      artwork: artwork, showsCaption: !pureBrowsing, session: session,
+      contrast: contrast, scheme: scheme, typeSize: typeSize) : nil
     let label = ArtworkCard(artwork: artwork, ratio: ratio, square: square,
                             downloaded: downloaded.contains(artwork.id), showsCaption: !pureBrowsing)
     return Group {
@@ -283,6 +293,7 @@ struct ArtworkGrid: View {
           }
       }
     }
+    .modifier(GalleryCardGate(surface))
   }
 }
 
@@ -305,6 +316,167 @@ private struct GalleryTapOrHold<Actions: View>: PrimitiveButtonStyle {
   }
 }
 
+// One piece of artwork, one set of badges and one heart. Both the live
+// controls and the temporary, non-interactive cover use these same views.
+private struct GalleryHeartGlyph: View {
+  let bookmarked: Bool
+  let change: PendingChange?
+  let contrast: ColorSchemeContrast
+  var body: some View {
+    // Only the glyph is painted. The rest of the 44 pt target stays transparent.
+    Image(systemName: bookmarked ? "heart.fill" : "heart")
+      .font(.system(size: contrast == .increased ? 16 : 14,
+                    weight: contrast == .increased ? .bold : .medium))
+      .symbolRenderingMode(.monochrome)
+      .foregroundStyle(bookmarked ? Color(red: 1, green: 0.36, blue: 0.51) : Color.white)
+      .shadow(color: .black.opacity(contrast == .increased ? 1 : 0.76), radius: 0.8)
+      .shadow(color: .black.opacity(0.35), radius: 1.8, y: 0.5)
+      .frame(width: 18, height: 18)
+      .overlay(alignment: .topTrailing) {
+        if let change {
+          Image(systemName: change.failure == nil ? "clock.fill" : "exclamationmark.circle.fill")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.white)
+            .background(.black.opacity(0.65), in: Circle())
+            .offset(x: 5, y: -5)
+            .accessibilityHidden(true)
+        }
+      }
+      .padding([.trailing, .bottom], 8)
+      .frame(width: 44, height: 44, alignment: .bottomTrailing)
+      .contentShape(Rectangle())
+  }
+}
+
+private struct GalleryCoverDecoration: ViewModifier {
+  let artwork: Artwork
+  let isNew: Bool
+  let showsCaption: Bool
+  func body(content: Content) -> some View {
+    content
+      .clipShape(RoundedRectangle(cornerRadius: 12))
+      .overlay(alignment: .topLeading) {
+        if showsCaption && isNew {
+          Text("NEW").font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 4).padding(.vertical, 2)
+            .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 4))
+            .padding(6).allowsHitTesting(false)
+        }
+      }
+      .overlay(alignment: .topTrailing) {
+        if showsCaption && (artwork.pageCount > 1 || artwork.kind == .animation) {
+          Label(
+            artwork.kind == .animation ? "动图" : String(artwork.pageCount),
+            systemImage: artwork.kind == .animation ? "play.fill" : "square.on.square")
+            .font(.caption2.bold()).foregroundStyle(.white)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .background(.black.opacity(0.72), in: Capsule()).padding(6)
+        }
+      }
+  }
+}
+
+/// The ledger owns *eligibility*. This separate per-cell gate stays closed
+/// after the cue is consumed, throughout its delay and flight. Until landing,
+/// the normal card contributes geometry, but no background, text, hit area or
+/// accessibility action. The gate never owns a decoded bitmap.
+@MainActor @Observable
+final class GalleryCardSurface {
+  let artwork: Artwork
+  let showsCaption: Bool
+  private let glyph: GalleryHeartGlyph
+  private let scheme: ColorScheme
+  private let typeSize: DynamicTypeSize
+  private(set) var waiting = true
+  private(set) var captionVisible = false
+
+  init(artwork: Artwork, showsCaption: Bool, session: SessionStore,
+       contrast: ColorSchemeContrast, scheme: ColorScheme, typeSize: DynamicTypeSize) {
+    self.artwork = artwork
+    self.showsCaption = showsCaption
+    self.scheme = scheme
+    self.typeSize = typeSize
+    let change = session.pendingChange(.artworkBookmark, targetID: artwork.id)
+    let checked = session.user != nil
+      && (change?.enabled ?? session.committedHeart(for: artwork.id) ?? artwork.isBookmarked)
+    glyph = GalleryHeartGlyph(bookmarked: checked, change: change, contrast: contrast)
+  }
+
+  // Render only a live, visible, newly decoded cover. No app screenshots,
+  // off-screen fetches, opaque rectangle, shadow or duplicate control tree.
+  func cover(_ image: UIImage, size: CGSize, scale: CGFloat) -> CGImage? {
+    guard waiting, size.width > 0, size.height > 0 else { return nil }
+    let surface = Image(uiImage: image)
+      .resizable().scaledToFill()
+      .frame(width: size.width, height: size.height)
+      .clipped()
+      .background(ShaftTheme.placeholder)
+      .modifier(GalleryCoverDecoration(artwork: artwork, isNew: true, showsCaption: showsCaption))
+      .overlay(alignment: .bottomTrailing) {
+        if showsCaption { glyph }
+      }
+      .environment(\.colorScheme, scheme)
+      .environment(\.dynamicTypeSize, typeSize)
+    let renderer = ImageRenderer(content: surface)
+    renderer.proposedSize = ProposedViewSize(size)
+    renderer.isOpaque = false
+    renderer.scale = min(scale, 1280 / max(size.width, size.height))
+    return renderer.cgImage
+  }
+
+  func settle(animateCaption: Bool = false) {
+    guard waiting else { return }
+    waiting = false
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.bookmark {
+      GalleryMotionFixture.note("landed", id: artwork.id, x: animateCaption ? 1 : 0)
+    }
+    #endif
+    guard animateCaption && showsCaption else {
+      captionVisible = true
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      withAnimation(.easeOut(duration: 0.14)) { self?.captionVisible = true }
+    }
+  }
+
+  // UIKit can resolve a warm image during SwiftUI's layout pass.
+  func settleAfterLayout() {
+    guard waiting else { return }
+    DispatchQueue.main.async { [weak self] in self?.settle() }
+  }
+}
+
+private struct GalleryCardSurfaceKey: EnvironmentKey {
+  static let defaultValue: GalleryCardSurface? = nil
+}
+
+extension EnvironmentValues {
+  var galleryCardSurface: GalleryCardSurface? {
+    get { self[GalleryCardSurfaceKey.self] }
+    set { self[GalleryCardSurfaceKey.self] = newValue }
+  }
+}
+
+private struct GalleryCardGate: ViewModifier {
+  @State private var surface: GalleryCardSurface?
+
+  init(_ initial: GalleryCardSurface?) {
+    _surface = State(initialValue: initial)
+  }
+
+  func body(content: Content) -> some View {
+    let pending = surface?.waiting == true
+    content
+      .environment(\.galleryCardSurface, surface)
+      .opacity(pending ? 0 : 1)
+      .allowsHitTesting(!pending)
+      .accessibilityHidden(pending)
+  }
+}
+
 private struct GalleryQuickBookmark: View {
   @Environment(\.galleryBookmarkConfirmation) private var afterConfirmation
   @Environment(\.colorSchemeContrast) private var contrast
@@ -321,28 +493,7 @@ private struct GalleryQuickBookmark: View {
       if session.user == nil { signIn() }
       else { toggleBookmark(to: !bookmarked) }
     } label: {
-      // Only the glyph is painted. The rest of the 44 pt target stays transparent.
-      Image(systemName: bookmarked ? "heart.fill" : "heart")
-        .font(.system(size: contrast == .increased ? 16 : 14,
-                      weight: contrast == .increased ? .bold : .medium))
-        .symbolRenderingMode(.monochrome)
-        .foregroundStyle(bookmarked ? Color(red: 1, green: 0.36, blue: 0.51) : Color.white)
-        .shadow(color: .black.opacity(contrast == .increased ? 1 : 0.76), radius: 0.8)
-        .shadow(color: .black.opacity(0.35), radius: 1.8, y: 0.5)
-        .frame(width: 18, height: 18)
-        .overlay(alignment: .topTrailing) {
-          if let change {
-            Image(systemName: change.failure == nil ? "clock.fill" : "exclamationmark.circle.fill")
-              .font(.system(size: 9, weight: .semibold))
-              .foregroundStyle(.white)
-              .background(.black.opacity(0.65), in: Circle())
-              .offset(x: 5, y: -5)
-              .accessibilityHidden(true)
-          }
-        }
-        .padding([.trailing, .bottom], 8)
-        .frame(width: 44, height: 44, alignment: .bottomTrailing)
-        .contentShape(Rectangle())
+      GalleryHeartGlyph(bookmarked: bookmarked, change: change, contrast: contrast)
     }
     .buttonStyle(.plain)
     .disabled(busy)
@@ -435,6 +586,7 @@ private struct GalleryRelatedWorks: View {
 }
 
 private struct ArtworkCard: View {
+  @Environment(\.galleryCardSurface) private var surface
   @Environment(\.relatedArtworkIDs) private var relatedIDs
   @Environment(\.dynamicTypeSize) private var typeSize
   let artwork: Artwork
@@ -454,26 +606,8 @@ private struct ArtworkCard: View {
             cacheThumbnail: true, downloadedCoverID: downloaded ? artwork.id : nil,
             galleryArtworkID: artwork.id)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(alignment: .topLeading) {
-          if showsCaption && relatedIDs.contains(artwork.id) {
-            Text("NEW").font(.system(size: 9, weight: .semibold))
-              .foregroundStyle(.white)
-              .padding(.horizontal, 4).padding(.vertical, 2)
-              .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 4))
-              .padding(6).allowsHitTesting(false)
-          }
-        }
-        .overlay(alignment: .topTrailing) {
-          if showsCaption && (artwork.pageCount > 1 || artwork.kind == .animation) {
-            Label(
-              artwork.kind == .animation ? "动图" : String(artwork.pageCount),
-              systemImage: artwork.kind == .animation ? "play.fill" : "square.on.square")
-              .font(.caption2.bold()).foregroundStyle(.white)
-              .padding(.horizontal, 6).padding(.vertical, 3)
-              .background(.black.opacity(0.72), in: Capsule()).padding(6)
-          }
-        }
+        .modifier(GalleryCoverDecoration(
+          artwork: artwork, isNew: relatedIDs.contains(artwork.id), showsCaption: showsCaption))
         .accessibilityHidden(true)
       if showsCaption {
         VStack(alignment: .leading, spacing: 2) {
@@ -485,6 +619,7 @@ private struct ArtworkCard: View {
         }
         .padding(.horizontal, 2)
         .padding(.bottom, 6)
+        .opacity(surface?.captionVisible == false ? 0 : 1)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)

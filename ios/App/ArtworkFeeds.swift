@@ -1,31 +1,32 @@
 import PixShaftCore
 import SwiftUI
 
+enum DiscoverSection: String, CaseIterable {
+  case recommendations = "推荐"
+  case latestArt = "最新插画"
+  case latestManga = "最新漫画"
+
+  var feed: ArtworkFeed {
+    switch self {
+    case .recommendations: .recommendations
+    case .latestArt: .latest(.illustration)
+    case .latestManga: .latest(.manga)
+    }
+  }
+}
+
 struct DiscoverView: View {
   @Environment(SessionStore.self) private var session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
   let openRankings: () -> Void
-  @State private var section = DiscoverSection.recommendations
   @State private var destination: DiscoveryDestination?
   @Binding var pureBrowsing: Bool
+  @Binding var section: DiscoverSection
+  let feedModel: FeedModel<ArtworkFeed, Artwork>
 
   private enum DiscoveryDestination: Hashable {
     case trending, following, shaft
-  }
-
-  private enum DiscoverSection: String, CaseIterable {
-    case recommendations = "推荐"
-    case latestArt = "最新插画"
-    case latestManga = "最新漫画"
-
-    var feed: ArtworkFeed {
-      switch self {
-      case .recommendations: .recommendations
-      case .latestArt: .latest(.illustration)
-      case .latestManga: .latest(.manga)
-      }
-    }
   }
 
   var body: some View {
@@ -36,7 +37,7 @@ struct DiscoverView: View {
         // reach the display edge as the user scrolls it out of view.
         GeometryReader { geometry in
           ArtworkFeedView(
-            feed: section.feed, emptyMessage: "暂时没有作品。", immersive: pureBrowsing
+            feed: section.feed, emptyMessage: "暂时没有作品。", immersive: pureBrowsing, retainedModel: feedModel
           ) {
             if !pureBrowsing {
               discoveryControls(safeTop: geometry.safeAreaInsets.top)
@@ -611,13 +612,16 @@ struct ArtworkFeedView<Header: View>: View {
   var contentRevision: Int = 0
   let header: () -> Header
   var immersive = false
+  let retainedModel: FeedModel<ArtworkFeed, Artwork>?
 
   init(feed: ArtworkFeed, emptyMessage: String, contentRevision: Int = 0, immersive: Bool = false,
+       retainedModel: FeedModel<ArtworkFeed, Artwork>? = nil,
        @ViewBuilder header: @escaping () -> Header = { EmptyView() }) {
     self.feed = feed
     self.emptyMessage = emptyMessage
     self.contentRevision = contentRevision
     self.immersive = immersive
+    self.retainedModel = retainedModel
     self.header = header
   }
 
@@ -642,17 +646,14 @@ struct ArtworkFeedView<Header: View>: View {
     #endif
     let revision = session.revision
     let filter = searchFilter
+    let snapshotReader = self.snapshotReader(key: key, filter: filter)
     PagedFeedView(
       feed: feed, emptyMessage: emptyMessage,
       contentRevision: contentRevision &+ preferences.filterRevision,
       fallbackURL: feed.pixivWebURL,
       immersive: immersive,
-      snapshot: key.map { key in
-        {
-          let cached: [Artwork] = await session.snapshots.load(for: key)
-          return cached.filter { filter.allows($0) }
-        }
-      },
+      snapshot: snapshotReader,
+      retainedModel: retainedModel,
       header: header,
       loadPage: { feed, cursor, access in
         let version = session.bookmarkRevision
@@ -665,6 +666,22 @@ struct ArtworkFeedView<Header: View>: View {
       }
     ) { items in
       ArtworkGrid(artworks: items, ownBookmarks: ownBookmarks)
+    }
+  }
+
+  private func snapshotReader(
+    key: FeedSnapshotKey?, filter: ContentFilter
+  ) -> FeedModel<ArtworkFeed, Artwork>.SnapshotReader? {
+    #if DEBUG && targetEnvironment(simulator)
+    if retainedModel != nil, GalleryMotionFixture.lifecycleScenario == "lock" {
+      return { await GalleryMotionFixture.lifecycleSnapshot().filter { filter.allows($0) } }
+    }
+    #endif
+    return key.map { key in
+      {
+        let cached: [Artwork] = await session.snapshots.load(for: key)
+        return cached.filter { filter.allows($0) }
+      }
     }
   }
 }
@@ -686,12 +703,15 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   let header: () -> Header
   let loadPage: FeedModel<Source, Item>.Loader
   @ViewBuilder let content: ([Item]) -> Content
-  @State private var model = FeedModel<Source, Item>()
+  private let retainedModel: FeedModel<Source, Item>?
+  @State private var temporaryModel = FeedModel<Source, Item>()
+  private var model: FeedModel<Source, Item> { retainedModel ?? temporaryModel }
 
   init(
     feed: Source, emptyMessage: String, contentRevision: Int = 0, usesAccount: Bool = true,
     fallbackURL: URL? = nil, immersive: Bool = false,
     snapshot: FeedModel<Source, Item>.SnapshotReader? = nil,
+    retainedModel: FeedModel<Source, Item>? = nil,
     @ViewBuilder header: @escaping () -> Header = { EmptyView() },
     loadPage: @escaping FeedModel<Source, Item>.Loader, @ViewBuilder content: @escaping ([Item]) -> Content
   ) {
@@ -702,13 +722,15 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     self.fallbackURL = fallbackURL
     self.immersive = immersive
     self.snapshot = snapshot
+    self.retainedModel = retainedModel
     self.header = header
     self.loadPage = loadPage
     self.content = content
   }
 
   private var afterBookmark: (@MainActor (PendingChange) -> Void)? {
-    guard home, !immersive, offersRelated, session.user != nil,
+    guard model.isCurrent(feed, session: session.revision, contentRevision: contentRevision),
+          home, !immersive, offersRelated, session.user != nil,
           (feed as? ArtworkFeed) == .recommendations else { return nil }
     let epoch = model.generation
     let revision = session.revision
@@ -727,12 +749,13 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   }
 
   var body: some View {
+    let isCurrent = model.isCurrent(feed, session: session.revision, contentRevision: contentRevision)
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(spacing: 12) {
           header()
-          if model.items.isEmpty {
-            if model.isLoading {
+          if !isCurrent || model.items.isEmpty {
+            if !isCurrent || model.isLoading {
               ProgressView("加载作品…")
                 .frame(maxWidth: .infinity, minHeight: 300)
             } else if let error = model.error {
@@ -763,10 +786,10 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
               .environment(\.galleryBookmarkConfirmation, afterBookmark)
           }
 
-          if model.isLoadingMore {
+          if isCurrent && model.isLoadingMore {
             ProgressView("加载下一页…")
               .frame(minHeight: 48)
-          } else if model.cursor != nil {
+          } else if isCurrent && model.cursor != nil {
             if let message = model.pagingError {
               Text(message).font(.footnote).foregroundStyle(ShaftTheme.muted)
             }
@@ -802,7 +825,14 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
       .onChange(of: feed) { _, _ in proxy.scrollTo("feed-start", anchor: .top) }
     }
     .background(ShaftTheme.background)
-    .refreshable { await refresh() }
+    .refreshable {
+      #if DEBUG && targetEnvironment(simulator)
+      if retainedModel != nil, GalleryMotionFixture.lifecycleScenario != nil {
+        GalleryMotionFixture.note("manualPull", id: session.user?.id ?? 0)
+      }
+      #endif
+      await refresh()
+    }
     .task(id: FeedIdentity(feed: feed, session: session.revision, content: contentRevision)) {
       await refresh(automatic: true)
     }
@@ -817,7 +847,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   private func refresh(automatic: Bool = false) async {
     await model.load(
       feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
-      usesAccount: usesAccount, automatic: automatic, using: loadPage)
+      usesAccount: usesAccount, automatic: automatic, keepOnRemount: retainedModel != nil, using: loadPage)
   }
 }
 

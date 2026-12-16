@@ -101,3 +101,20 @@ private func postcard(_ id: Int64, saved: Bool = false) -> Artwork {
   ledger.stage([13,14], existing: [1,25,26,27,28], batch: .refresh)
   #expect(!ledger.contains(27) && !ledger.contains(28))
 }
+
+@MainActor @Test func onlyFreshRelatedCardsReserveAnUnpaintedSlot() throws {
+  let ledger = ArtworkArrivalQueue()
+  ledger.stage([1, 2], existing: [], batch: .initial)
+  ledger.stage([25,26], existing: [1, 2], batch: .related, sourceID: 1)
+  #expect(ledger.contains(1) && !ledger.awaitsSurface(1))
+  #expect(ledger.awaitsSurface(25) && ledger.awaitsSurface(26))
+  ledger.settleUnavailableSurface(25)
+  ledger.settleUnavailableSurface(1)
+  #expect(!ledger.contains(25) && ledger.contains(1))
+  #expect(ledger.take(26, visible: false, reduceMotion: false) == nil)
+  #expect(ledger.awaitsSurface(26))
+  _ = try #require(ledger.take(26, visible: true, reduceMotion: false))
+  #expect(!ledger.awaitsSurface(26))
+  ledger.stage([25,26], existing: [25,26], batch: .refresh)
+  #expect(!ledger.contains(25) && !ledger.contains(26))
+}

@@ -10,11 +10,17 @@ public actor GalleryMotionFixture {
   public static let reduceMotion = ProcessInfo.processInfo.arguments.contains("--gallery-motion-reduced")
   public static let bookmark = ProcessInfo.processInfo.arguments.contains("--gallery-bookmark")
   private static let slowCover = bookmark && ProcessInfo.processInfo.arguments.contains("--delayed-related")
-  public static let enabled = normal || reduceMotion || bookmark
+  private static let surface = bookmark && ProcessInfo.processInfo.arguments.contains("--gallery-surface")
+  public static let lifecycleScenario: String? = ["off", "lock", "inflight", "account"].first {
+    ProcessInfo.processInfo.arguments.contains("--gallery-lifecycle-\($0)")
+  }
+  public static let enabled = normal || reduceMotion || bookmark || lifecycleScenario != nil
   private static let history = bookmark && ProcessInfo.processInfo.arguments.contains("--related-history")
   private var saved = Set<Int>()
   private static let lock = NSLock()
   private var firstPages = 0
+  private var lifecyclePages: [String: Int] = [:]
+  private nonisolated(unsafe) static var lifecycleRelocked = false
   private let namespace = UUID().uuidString
 
   public static func client() -> PixivClient {
@@ -22,11 +28,31 @@ public actor GalleryMotionFixture {
     return PixivClient(transport: { try await fixture.response($0) })
   }
 
+  public static func noteLifecycleBackground() {
+    guard lifecycleScenario != nil else { return }
+    lock.withLock { lifecycleRelocked = true }
+    note("background", id: 0)
+  }
+
+  public static func lifecycleSnapshot() async -> [Artwork] {
+    let client = PixivClient(transport: { request in
+      guard let url = request.url,
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+      else { throw PixivError.invalidURL }
+      let items = Self.works(37...42, namespace: "cached-lifecycle", favorites: [])
+      return (try JSONSerialization.data(withJSONObject: ["illusts": items]), response)
+    })
+    let items = (try? await client.feed(.recommendations))?.items ?? []
+    note("snapshot", id: Int64(items.count))
+    return items
+  }
+
   public static func note(_ stage: String, id: Int64, x: Double = 0) {
     guard enabled else { return }
     lock.withLock {
-      let mode = history ? "history" : slowCover ? "slow" : bookmark && reduceMotion ? "quiet"
-        : bookmark ? "bookmark" : reduceMotion ? "reduced" : "normal"
+      let mode = lifecycleScenario.map { "lifecycle-\($0)" }
+        ?? (surface ? "surface" : history ? "history" : slowCover ? "slow" : bookmark && reduceMotion ? "quiet"
+          : bookmark ? "bookmark" : reduceMotion ? "reduced" : "normal")
       let file = URL.cachesDirectory.appending(path: "gallery-\(mode).tsv")
       let line = "\(ProcessInfo.processInfo.systemUptime)\t\(stage)\t\(id)\t\(x)\n"
       if let output = try? FileHandle(forWritingTo: file) {
@@ -46,7 +72,21 @@ public actor GalleryMotionFixture {
     if url.host == "i.pximg.net", let id = Int64(url.deletingPathExtension().lastPathComponent) {
       Self.note("fetch", id: id)
       // Force the old metadata-triggered animation to have ended first.
-      if Self.slowCover && id == 26 {
+      if Self.surface && [26, 27].contains(id) {
+        // Hold two neighbouring slots until the test releases the source
+        // bookmark. This allows actual pixel and AX checks without racing a
+        // simulator timer. One JPEG then succeeds, one deliberately fails.
+        for _ in 0..<600 {
+          if !saved.contains(1) { break }
+          try await Task.sleep(for: .milliseconds(100))
+        }
+        if id == 27 {
+          Self.note("invalid", id: id)
+          return (Data([1, 2]), http)
+        }
+      } else if Self.surface && id == 25 {
+        try await Task.sleep(for: .milliseconds(850))
+      } else if Self.slowCover && id == 26 {
         // An independent, slow card must not hold up its first neighbour.
         do { try await Task.sleep(for: .seconds(9)) }
         catch {
@@ -64,7 +104,30 @@ public actor GalleryMotionFixture {
     }
     let ids: [Int]
     let paged = url.query == "page=2"
-    if Self.bookmark {
+    if let scenario = Self.lifecycleScenario {
+      guard !paged, url.path == "/v1/walkthrough/illusts" || url.path == "/v1/illust/recommended"
+      else { throw PixivError.invalidURL }
+      let account: Int64 = url.path == "/v1/illust/recommended" ? 700000000047 : 0
+      let request = lifecyclePages[url.path, default: 0] + 1
+      lifecyclePages[url.path] = request
+      Self.note("homeRequest", id: account, x: Double(request))
+      do {
+        if scenario == "inflight", request == 1 {
+          // Force the transport to be alive when XCTest backgrounds the app.
+          for _ in 0..<160 {
+            if Self.lock.withLock({ Self.lifecycleRelocked }) { break }
+            try await Task.sleep(for: .milliseconds(100))
+          }
+        }
+        try await Task.sleep(for: .milliseconds(scenario == "lock" && request == 1 ? 2600 : 600))
+      } catch {
+        Self.note("homeCancelled", id: account, x: Double(request))
+        throw error
+      }
+      Self.note("homeResponse", id: account, x: Double(request))
+      ids = scenario == "account" && account == 0 ? Array(15...24)
+        : request == 1 ? Array(1...12) : [13, 14] + Array(3...12)
+    } else if Self.bookmark {
       switch url.path {
       case "/v1/illust/recommended":
         if Self.history {
@@ -112,7 +175,9 @@ public actor GalleryMotionFixture {
           .first(where: { $0.name == "illust_id" })?.value,
           let source = Int(id), saved.contains(source) else { throw PixivError.unexpectedResponse }
         Self.note("related", id: Int64(source))
-        if Self.slowCover {
+        if Self.surface {
+          ids = [25, 26, 27]
+        } else if Self.slowCover {
           ids = [source, 25, 26]
         } else if source == 1 {
           ids = [25, 26, 27, 28, 29, 30]
@@ -128,14 +193,7 @@ public actor GalleryMotionFixture {
       ids = paged ? [12] + Array(15...24)
         : firstPages == 1 ? Array(1...12) : [13, 14] + Array(3...12)
     }
-    let favorites = saved
-    let works: [[String: Any]] = ids.map { id in
-      let image = "https://i.pximg.net/fixture/\(namespace)/\(id).jpg"
-      return ["id": id, "type": "illust", "title": Self.titles[(id - 1) % Self.titles.count],
-              "is_bookmarked": favorites.contains(id),
-              "user": ["id": 700, "name": "风景练习"], "x_restrict": 0,
-              "image_urls": ["medium": image], "width": 600, "height": Self.height(id)]
-    }
+    let works = Self.works(ids, namespace: namespace, favorites: saved)
     if url.path == "/v1/illust/detail", var detail = works.first {
       detail["page_count"] = 1
       detail["meta_single_page"] = ["original_image_url": "https://i.pximg.net/fixture/\(namespace)/25.jpg"]
@@ -144,10 +202,22 @@ public actor GalleryMotionFixture {
     var result: [String: Any] = ["illusts": works]
     if !paged && Self.history && firstPages == 1 {
       result["next_url"] = "https://app-api.pixiv.net/v1/illust/recommended?page=2"
-    } else if !paged && !Self.bookmark {
+    } else if !paged && !Self.bookmark && Self.lifecycleScenario == nil {
       result["next_url"] = "https://app-api.pixiv.net/v1/walkthrough/illusts?page=2"
     }
     return (try JSONSerialization.data(withJSONObject: result), http)
+  }
+
+  private static func works(
+    _ ids: some Sequence<Int>, namespace: String, favorites: Set<Int>
+  ) -> [[String: Any]] {
+    ids.map { id in
+      let image = "https://i.pximg.net/fixture/\(namespace)/\(id).jpg"
+      return ["id": id, "type": "illust", "title": titles[(id - 1) % titles.count],
+              "is_bookmarked": favorites.contains(id),
+              "user": ["id": 700, "name": "风景练习"], "x_restrict": 0,
+              "image_urls": ["medium": image], "width": 600, "height": height(id)]
+    }
   }
 
   private static let titles = [

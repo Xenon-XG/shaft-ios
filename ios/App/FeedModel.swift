@@ -24,19 +24,91 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   private var currentSession: UUID?
   private var currentContentRevision: Int?
   private var seenCursors = Set<PageCursor>()
+  private struct LoadIdentity: Equatable {
+    let feed: Source
+    let session: UUID
+    let content: Int
+  }
+  @ObservationIgnored private var retainedLoad: (LoadIdentity, UUID, Task<Void, Never>)?
 
   typealias Loader = @MainActor (Source, PageCursor?, PixivAccess?) async throws -> FeedBatch<Item>
 
   typealias SnapshotReader = @MainActor () async -> [Item]
 
+  func isCurrent(_ feed: Source, session: UUID, contentRevision: Int) -> Bool {
+    currentFeed == feed && currentSession == session && currentContentRevision == contentRevision
+  }
+
+  func discardIfScopeChanged(session: UUID, contentRevision: Int) {
+    guard let currentSession,
+          currentSession != session || currentContentRevision != contentRevision else { return }
+    // A new scoped task may already be queued but not yet have entered the
+    // actor. Let it clear the old data instead of cancelling the new request.
+    if let replacement = retainedLoad?.0,
+       replacement.session == session, replacement.content == contentRevision { return }
+    discard()
+  }
+
+  func discard() {
+    retainedLoad?.2.cancel()
+    retainedLoad = nil
+    resetRelated()
+    requestID = UUID()
+    currentFeed = nil
+    currentSession = nil
+    currentContentRevision = nil
+    items = []
+    cursor = nil
+    error = nil
+    pagingError = nil
+    isLoading = false
+    isLoadingMore = false
+    pageAddedItems = false
+    seenCursors.removeAll()
+    arrivals = ArtworkArrivalQueue()
+    hasFirstPage = false
+  }
+
   func load(
     _ feed: Source, session: SessionStore, contentRevision: Int, snapshot: SnapshotReader?,
-    usesAccount: Bool, automatic: Bool = false, using loader: Loader
+    usesAccount: Bool, automatic: Bool = false, keepOnRemount: Bool = false, using loader: @escaping Loader
+  ) async {
+    guard keepOnRemount else {
+      await loadFirstPage(
+        feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
+        usesAccount: usesAccount, automatic: automatic, using: loader)
+      return
+    }
+
+    let scope = LoadIdentity(feed: feed, session: session.revision, content: contentRevision)
+    if automatic, let running = retainedLoad, running.0 == scope {
+      await running.2.value
+      return
+    }
+    if automatic, hasFirstPage, isCurrent(feed, session: scope.session, contentRevision: scope.content) { return }
+    retainedLoad?.2.cancel()
+    let id = UUID()
+    // The built-in privacy lock removes the root views. An already authorized
+    // Home read can finish without a second HTTP request after unlock. Keep the
+    // task, not the protected view, in memory. Explicit refresh still reloads.
+    let task = Task { @MainActor [weak self, weak session] in
+      guard let self, let session, session.revision == scope.session else { return }
+      await self.loadFirstPage(
+        feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
+        usesAccount: usesAccount, automatic: false, using: loader)
+    }
+    retainedLoad = (scope, id, task)
+    await task.value
+    if retainedLoad?.1 == id { retainedLoad = nil }
+  }
+
+  private func loadFirstPage(
+    _ feed: Source, session: SessionStore, contentRevision: Int, snapshot: SnapshotReader?,
+    usesAccount: Bool, automatic: Bool, using loader: Loader
   ) async {
     let revision = session.revision
-    if currentFeed != feed || currentSession != revision
-      || currentContentRevision != contentRevision
-    {
+    guard !Task.isCancelled else { return }
+    if !isCurrent(feed, session: revision, contentRevision: contentRevision) {
       resetRelated()
       items = []
       cursor = nil
@@ -61,9 +133,8 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     if items.isEmpty, let snapshot {
       let cached = await snapshot()
       guard requestID == id, session.revision == revision, !Task.isCancelled else { return }
-      if let cards = cached as? [Artwork] {
-        arrivals.stage(cards.map(\.id), existing: [], batch: .initial)
-      }
+      // This is the last usable frame, not a new result. Only freshly
+      // returned images may enter; a warm launch can never play two waves.
       items = cached
     }
 

@@ -17,6 +17,8 @@ struct PixShaftApp: App {
   @State private var plaza = PlazaConnection()
   @State private var selectedTab = AppTab.discover
   @State private var discoveryRoot = UUID()
+  @State private var discoverySection = DiscoverSection.recommendations
+  @State private var discoveryFeed = FeedModel<ArtworkFeed, Artwork>()
   @State private var discoveryPath = NavigationPath()
   @State private var link: PixivWorkLink?
   @State private var externalLinks = ExternalLinkInbox.shared
@@ -35,7 +37,7 @@ struct PixShaftApp: App {
             AppNavigation(resetID: discoveryRoot, path: $discoveryPath) {
               DiscoverView(
                 openRankings: { discoveryPath.append(DiscoveryPage.rankings) },
-                pureBrowsing: $discoverPureBrowsing)
+                pureBrowsing: $discoverPureBrowsing, section: $discoverySection, feedModel: discoveryFeed)
                 .toolbar(discoverPureBrowsing && discoveryPath.isEmpty ? .hidden : .automatic, for: .tabBar)
             }
             .tag(AppTab.discover)
@@ -86,6 +88,8 @@ struct PixShaftApp: App {
                 path.append(DiscoveryPage.rankings)
               case .recommendations:
                 discoveryRoot = UUID()
+                discoverySection = .recommendations
+                discoveryFeed.discard()
               }
               discoveryPath = path
               selectedTab = .discover
@@ -136,6 +140,13 @@ struct PixShaftApp: App {
       .onChange(of: session.revision, initial: true) { _, _ in
         backups.history.cloud.selectAccount(session.user?.id)
         plaza.select(session.user?.id)
+      }
+      .onChange(of: session.revision) { _, revision in
+        discoveryFeed.discardIfScopeChanged(session: revision, contentRevision: preferences.filterRevision)
+        if session.user == nil { discoverySection = .recommendations }
+      }
+      .onChange(of: preferences.filterRevision) { _, revision in
+        discoveryFeed.discardIfScopeChanged(session: session.revision, contentRevision: revision)
       }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { preferences.lockWhenBackgrounded() }

@@ -73,6 +73,119 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testHomeRefreshDoesNotRepeatOnUnlock() async throws {
+    try requireHomeLifecycle()
+    let off = launch(homeLifecycleArgs("off", lock: false))
+    XCTAssertTrue(off.buttons["artwork-1"].waitForExistence(timeout: 14))
+    try await returnFromBackground(off)
+    XCTAssertFalse(off.buttons["appLock.unlock"].exists)
+    XCTAssertTrue(off.buttons["artwork-1"].waitForExistence(timeout: 7))
+    try await Task.sleep(for: .milliseconds(900))
+    XCTAssertFalse(off.buttons["artwork-13"].exists)
+    pullHomeRefresh(off)
+    XCTAssertTrue(off.buttons["artwork-13"].waitForExistence(timeout: 12))
+    off.terminate()
+
+    let locked = launch(homeLifecycleArgs("lock", lock: true))
+    let unlock = locked.buttons["appLock.unlock"]
+    XCTAssertTrue(unlock.waitForExistence(timeout: 7))
+    XCTAssertFalse(locked.buttons["artwork-1"].exists)
+    XCTAssertFalse(locked.buttons["artwork-37"].exists)
+    XCTAssertFalse(locked.tabBars.buttons["首页"].exists)
+    capture("27a-cold-lock", locked)
+    unlock.tap()
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertTrue(unlock.exists && unlock.isEnabled)
+    XCTAssertFalse(locked.buttons["artwork-37"].exists)
+    unlock.tap()
+    XCTAssertTrue(locked.buttons["artwork-37"].waitForExistence(timeout: 9))
+    XCTAssertTrue(locked.buttons["artwork-1"].waitForExistence(timeout: 14))
+    XCTAssertFalse(locked.buttons["artwork-37"].exists)
+    capture("27b-first-unlock", locked)
+    try await returnFromBackground(locked)
+    XCTAssertTrue(unlock.waitForExistence(timeout: 8))
+    XCTAssertFalse(locked.buttons["artwork-1"].exists)
+    XCTAssertFalse(locked.tabBars.buttons["首页"].exists)
+    unlock.tap()
+    XCTAssertTrue(locked.buttons["artwork-1"].waitForExistence(timeout: 12))
+    try await Task.sleep(for: .milliseconds(950))
+    XCTAssertFalse(locked.buttons["artwork-13"].exists)
+    capture("27c-unlock-keeps-first-page", locked)
+    pullHomeRefresh(locked)
+    XCTAssertTrue(locked.buttons["artwork-13"].waitForExistence(timeout: 12))
+    locked.terminate()
+
+    let inflight = launch(homeLifecycleArgs("inflight", lock: true))
+    defer { inflight.terminate() }
+    let again = inflight.buttons["appLock.unlock"]
+    XCTAssertTrue(again.waitForExistence(timeout: 7))
+    again.tap()
+    XCTAssertTrue(inflight.tabBars.buttons["首页"].waitForExistence(timeout: 9))
+    XCTAssertFalse(inflight.buttons["artwork-1"].exists)
+    try await returnFromBackground(inflight)
+    XCTAssertTrue(again.waitForExistence(timeout: 8))
+    XCTAssertFalse(inflight.buttons["artwork-1"].exists)
+    again.tap()
+    XCTAssertTrue(inflight.buttons["artwork-1"].waitForExistence(timeout: 18))
+    XCTAssertFalse(inflight.buttons["artwork-13"].exists)
+    capture("27d-inflight-survives-lock", inflight)
+  }
+
+  @MainActor
+  func testHomeRefreshKeepsAccountScope() async throws {
+    try requireHomeLifecycle()
+    let app = launch(homeLifecycleArgs("account", lock: true))
+    let unlock = app.buttons["appLock.unlock"]
+    XCTAssertTrue(unlock.waitForExistence(timeout: 7))
+    unlock.tap()
+    XCTAssertTrue(app.buttons["artwork-1"].waitForExistence(timeout: 14))
+    try await returnFromBackground(app)
+    XCTAssertTrue(unlock.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["artwork-1"].exists)
+    unlock.tap()
+    XCTAssertTrue(app.buttons["artwork-1"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["artwork-13"].exists)
+    app.tabBars.buttons["我的"].tap()
+    let account = app.buttons["library.account"]
+    XCTAssertTrue(account.waitForExistence(timeout: 9))
+    account.tap()
+    let guest = app.buttons["accounts.guest"]
+    XCTAssertTrue(guest.waitForExistence(timeout: 8))
+    guest.tap()
+    try await Task.sleep(for: .milliseconds(350))
+    app.tabBars.buttons["首页"].tap()
+    XCTAssertTrue(app.buttons["artwork-15"].waitForExistence(timeout: 14))
+    XCTAssertFalse(app.buttons["artwork-1"].exists)
+    capture("27e-new-account-scope", app)
+    app.terminate()
+  }
+
+  private func requireHomeLifecycle() throws {
+    guard ProcessInfo.processInfo.environment["EXPECT_HOME_LIFECYCLE"] == "1" else {
+      throw XCTSkip("The dedicated local Home lifecycle run captures per-account HTTP counts.")
+    }
+  }
+
+  private func homeLifecycleArgs(_ scenario: String, lock: Bool) -> [String] {
+    ["--gallery-lifecycle-\(scenario)", "-appLock.v1", lock ? "YES" : "NO",
+     "-discoverPureBrowsing.v1", "NO", "-galleryLayout.v1", "masonry", "-galleryColumns.v1", "2"]
+  }
+
+  @MainActor
+  private func returnFromBackground(_ app: XCUIApplication) async throws {
+    XCUIDevice.shared.press(.home)
+    try await Task.sleep(for: .milliseconds(850))
+    app.activate()
+  }
+
+  @MainActor
+  private func pullHomeRefresh(_ app: XCUIApplication) {
+    let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.22))
+    let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.85))
+    from.press(forDuration: 0.06, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.22)
+  }
+
+  @MainActor
   func testBookmarkInsertsRegularWorksThatSurviveOtherActions() async throws {
     let app = launch(["--gallery-bookmark", "-discover.relatedAfterHeart.v1", "YES",
                       "-galleryColumns.v1", "2", "-galleryLayout.v1", "masonry"])
@@ -192,6 +305,82 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(app.buttons["artwork-26"].exists)
     XCTAssertEqual(source.frame.minY, frame.minY, accuracy: 1)
     capture("20i2-slow-neighbor-resolved", app)
+  }
+
+  @MainActor
+  func testRelatedSurfaceIsClearAndInertUntilContentsArrive() async throws {
+    guard ProcessInfo.processInfo.environment["EXPECT_RELATED_SURFACE"] == "1" else {
+      throw XCTSkip("The delayed dark surface test runs with the recording job.")
+    }
+    let app = launch(["--gallery-bookmark", "--gallery-surface", "-appAppearance.v1", "深色",
+                      "-AppleInterfaceStyle", "Dark", "-discover.relatedAfterHeart.v1", "YES",
+                      "-galleryColumns.v1", "2", "-galleryLayout.v1", "masonry"])
+    let exit = app.buttons["discover.exitPureBrowsing"]
+    if exit.exists { exit.tap() }
+    func card(_ id: Int) -> XCUIElement { app.buttons["artwork-\(id)"] }
+    func heart(_ id: Int) -> XCUIElement { app.buttons["artwork.quickBookmark.\(id)"] }
+    XCTAssertTrue(heart(1).waitForExistence(timeout: 18))
+    try await Task.sleep(for: .milliseconds(1200))
+    let first = card(1).frame
+    capture("20l0-dark-source", app)
+    heart(1).press(forDuration: 0.14)
+    XCTAssertTrue(heart(25).waitForExistence(timeout: 16))
+    try await Task.sleep(for: .milliseconds(550))
+    XCTAssertTrue(heart(1).isSelected && card(25).isHittable && heart(25).isHittable)
+    XCTAssertEqual(card(1).frame.minY, first.minY, accuracy: 1)
+    for id in [26, 27] {
+      XCTAssertFalse(card(id).exists, app.debugDescription)
+      XCTAssertFalse(heart(id).exists, app.debugDescription)
+    }
+
+    // While a JPEG is still unavailable the full cover and caption rectangle
+    // must be indistinguishable from the gutter, not merely dimmed.
+    let shot = app.screenshot()
+    let proof = XCTAttachment(screenshot: shot)
+    proof.name = "20l1-dark-transparent-reservations"
+    proof.lifetime = .keepAlways
+    add(proof)
+    let screen = app.frame
+    let region = CGRect(x: first.minX + 3, y: first.maxY + 12,
+                        width: first.width - 6, height: first.width * 0.87 + 22)
+    let art = try XCTUnwrap(shot.image.cgImage)
+    let factor = CGFloat(art.width) / screen.width
+    let band = CGRect(x: 0, y: region.minY * factor,
+                      width: CGFloat(art.width), height: region.height * factor).integral
+    let crop = try XCTUnwrap(art.cropping(to: band))
+    let w = Int(screen.width), h = Int(region.height)
+    let format = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    var rgba = [UInt8](repeating: 0, count: w * h * 4)
+    try rgba.withUnsafeMutableBytes { data in
+      let canvas = try XCTUnwrap(CGContext(data: data.baseAddress, width: w, height: h,
+        bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format))
+      canvas.draw(crop, in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
+    }
+    XCTAssertLessThan(Int(rgba[4 * 8]), 90)
+    var changed = 0
+    for y in 1..<(h - 1) {
+      let background = 4 * (y * w + 8)
+      for x in Int(region.minX)..<Int(region.maxX) {
+        let point = 4 * (y * w + x)
+        if (0...2).contains(where: { abs(Int(rgba[point + $0]) - Int(rgba[background + $0])) > 5 }) {
+          changed += 1
+        }
+      }
+    }
+    XCTAssertLessThan(changed, 6, "Unloaded cover, title or control was already painted.")
+    let target = app.coordinate(withNormalizedOffset: CGVector(
+      dx: (first.maxX - 18) / screen.width,
+      dy: (first.maxY + 8 + first.width * 520 / 600 - 18) / screen.height))
+    target.tap()
+    XCTAssertFalse(app.navigationBars["作品"].exists)
+    XCTAssertTrue(heart(1).isSelected)
+    heart(1).press(forDuration: 0.14)
+    XCTAssertTrue(heart(26).waitForExistence(timeout: 15))
+    XCTAssertTrue(heart(27).waitForExistence(timeout: 10))
+    XCTAssertTrue(card(26).isHittable && card(27).isHittable)
+    XCTAssertFalse(heart(1).isSelected || heart(26).isSelected)
+    XCTAssertEqual(card(1).frame.minY, first.minY, accuracy: 1)
+    capture("20l2-dark-late-and-failed", app)
   }
 
   @MainActor

@@ -86,7 +86,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     if GalleryMotionFixture.enabled {
       // No reads or writes to the simulator's saved profiles or accounts.
       // Only the dedicated heart test uses a synthetic, in-memory identity.
-      if GalleryMotionFixture.bookmark,
+      if (GalleryMotionFixture.bookmark || GalleryMotionFixture.lifecycleScenario == "account"),
         let fixture = try? JSONDecoder().decode(PixivTokens.User.self, from:
           Data(#"{"id":700000000047,"name":"测试访客"}"#.utf8))
       {
@@ -227,6 +227,16 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     guard id == nil || vault.sessions.contains(where: { $0.user.id == id }) else { return }
     var updated = vault
     updated.activeID = id
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.lifecycleScenario == "account" {
+      apply(updated)
+      resetAccess()
+      accessToken = id == nil ? nil : "fixture-only"
+      expiration = id == nil ? .distantPast : .distantFuture
+      GalleryMotionFixture.note("switchAccount", id: id ?? 0)
+      return
+    }
+    #endif
     do {
       try commit(updated)
       resetAccess()
