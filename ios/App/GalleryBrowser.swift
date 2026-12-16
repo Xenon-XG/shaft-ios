@@ -331,6 +331,11 @@ private struct GalleryQuickBookmark: View {
   }
 
   private func toggleBookmark(to enabled: Bool) {
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.bookmark {
+      GalleryMotionFixture.note(enabled ? "heart" : "unheart", id: artwork.id)
+    }
+    #endif
     let revision = session.revision
     busy = true
     Task { @MainActor in

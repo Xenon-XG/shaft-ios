@@ -73,16 +73,28 @@ final class BrowsingUITests: XCTestCase {
 
   @MainActor
   func testBookmarkOpensOnlyConfirmedRelatedPreviews() async throws {
+    // A launch argument shadows writes to @AppStorage for the lifetime of
+    // the app. Leave the setting editable and exit a remembered pure session.
     let app = launch(["--gallery-bookmark", "-discover.relatedAfterHeart.v1", "YES",
-                      "-discoverPureBrowsing.v1", "NO", "-galleryColumns.v1", "2",
-                      "-galleryLayout.v1", "masonry"])
+                      "-galleryColumns.v1", "2", "-galleryLayout.v1", "masonry"])
+    let exit = app.buttons["discover.exitPureBrowsing"]
+    if exit.exists { exit.tap() }
     let heart = app.buttons["artwork.quickBookmark.1"]
     let shelf = app.buttons["discover.hideSimilar"]
     XCTAssertTrue(heart.waitForExistence(timeout: 18), app.debugDescription)
     XCTAssertFalse(heart.isSelected)
+    XCTAssertEqual(heart.label, "收藏到 Pixiv")
     XCTAssertFalse(shelf.exists)
     let frame = app.buttons["artwork-1"].frame
-    heart.tap()
+    // Let the first layout and delayed thumbnail reveal settle. Use a single
+    // normal-duration finger contact, never a retry that could undo a write.
+    try await Task.sleep(for: .milliseconds(900))
+    XCTAssertTrue(heart.isHittable && heart.isEnabled)
+    heart.press(forDuration: 0.14)
+    let selected = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label == %@", "取消 Pixiv 收藏"), object: heart)
+    XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 8), .completed, app.debugDescription)
+    XCTAssertTrue(heart.isSelected)
     XCTAssertTrue(shelf.waitForExistence(timeout: 12), app.debugDescription)
     capture("20g-similar-after-heart", app)
     let previews = app.buttons.matching(
@@ -96,7 +108,6 @@ final class BrowsingUITests: XCTestCase {
     // The successful write has now left the pending queue. Remove the
     // actual overlay and recreate it over the same immutable feed item.
     app.buttons["discover.pureBrowsing"].tap()
-    let exit = app.buttons["discover.exitPureBrowsing"]
     XCTAssertTrue(exit.waitForExistence(timeout: 8))
     XCTAssertFalse(heart.exists)
     exit.tap()
@@ -105,8 +116,13 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertEqual(heart.label, "取消 Pixiv 收藏")
     XCTAssertFalse(shelf.exists)
     capture("20h-heart-survives-immersive", app)
-    heart.tap()
+    heart.press(forDuration: 0.14)
+    let removed = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label == %@", "收藏到 Pixiv"), object: heart)
+    XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 8), .completed, app.debugDescription)
     try await Task.sleep(for: .seconds(1))
+    XCTAssertNotEqual(heart.value as? String, "待同步")
+    XCTAssertNotEqual(heart.value as? String, "同步失败")
     XCTAssertFalse(heart.isSelected)
     XCTAssertFalse(shelf.exists)
   }
@@ -166,8 +182,7 @@ final class BrowsingUITests: XCTestCase {
   func testPureBrowsingHidesChromeAndCanAlwaysBeExited() async throws {
     // A live guest feed can be empty, delayed or unavailable. Exercise the
     // real grid with local delayed images, not a screenshot of a spinner.
-    let app = launch(["--gallery-motion", "-discoverPureBrowsing.v1", "NO",
-                      "-galleryLayout.v1", "masonry", "-galleryColumns.v1", "2"])
+    let app = launch(["--gallery-motion", "-galleryLayout.v1", "masonry", "-galleryColumns.v1", "2"])
     let first = app.buttons["artwork-1"]
     XCTAssertTrue(first.waitForExistence(timeout: 18))
     let exit = app.buttons["discover.exitPureBrowsing"]

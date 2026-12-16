@@ -121,6 +121,11 @@ struct DiscoverView: View {
   // One transaction for the native navigation bar, tab bar, safe-area
   // change and floating exit control. Never replace the underlying feed.
   private func setPureBrowsing(_ enabled: Bool) {
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.bookmark {
+      GalleryMotionFixture.note(enabled ? "pure" : "return", id: 0)
+    }
+    #endif
     withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
       pureBrowsing = enabled
     }

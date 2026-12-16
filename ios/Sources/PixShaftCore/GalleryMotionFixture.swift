@@ -21,9 +21,9 @@ public actor GalleryMotionFixture {
   }
 
   public static func note(_ stage: String, id: Int64, x: Double = 0) {
-    guard normal || reduceMotion else { return }
+    guard enabled else { return }
     lock.withLock {
-      let mode = reduceMotion ? "reduced" : "normal"
+      let mode = bookmark ? "bookmark" : (reduceMotion ? "reduced" : "normal")
       let file = URL.cachesDirectory.appending(path: "gallery-\(mode).tsv")
       let line = "\(ProcessInfo.processInfo.systemUptime)\t\(stage)\t\(id)\t\(x)\n"
       if let output = try? FileHandle(forWritingTo: file) {
@@ -59,11 +59,13 @@ public actor GalleryMotionFixture {
         else { throw PixivError.unexpectedResponse }
         try await Task.sleep(for: .milliseconds(300))
         saved = url.path.hasSuffix("/add")
+        Self.note(saved ? "added" : "removed", id: 1)
         return (Data("{}".utf8), http)
       case "/v2/illust/related":
         guard saved, URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
           .contains(where: { $0.name == "illust_id" && $0.value == "1" }) == true
         else { throw PixivError.unexpectedResponse }
+        Self.note("related", id: 1)
         ids = [1, 25, 26, 25, 27] // Drop the source work and a repeated suggestion.
       default: throw PixivError.invalidURL
       }

@@ -467,6 +467,11 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
         networkFailures = 0
         if next.kind == .artworkBookmark {
           committedArtworkHearts[next.targetID] = (next.enabled, bookmarkRevision)
+          #if DEBUG && targetEnvironment(simulator)
+          if GalleryMotionFixture.bookmark {
+            GalleryMotionFixture.note(next.enabled ? "committed" : "cleared", id: next.targetID)
+          }
+          #endif
           if committedArtworkHearts.count > 1024,
              let oldest = committedArtworkHearts.min(by: { $0.value.version < $1.value.version }) {
             committedArtworkHearts.removeValue(forKey: oldest.key)

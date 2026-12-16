@@ -579,6 +579,11 @@ struct DiscoveryBookmarkPreviews: ViewModifier {
         }
       }
       guard current(ticket), !decoded.isEmpty else { return }
+      #if DEBUG && targetEnvironment(simulator)
+      if GalleryMotionFixture.bookmark {
+        GalleryMotionFixture.note("covers", id: ticket.artworkID, x: Double(decoded.count))
+      }
+      #endif
       withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { covers = decoded }
     } catch {
       // Related content is optional. Never report a second network error
