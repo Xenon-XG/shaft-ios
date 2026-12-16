@@ -7,6 +7,70 @@ final class BrowsingUITests: XCTestCase {
     continueAfterFailure = false
   }
 
+  // Invoked only by the dedicated simulator workflow. No external Pixiv
+  // account, export or network connection is required.
+  @MainActor
+  func testArtworkBitmapMotion() async throws {
+    guard ProcessInfo.processInfo.environment["EXPECT_GALLERY_MOTION"] == "1" else {
+      throw XCTSkip("The explicit simulator motion run records the fixture video.")
+    }
+    let arguments = ["-galleryLayout.v1", "masonry", "-galleryColumns.v1", "2",
+                     "-discoverPureBrowsing.v1", "NO"]
+    let app = launch(arguments + ["--gallery-motion"])
+    func card(_ id: Int) -> XCUIElement { app.buttons["artwork-\(id)"] }
+    func drag(_ start: CGFloat, _ end: CGFloat) {
+      let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: start))
+      let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: end))
+      from.press(forDuration: 0.06, thenDragTo: to, withVelocity: .slow,
+                 thenHoldForDuration: 0.20)
+    }
+    XCTAssertTrue(card(1).waitForExistence(timeout: 18), app.debugDescription)
+    let frame = card(1).frame
+    try await Task.sleep(for: .seconds(2))
+    XCTAssertEqual(card(1).frame.width, frame.width, accuracy: 1)
+    XCTAssertEqual(card(1).frame.height, frame.height, accuracy: 1)
+    capture("20a-delayed-cold", app)
+
+    drag(0.23, 0.83)
+    XCTAssertTrue(card(13).waitForExistence(timeout: 14), app.debugDescription)
+    XCTAssertTrue(card(14).exists)
+    XCTAssertFalse(card(1).exists)
+    try await Task.sleep(for: .seconds(2))
+    capture("20b-changed-refresh", app)
+    // Same first page: an instrumentation check below the UI layer rejects
+    // duplicate bitmap entries, including ones too short for screenshots.
+    drag(0.23, 0.83)
+    try await Task.sleep(for: .milliseconds(1200))
+    XCTAssertTrue(card(13).isHittable)
+    capture("20c-identical-refresh", app)
+
+    app.tabBars.buttons["搜索"].tap()
+    XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 8))
+    app.tabBars.buttons["首页"].tap()
+    XCTAssertTrue(card(13).waitForExistence(timeout: 10))
+    XCTAssertTrue(card(13).isHittable)
+
+    for _ in 0..<6 {
+      if card(15).exists && card(15).isHittable { break }
+      drag(0.80, 0.26)
+    }
+    XCTAssertTrue(card(15).waitForExistence(timeout: 12), app.debugDescription)
+    try await Task.sleep(for: .seconds(2))
+    capture("20d-append", app)
+    for _ in 0..<6 {
+      if card(13).exists && card(13).isHittable { break }
+      drag(0.26, 0.80)
+    }
+    XCTAssertTrue(card(13).isHittable)
+    capture("20e-warm-return", app)
+    app.terminate()
+
+    let reduced = launch(arguments + ["--gallery-motion-reduced"])
+    XCTAssertTrue(reduced.buttons["artwork-1"].waitForExistence(timeout: 18))
+    try await Task.sleep(for: .seconds(2))
+    capture("20f-reduced-motion", reduced)
+  }
+
   @MainActor
   func testDiscoverRankingsAndRememberedGalleryLayout() {
     let app = launch()

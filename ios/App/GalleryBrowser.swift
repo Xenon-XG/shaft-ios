@@ -274,11 +274,11 @@ struct ArtworkGrid: View {
           }
       }
     }
-    .modifier(GalleryArrivalMotion(artworkID: artwork.id))
   }
 }
 
 private struct GalleryQuickBookmark: View {
+  @Environment(\.galleryBookmarkIntent) private var previewIntent
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(SessionStore.self) private var session
   @State private var localBookmark: Bool?
@@ -337,7 +337,7 @@ private struct GalleryQuickBookmark: View {
     Task { @MainActor in
       defer { if session.revision == revision { busy = false } }
       do {
-        try await session.setBookmark(enabled, artworkID: artwork.id)
+        try await session.setBookmark(enabled, artworkID: artwork.id, onIntent: previewIntent)
         if session.revision == revision { localBookmark = enabled }
       } catch {
         if session.revision == revision { self.error = error.localizedDescription }
@@ -419,7 +419,8 @@ private struct ArtworkCard: View {
           PixivImage(
             url: square ? artwork.thumbnail : artwork.uncroppedThumbnail ?? artwork.thumbnail,
             maxPixels: square ? 480 : 760, label: artwork.title, contentMode: .fill,
-            cacheThumbnail: true, downloadedCoverID: downloaded ? artwork.id : nil)
+            cacheThumbnail: true, downloadedCoverID: downloaded ? artwork.id : nil,
+            galleryArtworkID: artwork.id)
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(alignment: .topTrailing) {

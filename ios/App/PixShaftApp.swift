@@ -33,7 +33,9 @@ struct PixShaftApp: App {
         } else {
           TabView(selection: $selectedTab) {
             AppNavigation(resetID: discoveryRoot, path: $discoveryPath) {
-              DiscoverView { discoveryPath.append(DiscoveryPage.rankings) }
+              DiscoverView(
+                openRankings: { discoveryPath.append(DiscoveryPage.rankings) },
+                pureBrowsing: $discoverPureBrowsing)
                 .toolbar(discoverPureBrowsing && discoveryPath.isEmpty ? .hidden : .automatic, for: .tabBar)
             }
             .tag(AppTab.discover)
@@ -53,6 +55,8 @@ struct PixShaftApp: App {
               .tag(AppTab.library)
               .tabItem { Label("我的", systemImage: "person.crop.circle") }
           }
+          .modifier(DiscoveryTabMotion(
+            enabled: selectedTab == .discover && discoveryPath.isEmpty && !discoverPureBrowsing))
           .onChange(of: preferences.showsRestrictedRanking) { _, enabled in
             if !enabled && selectedTab == .restricted { selectedTab = .discover }
           }
@@ -397,5 +401,178 @@ private struct PixShaftDestinations: ViewModifier {
       .navigationDestination(for: CommentRoute.self) { route in
         CommentView(route: route)
       }
+  }
+}
+
+// Leave the glass, hit targets and selection animation to the system. On
+// iPhone, scrolling into the feed gives the artwork the extra space.
+private struct DiscoveryTabMotion: ViewModifier {
+  let enabled: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  func body(content: Content) -> some View {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      let allowCollapse = enabled && !reduceMotion && !voiceOver && !typeSize.isAccessibilitySize
+      content.tabBarMinimizeBehavior(allowCollapse ? .onScrollDown : .never)
+    } else {
+      content
+    }
+    #else
+    content
+    #endif
+  }
+}
+
+private struct GalleryBookmarkIntentKey: EnvironmentKey {
+  static let defaultValue: (@MainActor (PendingChange) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+  var galleryBookmarkIntent: (@MainActor (PendingChange) -> Void)? {
+    get { self[GalleryBookmarkIntentKey.self] }
+    set { self[GalleryBookmarkIntentKey.self] = newValue }
+  }
+}
+
+// No card chrome or feed insertion: after a confirmed heart tap, show only
+// decoded thumbnails in a temporary shelf above the tab bar. Never auto-open.
+@MainActor
+struct DiscoveryBookmarkPreviews: ViewModifier {
+  let enabled: Bool
+  @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
+  @Environment(\.openWorkInSplitPane) private var openWork
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @AppStorage("discover.relatedAfterHeart.v1") private var optedIn = true
+  @State private var cue: BookmarkPreviewCue?
+  @State private var covers: [Cover] = []
+
+  private struct Cover: Identifiable {
+    let artwork: Artwork
+    let image: UIImage
+    var id: Int64 { artwork.id }
+  }
+
+  private var eligible: Bool {
+    enabled && optedIn && session.user != nil && phase == .active
+  }
+
+  private var confirmed: UUID? {
+    guard eligible, let cue, cue.changeID == session.lastSyncedArtworkBookmark else { return nil }
+    return cue.changeID
+  }
+
+  func body(content: Content) -> some View {
+    content
+      .environment(\.galleryBookmarkIntent, { change in
+        reset()
+        if eligible { cue = BookmarkPreviewCue(change, session: session.revision) }
+      })
+      .overlay(alignment: .bottom) {
+        if confirmed != nil && !covers.isEmpty {
+          shelf
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            .task(id: voiceOver) {
+              guard !voiceOver else { return }
+              do { try await Task.sleep(for: .seconds(5)) } catch { return }
+              dismissShelf()
+            }
+        }
+      }
+      .task(id: confirmed) {
+        guard let ticket = cue, current(ticket) else { return }
+        await load(ticket)
+      }
+      .onChange(of: eligible) { _, active in if !active { reset() } }
+      .onChange(of: session.revision) { _, _ in reset() }
+      .onChange(of: preferences.filterRevision) { _, _ in reset() }
+      .onDisappear { reset() }
+  }
+
+  private var shelf: some View {
+    HStack(spacing: 6) {
+      if !typeSize.isAccessibilitySize {
+        Text("相似作品").font(.caption.weight(.medium)).lineLimit(1)
+          .padding(.horizontal, 4)
+      }
+      ForEach(covers) { cover in
+        Group {
+          if let openWork {
+            Button { openWork(.artwork(cover.artwork)); reset() } label: { thumbnail(cover) }
+          } else {
+            NavigationLink(value: ArtworkRoute.artwork(cover.artwork)) { thumbnail(cover) }
+          }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("相似作品，\(cover.artwork.title)，\(cover.artwork.creator)")
+        .accessibilityIdentifier("discover.similar.\(cover.id)")
+      }
+      Button(action: dismissShelf) {
+        Image(systemName: "xmark").font(.footnote.weight(.medium))
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("收起相似作品")
+      .accessibilityIdentifier("discover.hideSimilar")
+    }
+    .padding(6)
+    .background {
+      let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
+      if reduceTransparency { shape.fill(ShaftTheme.surface) }
+      else { shape.fill(.regularMaterial) }
+    }
+    .padding(.horizontal, 8)
+    .padding(.bottom, 10)
+  }
+
+  private func thumbnail(_ cover: Cover) -> some View {
+    Image(uiImage: cover.image).resizable().scaledToFill()
+      .frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 11))
+  }
+
+  private func reset() {
+    cue = nil
+    covers = []
+  }
+
+  private func dismissShelf() {
+    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { reset() }
+  }
+
+  private func current(_ ticket: BookmarkPreviewCue) -> Bool {
+    !Task.isCancelled && cue == ticket && ticket.accepts(
+      confirmation: confirmed, session: session.revision,
+      pending: session.pendingChange(.artworkBookmark, targetID: ticket.artworkID))
+  }
+
+  private func load(_ ticket: BookmarkPreviewCue) async {
+    do {
+      let page: ArtworkBatch = try await session.request { access in
+        guard let access else { throw PixivError.authenticationRequired }
+        return try await session.client.feed(.related(ticket.artworkID), cursor: nil, access: access)
+      }
+      guard current(ticket) else { return }
+      var decoded: [Cover] = []
+      for artwork in ticket.candidates(in: page.items, filter: preferences.filter) {
+        guard current(ticket), let url = artwork.thumbnail else { return }
+        if let image = try? await ArtworkImageCache.shared.image(
+          at: url, size: 160, client: session.client, route: preferences.imageRoute, cacheThumbnail: true
+        ) {
+          decoded.append(Cover(artwork: artwork, image: image))
+        }
+      }
+      guard current(ticket), !decoded.isEmpty else { return }
+      withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { covers = decoded }
+    } catch {
+      // Related content is optional. Never report a second network error
+      // as a failed bookmark or replace the user's current feed.
+    }
   }
 }

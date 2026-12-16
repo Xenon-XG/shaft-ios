@@ -6,8 +6,8 @@ import PixShaftCore
 @Observable
 final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   private(set) var items: [Item] = []
-  private(set) var arrivalRevision = 0
-  private(set) var arrivalIDs: [Item.ID] = []
+  private(set) var arrivals = ArtworkArrivalQueue()
+  private var hasFirstPage = false
   private(set) var cursor: PageCursor?
   private(set) var isLoading = false
   private(set) var isLoadingMore = false
@@ -27,7 +27,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
 
   func load(
     _ feed: Source, session: SessionStore, contentRevision: Int, snapshot: SnapshotReader?,
-    usesAccount: Bool, using loader: Loader
+    usesAccount: Bool, automatic: Bool = false, using loader: Loader
   ) async {
     let revision = session.revision
     if currentFeed != feed || currentSession != revision
@@ -36,7 +36,11 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       items = []
       cursor = nil
       seenCursors.removeAll()
-      arrivalIDs = []
+      arrivals = ArtworkArrivalQueue()
+      hasFirstPage = false
+    } else if automatic, Item.self == Artwork.self, hasFirstPage, !items.isEmpty {
+      // A tab or detail round trip must not replace a scrolled, paginated feed.
+      return
     }
     currentFeed = feed
     currentSession = revision
@@ -52,6 +56,9 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     if items.isEmpty, let snapshot {
       let cached = await snapshot()
       guard requestID == id, session.revision == revision, !Task.isCancelled else { return }
+      if let cards = cached as? [Artwork] {
+        arrivals.stage(cards.map(\.id), existing: [], batch: .initial)
+      }
       items = cached
     }
 
@@ -63,6 +70,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       guard requestID == id, session.revision == revision else { return }
       seenCursors.removeAll()
       merge(batch, replacing: true)
+      hasFirstPage = true
     } catch {
       guard requestID == id, session.revision == revision, !Task.isCancelled else { return }
       self.error = error.localizedDescription
@@ -107,10 +115,12 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     var ids = replacing ? Set<Item.ID>() : previous
     let newItems = batch.items.filter { ids.insert($0.id).inserted }
     pageAddedItems = !newItems.isEmpty
+    if let cards = newItems as? [Artwork] {
+      let existing = Set(previous.compactMap { $0 as? Int64 })
+      arrivals.stage(cards.map(\.id), existing: existing,
+                     batch: replacing ? (items.isEmpty ? .initial : .refresh) : .nextPage)
+    }
     if replacing {
-      let arrivals = newItems.map(\.id).filter { !previous.contains($0) }
-      arrivalRevision &+= 1
-      arrivalIDs = Array(arrivals.prefix(8))
       items = newItems
     } else {
       items.append(contentsOf: newItems)

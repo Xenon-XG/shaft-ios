@@ -3,7 +3,7 @@ name: iOS preview targeted regression
 on:
   push:
     branches: [fix/ios-parity-preview]
-    paths: [.github/workflows/ios-preview-regression.yml, ios/App/GalleryBrowser.swift]
+    paths: [.github/workflows/ios-preview-regression.yml, ios/App/GalleryBrowser.swift, ios/App/PixivImage.swift, ios/App/ArtworkFeeds.swift, ios/App/FeedModel.swift, ios/UITests/verify-gallery-motion.py, ios/Sources/PixShaftCore/ArtworkArrivalQueue.swift, ios/Sources/PixShaftCore/GalleryMotionFixture.swift]
   workflow_dispatch:
 
 permissions:
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [navigation, shelf, card]
+        group: [motion, navigation, shelf, card]
     env:
       GROUP: ${{ matrix.group }}
     steps:
@@ -58,6 +58,17 @@ jobs:
         run: |
           set -euo pipefail
           case "$GROUP" in
+            motion)
+              tests=(testArtworkBitmapMotion)
+              export TEST_RUNNER_EXPECT_GALLERY_MOTION=1
+              xcrun simctl io "$SIM" recordVideo --codec=h264 --force "$RUNNER_TEMP/gallery.mov" &
+              capture=$!
+              finish_capture() {
+                kill -INT "$capture" 2>/dev/null || true
+                wait "$capture" || true
+              }
+              trap finish_capture EXIT
+              ;;
             navigation) tests=(testWidgetLinksOpenTheRequestedFeed) ;;
             card) tests=(testGalleryCardHasIndependentBookmarkAndRelatedActions testOfflineArtworkDetailAndViewer testPureBrowsingHidesChromeAndCanAlwaysBeExited) ;;
             shelf) tests=(testEmptyNovelShelfUsesOneCompactLabeledImportEntry testSettingsExposeMigrationAndOptInRankingTab) ;;
@@ -70,6 +81,15 @@ jobs:
             ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
             -resultBundlePath "$RUNNER_TEMP/Review.xcresult" \
             "${selectors[@]}" test-without-building | tee "$RUNNER_TEMP/$GROUP.log"
+      - name: Check real decoded pixels and suppress duplicate entrances
+        if: always() && matrix.group == 'motion'
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          container=$(xcrun simctl get_app_container "$SIM" org.pixshaft.ios data)
+          cp "$container"/Library/Caches/gallery-*.tsv "$RUNNER_TEMP/"
+          python3 ios/UITests/verify-gallery-motion.py "$RUNNER_TEMP" | tee "$RUNNER_TEMP/gallery-verdict.log"
+          test -s "$RUNNER_TEMP/gallery.mov"
       - name: Export diagnostic screenshots
         if: always()
         timeout-minutes: 3
@@ -85,5 +105,8 @@ jobs:
           path: |
             ${{ runner.temp }}/Review/
             ${{ runner.temp }}/${{ matrix.group }}.log
+            ${{ runner.temp }}/gallery.mov
+            ${{ runner.temp }}/gallery-*.tsv
+            ${{ runner.temp }}/gallery-verdict.log
           retention-days: 3
           if-no-files-found: warn

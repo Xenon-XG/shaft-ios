@@ -109,6 +109,9 @@ struct PixivImage: View {
   var cacheThumbnail = false
   var localFile: URL? = nil
   var downloadedCoverID: Int64? = nil
+  var galleryArtworkID: Int64? = nil
+  @Environment(\.galleryArrivals) private var arrivals
+  @State private var loadedKey: LoadKey?
 
   @State private var image: UIImage?
   @State private var failed = false
@@ -124,11 +127,18 @@ struct PixivImage: View {
   }
 
   var body: some View {
+    let key = LoadKey(url: url, localFile: localFile, downloadedCoverID: downloadedCoverID,
+                      retry: retryCount, pixels: maxPixels, route: preferences.imageRoute)
     ZStack {
       ShaftTheme.placeholder
       if let image {
         if allowsZoom {
           ZoomableArtwork(image: image, label: label)
+        } else if let id = galleryArtworkID, let arrivals {
+          // Only the decoded image moves. Placeholder, title, tap target and
+          // the bookmark remain in their final, stable layout throughout.
+          GalleryBitmap(image: image, id: id, queue: arrivals)
+            .accessibilityLabel(label)
         } else {
           Image(uiImage: image)
             .resizable()
@@ -149,14 +159,16 @@ struct PixivImage: View {
             .foregroundStyle(ShaftTheme.muted)
             .accessibilityHidden(true)
         }
-      } else {
+      } else if galleryArtworkID == nil {
         ProgressView().accessibilityHidden(!showsRetry)
       }
     }
     .clipped()
-    .task(id: LoadKey(url: url, localFile: localFile, downloadedCoverID: downloadedCoverID,
-                      retry: retryCount, pixels: maxPixels, route: preferences.imageRoute)) {
+    .task(id: key) {
+      // A tab or detail round trip can restart a .task without a new URL.
+      if galleryArtworkID != nil, loadedKey == key, image != nil { return }
       failed = false
+      loadedKey = nil
       image = nil
       var preferredFile = localFile
       if preferredFile == nil, let downloadedCoverID {
@@ -166,7 +178,7 @@ struct PixivImage: View {
       if let preferredFile, let local = try? await ArtworkImageCache.shared.localImage(
         at: preferredFile, size: maxPixels, cacheThumbnail: cacheThumbnail)
       {
-        if !Task.isCancelled { image = local }
+        if !Task.isCancelled { loadedKey = key; image = local }
         return
       }
       guard !Task.isCancelled else { return }
@@ -176,10 +188,156 @@ struct PixivImage: View {
           at: url, size: maxPixels, client: session.client, route: preferences.imageRoute, cacheThumbnail: cacheThumbnail
         )
         try Task.checkCancellation()
+        loadedKey = key
         image = loaded
       } catch {
         if !Task.isCancelled { failed = true }
       }
+    }
+  }
+}
+
+// Lazy stacks can decode a cell while it is still below the fold. Quantize
+// geometry to three states; a scroll does not redraw every card every frame.
+private struct GalleryBitmap: View {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @State private var side = 0
+  let image: UIImage
+  let id: Int64
+  let queue: ArtworkArrivalQueue
+
+  var body: some View {
+    #if DEBUG && targetEnvironment(simulator)
+    let reduced = systemReduceMotion || GalleryMotionFixture.reduceMotion
+    #else
+    let reduced = systemReduceMotion
+    #endif
+    GalleryImagePlane(image: image, id: id, queue: queue, side: side, reduced: reduced)
+      .onGeometryChange(for: Int.self) { proxy in
+        guard let viewport = proxy.bounds(of: .scrollView) else { return 1 }
+        let frame = CGRect(origin: .zero, size: proxy.size)
+        let visible = frame.intersection(viewport)
+        guard visible.width > 0, visible.height >= min(18, frame.height) else { return 0 }
+        return frame.midX < viewport.midX ? -1 : 1
+      } action: { side = $0 }
+      .onDisappear { side = 0 }
+  }
+}
+
+private struct GalleryImagePlane: UIViewRepresentable {
+  let image: UIImage
+  let id: Int64
+  let queue: ArtworkArrivalQueue
+  let side: Int
+  let reduced: Bool
+
+  func makeUIView(context: Context) -> Plane { Plane(frame: .zero) }
+
+  func updateUIView(_ view: Plane, context: Context) {
+    view.display(image: image, id: id, queue: queue, side: side, reduced: reduced)
+  }
+
+  // Use the card proposal, never the intrinsic bitmap dimensions.
+  func sizeThatFits(_ proposal: ProposedViewSize, uiView: Plane, context: Context) -> CGSize? {
+    proposal.replacingUnspecifiedDimensions()
+  }
+
+  final class Plane: UIView {
+    private var artworkID: Int64?
+    private var arrivalQueue: ArtworkArrivalQueue?
+    private var direction = 0
+    private var reduceMotion = false
+    private let bitmap = UIImageView()
+    private let animationKey = "gallery.image.entry"
+
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      isUserInteractionEnabled = false
+      clipsToBounds = true
+      bitmap.contentMode = .scaleAspectFill
+      addSubview(bitmap)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      bitmap.frame = bounds
+      revealIfReady()
+    }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      if window == nil { bitmap.layer.removeAnimation(forKey: animationKey) }
+      else { revealIfReady() }
+    }
+
+    func display(image: UIImage, id: Int64, queue: ArtworkArrivalQueue, side: Int, reduced: Bool) {
+      if bitmap.image !== image || artworkID != id || arrivalQueue !== queue {
+        bitmap.layer.removeAnimation(forKey: animationKey)
+        bitmap.image = image
+        artworkID = id
+        arrivalQueue = queue
+        #if DEBUG && targetEnvironment(simulator)
+        GalleryMotionFixture.note("decoded", id: id)
+        #endif
+      }
+      direction = side
+      reduceMotion = reduced
+      if reduced || side == 0 { bitmap.layer.removeAnimation(forKey: animationKey) }
+      revealIfReady()
+    }
+
+    private func revealIfReady() {
+      guard let id = artworkID, let queue = arrivalQueue, bitmap.image != nil else { return }
+      guard queue.contains(id) else {
+        bitmap.isHidden = false
+        return
+      }
+      // Hide before the very first frame; never flash the destination image
+      // and then rewind it. A prefetch is not an appearance.
+      guard window != nil, direction != 0, bounds.width > 0, bounds.height > 0 else {
+        bitmap.isHidden = true
+        return
+      }
+      bitmap.isHidden = false
+      guard let cue = queue.take(id, visible: true, reduceMotion: reduceMotion) else {
+        #if DEBUG && targetEnvironment(simulator)
+        GalleryMotionFixture.note("still", id: id)
+        #endif
+        return
+      }
+
+      let x = Double(direction) * cue.travel(width: bounds.width)
+      let shift = CABasicAnimation(keyPath: "transform.translation.x")
+      shift.fromValue = x
+      shift.toValue = 0
+      shift.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.78, 0.2, 1)
+      shift.duration = cue.duration
+      let opacity = CABasicAnimation(keyPath: "opacity")
+      opacity.fromValue = 0
+      opacity.toValue = 1
+      opacity.duration = cue.duration * 0.58
+      opacity.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+      let entrance = CAAnimationGroup()
+      entrance.animations = [shift, opacity]
+      entrance.duration = cue.duration
+      entrance.beginTime = bitmap.layer.convertTime(CACurrentMediaTime(), from: nil) + cue.delay
+      entrance.fillMode = .backwards
+      bitmap.layer.add(entrance, forKey: animationKey)
+      #if DEBUG && targetEnvironment(simulator)
+      GalleryMotionFixture.note(cue.isPage ? "page" : "enter", id: id, x: x)
+      if GalleryMotionFixture.enabled {
+        for t in [0.08, 0.18, 0.30] {
+          DispatchQueue.main.asyncAfter(deadline: .now() + cue.delay + t) { [weak self] in
+            guard let self, self.artworkID == id, let layer = self.bitmap.layer.presentation(),
+                  layer.contents != nil, layer.opacity > 0, !self.bitmap.isHidden else { return }
+            GalleryMotionFixture.note("pixels", id: id, x: layer.transform.m41)
+          }
+        }
+      }
+      #endif
     }
   }
 }

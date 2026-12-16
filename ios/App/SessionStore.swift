@@ -9,7 +9,11 @@ import UIKit
 @MainActor
 @Observable
 final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProviding {
+  #if DEBUG && targetEnvironment(simulator)
+  let client = GalleryMotionFixture.enabled ? GalleryMotionFixture.client() : PixivClient()
+  #else
   let client = PixivClient()
+  #endif
   let snapshots = FeedSnapshots(
     directory: URL.cachesDirectory.appending(path: "PixShaft/Feeds", directoryHint: .isDirectory))
   private(set) var pendingChanges: [PendingChange] = []
@@ -18,6 +22,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private(set) var accounts: [PixivTokens.User] = []
   private(set) var revision = UUID()
   private(set) var bookmarkRevision = 0
+  private(set) var lastSyncedArtworkBookmark: UUID?
   private(set) var novelMarkerRevision = 0
   private(set) var seriesRevision = 0
   private(set) var followRevision = 0
@@ -257,6 +262,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     accessToken = nil
     expiration = .distantPast
     revision = UUID()
+    lastSyncedArtworkBookmark = nil
     syncTask?.cancel()
     syncTask = nil
     rescanChanges = false
@@ -299,12 +305,13 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
 
   func setBookmark(
     _ enabled: Bool, artworkID: Int64, visibility: WorkVisibility = .privateOnly,
-    tags: [String] = []
+    tags: [String] = [], onIntent: (@MainActor (PendingChange) -> Void)? = nil
   ) async throws {
-    try await enqueue(
-      PendingChange(
-        kind: .artworkBookmark, targetID: artworkID, enabled: enabled,
-        bookmarkVisibility: visibility, bookmarkTags: tags))
+    let change = PendingChange(
+      kind: .artworkBookmark, targetID: artworkID, enabled: enabled,
+      bookmarkVisibility: visibility, bookmarkTags: tags)
+    onIntent?(change)
+    try await enqueue(change)
   }
 
   func setNovelBookmark(
@@ -416,6 +423,9 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
         try await changes.remove(next.id, accountID: accountID)
         guard revision == scope, !Task.isCancelled else { return }
         networkFailures = 0
+        if next.kind == .artworkBookmark {
+          lastSyncedArtworkBookmark = next.enabled ? next.id : nil
+        }
         switch next.kind {
         case .artworkBookmark, .novelBookmark: bookmarkRevision &+= 1
         case .artistFollow: followRevision &+= 1

@@ -7,7 +7,7 @@ struct DiscoverView: View {
   let openRankings: () -> Void
   @State private var section = DiscoverSection.recommendations
   @State private var destination: DiscoveryDestination?
-  @AppStorage("discoverPureBrowsing.v1") private var pureBrowsing = false
+  @Binding var pureBrowsing: Bool
 
   private enum DiscoveryDestination: Hashable {
     case trending, following, shaft
@@ -34,11 +34,14 @@ struct DiscoverView: View {
         // No hero/header is inserted above the artwork, even in normal mode.
         GeometryReader { geometry in
           ArtworkFeedView(feed: section.feed, emptyMessage: "暂时没有作品。", immersive: pureBrowsing)
+            .modifier(DiscoveryBookmarkPreviews(
+              enabled: !pureBrowsing && section == .recommendations && destination == nil))
             .overlay(alignment: .top) {
               if pureBrowsing {
                 LinearGradient(colors: [ShaftTheme.background.opacity(0.82), .clear],
                                startPoint: .top, endPoint: .bottom)
                   .frame(height: geometry.safeAreaInsets.top + 10)
+                  .transition(.opacity)
                   .allowsHitTesting(false)
                   .accessibilityHidden(true)
               }
@@ -46,7 +49,7 @@ struct DiscoverView: View {
             .overlay(alignment: .bottomLeading) {
               ZStack {
                 if pureBrowsing {
-                  Button { pureBrowsing = false } label: {
+                  Button { setPureBrowsing(false) } label: {
                     Label("退出纯看图", systemImage: "rectangle.compress.vertical")
                       .labelStyle(.iconOnly)
                       .frame(width: 44, height: 44)
@@ -59,7 +62,6 @@ struct DiscoverView: View {
                   .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 }
               }
-              .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: pureBrowsing)
             }
             .ignoresSafeArea(.container, edges: pureBrowsing ? .top : [])
         }
@@ -94,7 +96,7 @@ struct DiscoverView: View {
           GalleryOptionsButton()
           if session.user != nil || section == .recommendations {
             Button {
-              pureBrowsing = true
+              setPureBrowsing(true)
             } label: {
               Label("纯看图", systemImage: "rectangle.expand.vertical")
                 .labelStyle(.iconOnly)
@@ -113,6 +115,14 @@ struct DiscoverView: View {
     }
     .onChange(of: session.user?.id) { _, userID in
       if userID == nil { section = .recommendations }
+    }
+  }
+
+  // One transaction for the native navigation bar, tab bar, safe-area
+  // change and floating exit control. Never replace the underlying feed.
+  private func setPureBrowsing(_ enabled: Bool) {
+    withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+      pureBrowsing = enabled
     }
   }
 
@@ -518,7 +528,11 @@ struct ArtworkFeedView<Header: View>: View {
   }
 
   var body: some View {
+    #if DEBUG && targetEnvironment(simulator)
+    let key = GalleryMotionFixture.enabled ? nil : feed.snapshotKey(accountID: session.user?.id)
+    #else
     let key = feed.snapshotKey(accountID: session.user?.id)
+    #endif
     let revision = session.revision
     let filter = searchFilter
     PagedFeedView(
@@ -550,7 +564,6 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   @Environment(SessionStore.self) private var session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var showsBackToTop = false
-  @State private var animatedArrivalRevision: Int?
   let feed: Source
   let emptyMessage: String
   var contentRevision: Int = 0
@@ -620,10 +633,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
             }
             content(model.items)
               .environment(\.galleryPureBrowsing, immersive)
-              .environment(\.galleryArrival, GalleryArrival(
-                revision: model.arrivalRevision,
-                ids: animatedArrivalRevision == model.arrivalRevision
-                  ? model.arrivalIDs.compactMap { $0 as? Int64 } : []))
+              .environment(\.galleryArrivals, model.arrivals)
           }
 
           if model.isLoadingMore {
@@ -665,9 +675,9 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
       .onChange(of: feed) { _, _ in proxy.scrollTo("feed-start", anchor: .top) }
     }
     .background(ShaftTheme.background)
-    .refreshable { await refresh(animateArrival: true) }
+    .refreshable { await refresh() }
     .task(id: FeedIdentity(feed: feed, session: session.revision, content: contentRevision)) {
-      await refresh()
+      await refresh(automatic: true)
     }
   }
 
@@ -677,22 +687,11 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     }
   }
 
-  private func refresh(animateArrival: Bool = false) async {
-    animatedArrivalRevision = nil
-    let previousRevision = model.arrivalRevision
+  private func refresh(automatic: Bool = false) async {
     await model.load(
       feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
-      usesAccount: usesAccount, using: loadPage)
-    if animateArrival, !Task.isCancelled, model.arrivalRevision != previousRevision {
-      animatedArrivalRevision = model.arrivalRevision
-    }
+      usesAccount: usesAccount, automatic: automatic, using: loadPage)
   }
-}
-
-// Only cards new to a successful first page receive a cue; pagination and unchanged refreshes do not.
-struct GalleryArrival: Equatable, Sendable {
-  var revision = 0
-  var ids: [Int64] = []
 }
 
 private struct GalleryPureBrowsingKey: EnvironmentKey {
@@ -700,7 +699,7 @@ private struct GalleryPureBrowsingKey: EnvironmentKey {
 }
 
 private struct GalleryArrivalKey: EnvironmentKey {
-  static let defaultValue = GalleryArrival()
+  static let defaultValue: ArtworkArrivalQueue? = nil
 }
 
 extension EnvironmentValues {
@@ -709,39 +708,9 @@ extension EnvironmentValues {
     set { self[GalleryPureBrowsingKey.self] = newValue }
   }
 
-  var galleryArrival: GalleryArrival {
+  var galleryArrivals: ArtworkArrivalQueue? {
     get { self[GalleryArrivalKey.self] }
     set { self[GalleryArrivalKey.self] = newValue }
-  }
-}
-
-struct GalleryArrivalMotion: ViewModifier {
-  @Environment(\.galleryArrival) private var arrival
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  let artworkID: Int64
-  @State private var latestArrival: Int?
-  @State private var appeared = true
-
-  func body(content: Content) -> some View {
-    let index = arrival.ids.firstIndex(of: artworkID)
-    content
-      .offset(x: !reduceMotion && !appeared ? ((index ?? 0).isMultiple(of: 2) ? -20 : 20) : 0)
-      .opacity(reduceMotion || appeared ? 1 : 0.30)
-      .task(id: arrival) {
-        guard !reduceMotion, let index, latestArrival != arrival.revision else {
-          appeared = true
-          return
-        }
-        latestArrival = arrival.revision
-        appeared = false
-        do {
-          try await Task.sleep(for: .milliseconds(12 + index * 23))
-          try Task.checkCancellation()
-          withAnimation(.easeOut(duration: 0.27)) { appeared = true }
-        } catch {
-          appeared = true
-        }
-      }
   }
 }
 
