@@ -317,6 +317,9 @@ struct ArtworkGrid: View {
   let artworks: [Artwork]
   var ownBookmarks = false
   var managesReadLater = false
+  // A gated provider may reuse our masonry mathematics, never the normal
+  // card, local cover, history, quick actions or navigation destinations.
+  var restrictedCard: ((Artwork, Double) -> AnyView)? = nil
   @State private var width = 0.0
   @State private var slideshow: ArtworkSlideshow.Playlist?
   @State private var batch: BatchWorkList?
@@ -361,8 +364,9 @@ struct ArtworkGrid: View {
   @ViewBuilder
   private var gallery: some View {
     let layout: GalleryLayout = typeSize.isAccessibilitySize ? .single
-      : pureBrowsing ? .masonry : preferences.galleryLayout
-    let downloaded = Set(downloads.downloads.lazy.filter { $0.status == .complete }.map(\.id))
+      : (pureBrowsing || restrictedCard != nil) ? .masonry : preferences.galleryLayout
+    let downloaded: Set<Int64> = restrictedCard != nil ? [] :
+      Set(downloads.downloads.lazy.filter { $0.status == .complete }.map(\.id))
     let count = GalleryLayout.columnCount(width: width, preferred: preferences.galleryColumns)
     let cardWidth = (width - Double(count - 1) * spacing) / Double(count)
     switch layout {
@@ -412,7 +416,16 @@ struct ArtworkGrid: View {
     .padding(.bottom, artworks.isEmpty ? 0 : -spacing)
   }
 
+  @ViewBuilder
   private func card(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>) -> some View {
+    if let restrictedCard {
+      restrictedCard(artwork, ratio)
+    } else {
+      ordinaryCard(artwork, ratio: ratio, square: square, downloaded: downloaded)
+    }
+  }
+
+  private func ordinaryCard(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>) -> some View {
     let waiting = arrivals?.awaitsSurface(artwork.id) == true
     let surface = waiting ? GalleryCardSurface(
       artwork: artwork, showsCaption: !pureBrowsing, session: session,
