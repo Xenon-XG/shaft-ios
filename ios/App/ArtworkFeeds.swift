@@ -320,6 +320,7 @@ func rankingDay(_ date: Date) -> String {
 }
 
 struct SearchView: View {
+  @Environment(SessionStore.self) private var session
   @Environment(SearchLibrary.self) private var history
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var text = ""
@@ -330,8 +331,9 @@ struct SearchView: View {
   @State private var invalidLink = false
   @State private var initialQuery: String?
 
-  init(query: String? = nil) {
+  init(query: String? = nil, options: SearchOptions = SearchOptions()) {
     _initialQuery = State(initialValue: query)
+    _options = State(initialValue: options)
   }
 
   var body: some View {
@@ -349,10 +351,7 @@ struct SearchView: View {
     .navigationTitle("搜索")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
-        SearchHistoryButton(scope: .artwork) { query in
-          text = query
-          submit(query)
-        }
+        SearchHistoryButton(scope: .artwork, select: restore)
         if !keyword.isEmpty { GalleryOptionsButton() }
       }
     }
@@ -453,11 +452,10 @@ struct SearchView: View {
       BrowseLinks {
         ForEach(entries.prefix(6)) { entry in
           Button {
-            text = entry.text
-            submit(entry.text)
+            restore(entry.text)
           } label: {
             BrowseRow(title: entry.text, symbol: entry.pinned ? "pin.fill" : "clock",
-                      detail: entry.tagTranslation)
+                      detail: entry.tagTranslation ?? (entry.hasFilters ? "含筛选条件" : nil))
           }
           .accessibilityIdentifier("search.entry.\(entry.id)")
           .contextMenu {
@@ -468,6 +466,12 @@ struct SearchView: View {
         }
       }
     }
+  }
+
+  private func restore(_ query: String) {
+    options = history.options(for: query, in: .artwork, signedIn: session.user != nil)
+    text = query
+    submit(query)
   }
 
   private func submit(_ query: String) {
@@ -481,7 +485,7 @@ struct SearchView: View {
       }
       open(link)
     } else {
-      history.record(value, in: .artwork)
+      history.record(value, in: .artwork, options: options)
       keyword = value
     }
   }
@@ -563,6 +567,7 @@ struct ArtworkFeedView<Header: View>: View {
 struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: View, Header: View>: View {
   @Environment(SessionStore.self) private var session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.gallerySuggestionShelfVisible) private var shelfVisible
   @State private var showsBackToTop = false
   let feed: Source
   let emptyMessage: String
@@ -670,6 +675,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
           }
           .accessibilityLabel("回到顶部")
           .padding(16)
+          .padding(.bottom, shelfVisible ? 68 : 0)
         }
       }
       .onChange(of: feed) { _, _ in proxy.scrollTo("feed-start", anchor: .top) }

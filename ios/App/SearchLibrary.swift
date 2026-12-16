@@ -38,8 +38,17 @@ final class SearchLibrary {
     history = updated
   }
 
-  func record(_ query: String, in scope: SearchScope) {
-    modify { try $0.record(query, in: scope) }
+  func record(_ query: String, in scope: SearchScope, options: SearchOptions? = nil) {
+    modify { try $0.record(query, in: scope, options: options) }
+  }
+
+  func savePreset(_ query: String, options: SearchOptions, in scope: SearchScope) {
+    modify { try $0.savePreset(query, options: options, in: scope) }
+  }
+
+  func options(for text: String, in scope: SearchScope, signedIn: Bool) -> SearchOptions {
+    entries(in: scope).first { $0.text == text }?.restoredOptions(in: scope, signedIn: signedIn)
+      ?? SearchOptions()
   }
 
   func toggleTag(_ name: String, translation: String?, in scope: SearchScope) {
@@ -157,6 +166,9 @@ private struct SearchHistorySheet: View {
             } label: {
               VStack(alignment: .leading, spacing: 3) {
                 Text(item.text).foregroundStyle(.primary)
+                if item.hasFilters {
+                  Text("含筛选条件").font(.caption).foregroundStyle(.secondary)
+                }
                 if let translation = item.tagTranslation, !translation.isEmpty, translation != item.text {
                   Text(translation).font(.footnote).foregroundStyle(.secondary)
                 }

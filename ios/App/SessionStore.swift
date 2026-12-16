@@ -39,9 +39,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     case device = "本机配置"
   }
 
-  @ObservationIgnored private let changes = PendingChanges(
-    directory: URL.applicationSupportDirectory.appending(
-      path: "PixShaft/AccountChanges", directoryHint: .isDirectory))
+  @ObservationIgnored private let changes: PendingChanges
   @ObservationIgnored private var syncTask: Task<Void, Never>?
   @ObservationIgnored private var rescanChanges = false
 
@@ -67,7 +65,34 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     bundledProfile = PixivLoginProfile(
       clientID: value("PixivClientID"), clientSecret: value("PixivClientSecret"),
       hashSalt: value("PixivClientHashSalt"))
+    let queue = URL.applicationSupportDirectory.appending(
+      path: "PixShaft/AccountChanges", directoryHint: .isDirectory)
+    #if DEBUG && targetEnvironment(simulator)
+    changes = PendingChanges(directory: GalleryMotionFixture.enabled
+      ? URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+      : queue)
+    #else
+    changes = PendingChanges(directory: queue)
+    #endif
     super.init()
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.enabled {
+      // No reads or writes to the simulator's saved profiles or accounts.
+      // Only the dedicated heart test uses a synthetic, in-memory identity.
+      if GalleryMotionFixture.bookmark,
+        let fixture = try? JSONDecoder().decode(PixivTokens.User.self, from:
+          Data(#"{"id":700000000047,"name":"测试访客"}"#.utf8))
+      {
+        loginProfile = PixivLoginProfile(
+          clientID: "fixture-only", clientSecret: "fixture-only", hashSalt: "fixture-only")
+        apply(PixivSessionVault(
+          sessions: [.init(refreshToken: "fixture-only", user: fixture)], activeID: fixture.id))
+        accessToken = "fixture-only"
+        expiration = .distantFuture
+      }
+      return
+    }
+    #endif
     do {
       try loadPendingImports()
     } catch {

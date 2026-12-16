@@ -46,8 +46,14 @@ public struct SearchTerms: Equatable, Sendable {
   }
 }
 
-public struct SearchOptions: Hashable, Sendable {
-  public enum Sort: String, CaseIterable, Sendable {
+public struct SearchOptions: Hashable, Codable, Sendable {
+  /// Tag shortcuts, not a guarantee of the current number of bookmarks.
+  /// Keep iOS's 300 alongside the complete legacy UsersYori set.
+  public static let bookmarkTagPresets = [
+    100, 300, 500, 1_000, 2_000, 5_000, 7_500, 10_000, 20_000, 30_000, 50_000, 100_000,
+  ]
+
+  public enum Sort: String, CaseIterable, Codable, Sendable {
     case newest = "date_desc"
     case oldest = "date_asc"
     case popularPreview = "popular_preview"
@@ -66,7 +72,7 @@ public struct SearchOptions: Hashable, Sendable {
     }
   }
 
-  public enum Match: String, CaseIterable, Sendable {
+  public enum Match: String, CaseIterable, Codable, Sendable {
     case partialTag = "partial_match_for_tags"
     case exactTag = "exact_match_for_tags"
     case titleAndCaption = "title_and_caption"
@@ -82,18 +88,18 @@ public struct SearchOptions: Hashable, Sendable {
     }
   }
 
-  public enum Media: String, CaseIterable, Sendable {
+  public enum Media: String, CaseIterable, Codable, Sendable {
     case illustrationsAndAnimations = "illust_and_ugoira"
     case illustrations = "illust"
     case manga
     case animations = "ugoira"
   }
 
-  public enum Shape: String, CaseIterable, Sendable {
+  public enum Shape: String, CaseIterable, Codable, Sendable {
     case landscape, portrait, square
   }
 
-  public enum Length: String, CaseIterable, Sendable {
+  public enum Length: String, CaseIterable, Codable, Sendable {
     case characters = "text_length"
     case words = "word_count"
     case minutes = "reading_time"
@@ -107,7 +113,7 @@ public struct SearchOptions: Hashable, Sendable {
     }
   }
 
-  public struct Bounds: Hashable, Sendable {
+  public struct Bounds: Hashable, Codable, Sendable {
     public var minimum: Int?
     public var maximum: Int?
 
@@ -148,6 +154,41 @@ public struct SearchOptions: Hashable, Sendable {
   public var replaceableOnly = false
 
   public init() {}
+
+  /// Apply only options available to this scope and session. Do not mutate
+  /// the stored preset when opening an account-only search as a guest.
+  public func available(in scope: SearchScope, signedIn: Bool) -> Self {
+    guard scope != .artist else { return Self() }
+    var result = self
+    if !signedIn {
+      if sort != .oldest { result.sort = .newest }
+      if match == .novelKeyword { result.match = .partialTag }
+      result.hideBookmarked = false
+      result.shape = nil
+      result.width = Bounds()
+      result.height = Bounds()
+      result.drawingTool = nil
+      result.language = nil
+      result.novelGenre = nil
+    }
+    if scope == .novel {
+      if result.sort == .popularMale || result.sort == .popularFemale { result.sort = .newest }
+      if result.match == .titleAndCaption { result.match = .partialTag }
+      result.media = nil
+      result.shape = nil
+      result.width = Bounds()
+      result.height = Bounds()
+      result.drawingTool = nil
+    } else {
+      if result.match == .novelKeyword || result.match == .novelText { result.match = .partialTag }
+      result.novelGenre = nil
+      result.lengthUnit = .characters
+      result.length = Bounds()
+      result.originalOnly = false
+      result.replaceableOnly = false
+    }
+    return result
+  }
 
   func taggedWord(_ word: String) -> String {
     guard let bookmarkTagMinimum, bookmarkTagMinimum > 0 else { return word }

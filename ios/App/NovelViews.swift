@@ -27,8 +27,9 @@ struct NovelsView: View {
   @State private var invalidLink = false
   @State private var initialQuery: String?
 
-  init(query: String? = nil) {
+  init(query: String? = nil, options: SearchOptions = SearchOptions()) {
     _initialQuery = State(initialValue: query)
+    _options = State(initialValue: options)
   }
 
   private enum Section: String, CaseIterable {
@@ -72,6 +73,7 @@ struct NovelsView: View {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if keyword.isEmpty { SearchFiltersButton(options: $options, keyword: keyword, novel: true) }
         SearchHistoryButton(scope: .novel) { query in
+          options = history.options(for: query, in: .novel, signedIn: session.user != nil)
           input = query
           submit(query)
         }
@@ -152,10 +154,11 @@ struct NovelsView: View {
       directID = id
       return
     }
-    history.record(value, in: .novel)
     if let id = Novel.id(from: value) {
+      history.record(value, in: .novel)
       directID = id
     } else {
+      history.record(value, in: .novel, options: options)
       keyword = value
     }
   }

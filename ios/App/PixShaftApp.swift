@@ -430,7 +430,16 @@ private struct GalleryBookmarkIntentKey: EnvironmentKey {
   static let defaultValue: (@MainActor (PendingChange) -> Void)? = nil
 }
 
+private struct GallerySuggestionShelfKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
 extension EnvironmentValues {
+  var gallerySuggestionShelfVisible: Bool {
+    get { self[GallerySuggestionShelfKey.self] }
+    set { self[GallerySuggestionShelfKey.self] = newValue }
+  }
+
   var galleryBookmarkIntent: (@MainActor (PendingChange) -> Void)? {
     get { self[GalleryBookmarkIntentKey.self] }
     set { self[GalleryBookmarkIntentKey.self] = newValue }
@@ -471,6 +480,7 @@ struct DiscoveryBookmarkPreviews: ViewModifier {
 
   func body(content: Content) -> some View {
     content
+      .environment(\.gallerySuggestionShelfVisible, confirmed != nil && !covers.isEmpty)
       .environment(\.galleryBookmarkIntent, { change in
         reset()
         if eligible { cue = BookmarkPreviewCue(change, session: session.revision) }
@@ -499,7 +509,7 @@ struct DiscoveryBookmarkPreviews: ViewModifier {
   private var shelf: some View {
     HStack(spacing: 6) {
       if !typeSize.isAccessibilitySize {
-        Text("相似作品").font(.caption.weight(.medium)).lineLimit(1)
+        Text("相似作品").font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.78)
           .padding(.horizontal, 4)
       }
       ForEach(covers) { cover in

@@ -69,8 +69,8 @@ jobs:
               }
               trap finish_capture EXIT
               ;;
-            navigation) tests=(testWidgetLinksOpenTheRequestedFeed) ;;
-            card) tests=(testGalleryCardHasIndependentBookmarkAndRelatedActions testOfflineArtworkDetailAndViewer testPureBrowsingHidesChromeAndCanAlwaysBeExited) ;;
+            navigation) tests=(testWidgetLinksOpenTheRequestedFeed testPinnedSearchRestoresFiltersAfterRelaunch) ;;
+            card) tests=(testBookmarkOpensOnlyConfirmedRelatedPreviews testGalleryCardHasIndependentBookmarkAndRelatedActions testOfflineArtworkDetailAndViewer testPureBrowsingHidesChromeAndCanAlwaysBeExited) ;;
             shelf) tests=(testEmptyNovelShelfUsesOneCompactLabeledImportEntry testSettingsExposeMigrationAndOptInRankingTab) ;;
           esac
           selectors=()

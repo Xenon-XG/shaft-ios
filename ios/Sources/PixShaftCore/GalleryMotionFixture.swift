@@ -8,7 +8,9 @@ import UIKit
 public actor GalleryMotionFixture {
   private static let normal = ProcessInfo.processInfo.arguments.contains("--gallery-motion")
   public static let reduceMotion = ProcessInfo.processInfo.arguments.contains("--gallery-motion-reduced")
-  public static let enabled = normal || reduceMotion
+  public static let bookmark = ProcessInfo.processInfo.arguments.contains("--gallery-bookmark")
+  public static let enabled = normal || reduceMotion || bookmark
+  private var saved = false
   private static let lock = NSLock()
   private var firstPages = 0
   private let namespace = UUID().uuidString
@@ -19,7 +21,7 @@ public actor GalleryMotionFixture {
   }
 
   public static func note(_ stage: String, id: Int64, x: Double = 0) {
-    guard enabled else { return }
+    guard normal || reduceMotion else { return }
     lock.withLock {
       let mode = reduceMotion ? "reduced" : "normal"
       let file = URL.cachesDirectory.appending(path: "gallery-\(mode).tsv")
@@ -41,17 +43,37 @@ public actor GalleryMotionFixture {
     if url.host == "i.pximg.net", let id = Int64(url.deletingPathExtension().lastPathComponent) {
       Self.note("fetch", id: id)
       // Force the old metadata-triggered animation to have ended first.
-      try await Task.sleep(for: .milliseconds(750 + Int(id % 4) * 65))
+      try await Task.sleep(for: .milliseconds(Self.bookmark ? 120 : 750 + Int(id % 4) * 65))
       let bytes = await Self.postcard(Int(id))
       Self.note("bytes", id: id)
       return (bytes, http)
     }
-    guard url.path == "/v1/walkthrough/illusts" else { throw PixivError.invalidURL }
+    let ids: [Int]
     let paged = url.query == "page=2"
-    if !paged { firstPages += 1 }
-    Self.note(paged ? "append" : "batch", id: Int64(firstPages))
-    let ids = paged ? [12] + Array(15...24)
-      : firstPages == 1 ? Array(1...12) : [13, 14] + Array(3...12)
+    if Self.bookmark {
+      switch url.path {
+      case "/v1/illust/recommended": ids = Array(1...12)
+      case "/v2/illust/bookmark/add", "/v1/illust/bookmark/delete":
+        let form = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+        guard request.httpMethod == "POST", form.split(separator: "&").contains("illust_id=1")
+        else { throw PixivError.unexpectedResponse }
+        try await Task.sleep(for: .milliseconds(300))
+        saved = url.path.hasSuffix("/add")
+        return (Data("{}".utf8), http)
+      case "/v2/illust/related":
+        guard saved, URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+          .contains(where: { $0.name == "illust_id" && $0.value == "1" }) == true
+        else { throw PixivError.unexpectedResponse }
+        ids = [1, 25, 26, 25, 27] // Drop the source work and a repeated suggestion.
+      default: throw PixivError.invalidURL
+      }
+    } else {
+      guard url.path == "/v1/walkthrough/illusts" else { throw PixivError.invalidURL }
+      if !paged { firstPages += 1 }
+      Self.note(paged ? "append" : "batch", id: Int64(firstPages))
+      ids = paged ? [12] + Array(15...24)
+        : firstPages == 1 ? Array(1...12) : [13, 14] + Array(3...12)
+    }
     let works: [[String: Any]] = ids.map { id in
       let image = "https://i.pximg.net/fixture/\(namespace)/\(id).jpg"
       return ["id": id, "type": "illust", "title": Self.titles[(id - 1) % Self.titles.count],
@@ -59,7 +81,7 @@ public actor GalleryMotionFixture {
               "image_urls": ["medium": image], "width": 600, "height": Self.height(id)]
     }
     var result: [String: Any] = ["illusts": works]
-    if !paged {
+    if !paged && !Self.bookmark {
       result["next_url"] = "https://app-api.pixiv.net/v1/walkthrough/illusts?page=2"
     }
     return (try JSONSerialization.data(withJSONObject: result), http)

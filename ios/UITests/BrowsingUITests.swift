@@ -72,6 +72,34 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testBookmarkOpensOnlyConfirmedRelatedPreviews() async throws {
+    let app = launch(["--gallery-bookmark", "-discover.relatedAfterHeart.v1", "YES",
+                      "-discoverPureBrowsing.v1", "NO", "-galleryColumns.v1", "2",
+                      "-galleryLayout.v1", "masonry"])
+    let heart = app.buttons["artwork.quickBookmark.1"]
+    let shelf = app.buttons["discover.hideSimilar"]
+    XCTAssertTrue(heart.waitForExistence(timeout: 18), app.debugDescription)
+    XCTAssertFalse(heart.isSelected)
+    XCTAssertFalse(shelf.exists)
+    let frame = app.buttons["artwork-1"].frame
+    heart.tap()
+    XCTAssertTrue(shelf.waitForExistence(timeout: 12), app.debugDescription)
+    capture("20g-similar-after-heart", app)
+    let previews = app.buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "discover.similar."))
+    XCTAssertEqual(previews.count, 3)
+    XCTAssertFalse(app.buttons["discover.similar.1"].exists)
+    if shelf.exists { shelf.tap() }
+    XCTAssertTrue(shelf.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(heart.isSelected)
+    XCTAssertEqual(frame.minY, app.buttons["artwork-1"].frame.minY, accuracy: 1)
+    heart.tap()
+    try await Task.sleep(for: .seconds(1))
+    XCTAssertFalse(heart.isSelected)
+    XCTAssertFalse(shelf.exists)
+  }
+
+  @MainActor
   func testDiscoverRankingsAndRememberedGalleryLayout() {
     let app = launch()
     let explore = app.buttons["discover.explore"]
@@ -322,6 +350,47 @@ final class BrowsingUITests: XCTestCase {
     setting.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.50)).tap()
     XCTAssertEqual(setting.value as? String, "0", app.debugDescription)
     XCTAssertFalse(tab.exists)
+  }
+
+  @MainActor
+  func testPinnedSearchRestoresFiltersAfterRelaunch() {
+    let app = launch()
+    let searchTab = app.tabBars.buttons["搜索"]
+    XCTAssertTrue(searchTab.waitForExistence(timeout: 12))
+    searchTab.tap()
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    field.tap()
+    field.typeText("sunset harbor\n")
+    let pin = app.buttons["search.pinQuery"]
+    XCTAssertTrue(pin.waitForExistence(timeout: 10))
+    let filters = app.buttons["search.filters"]
+    filters.tap()
+    let dateMenu = app.buttons["search.filters.datePresets"]
+    XCTAssertTrue(dateMenu.waitForExistence(timeout: 5))
+    dateMenu.tap()
+    let week = app.buttons["最近 7 天"].firstMatch
+    XCTAssertTrue(week.waitForExistence(timeout: 5))
+    week.tap()
+    app.buttons["search.filters.apply"].tap()
+    XCTAssertTrue(pin.waitForExistence(timeout: 8))
+    XCTAssertTrue(filters.label.contains("筛选已启用"))
+    if !pin.isSelected { pin.tap() }
+    XCTAssertTrue(pin.isSelected)
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(searchTab.waitForExistence(timeout: 12))
+    searchTab.tap()
+    let pinnedRow = app.buttons["search.entry.sunset harbor"]
+    XCTAssertTrue(pinnedRow.waitForExistence(timeout: 8))
+    pinnedRow.tap()
+    XCTAssertTrue(pin.waitForExistence(timeout: 10))
+    XCTAssertTrue(pin.isSelected)
+    XCTAssertTrue(filters.label.contains("筛选已启用"))
+    XCTAssertEqual(app.searchFields.firstMatch.value as? String, "sunset harbor")
+    capture("26-restored-search-filters", app)
+    pin.tap()
+    XCTAssertFalse(pin.isSelected)
   }
 
   @MainActor

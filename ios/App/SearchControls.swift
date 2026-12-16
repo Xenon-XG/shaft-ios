@@ -2,25 +2,47 @@ import PixShaftCore
 import SwiftUI
 struct SearchPinButton: View {
   @Environment(SearchLibrary.self) private var history
+  @Environment(SessionStore.self) private var session
   let keyword: String
   let scope: SearchScope
+  let options: SearchOptions
 
   var body: some View {
     let terms = SearchTerms(keyword)
     let entries = history.entries(in: scope)
     let pinned = entries.first { $0.pinned && terms.matches($0.text) }
     let current = pinned ?? entries.first { $0.text == keyword }
+    let same = pinned?.restoredOptions(in: scope, signedIn: session.user != nil) == options
+    let title = pinned == nil ? "收藏此搜索和筛选" : same ? "取消收藏此搜索" : "更新已收藏的筛选"
     Button {
-      if let current { history.togglePin(current, in: scope) }
+      guard let current else { return }
+      if same { history.togglePin(current, in: scope) }
+      else { history.savePreset(current.text, options: options, in: scope) }
     } label: {
-      Label(pinned == nil ? "收藏此搜索" : "取消收藏此搜索",
-            systemImage: pinned == nil ? "pin" : "pin.fill")
+      Label(title, systemImage: pinned == nil ? "pin" : same ? "pin.fill" : "pin.circle")
         .labelStyle(.iconOnly)
         .frame(width: 44, height: 44)
     }
     .disabled(current == nil)
-    .accessibilityAddTraits(pinned == nil ? [] : .isSelected)
+    .accessibilityAddTraits(same ? .isSelected : [])
     .accessibilityIdentifier("search.pinQuery")
+    .contextMenu {
+      if let pinned, !same {
+        Button("更新已收藏的筛选", systemImage: "pin.circle") {
+          history.savePreset(pinned.text, options: options, in: scope)
+        }
+        Button("取消收藏此搜索", systemImage: "pin.slash") {
+          history.togglePin(pinned, in: scope)
+        }
+      }
+    }
+    .onChange(of: options) { _, newValue in
+      // Pinning from the separate history sheet should save the last
+      // applied filters, not the options from the first submission.
+      if let current, !current.pinned {
+        history.record(current.text, in: scope, options: newValue)
+      }
+    }
   }
 }
 
@@ -100,7 +122,7 @@ struct SearchQuickFilters: View {
       }
       .accessibilityIdentifier("search.quickSort")
       if !keyword.isEmpty {
-        SearchPinButton(keyword: keyword, scope: novel ? .novel : .artwork)
+        SearchPinButton(keyword: keyword, scope: novel ? .novel : .artwork, options: options)
       }
     }
     .font(.subheadline.weight(.medium))
@@ -199,10 +221,14 @@ private struct SearchFiltersSheet: View {
           RangeFields(bounds: $draft.bookmarks)
           Picker("收藏量标签", selection: $draft.bookmarkTagMinimum) {
             Text("不限").tag(nil as Int?)
-            ForEach([100, 300, 500, 1_000, 5_000, 10_000], id: \.self) { minimum in
-              Text("\(minimum.formatted()) 收藏").tag(Optional(minimum))
+            ForEach(SearchOptions.bookmarkTagPresets, id: \.self) { minimum in
+              Text(verbatim: "\(minimum)users入り").tag(Optional(minimum))
+                .accessibilityIdentifier("search.filters.bookmarks.\(minimum)")
             }
           }
+          .accessibilityIdentifier("search.filters.bookmarkTag")
+          Text("收藏量标签按作品标签搜索，不等于实时收藏数。")
+            .font(.footnote).foregroundStyle(.secondary)
           if session.user != nil {
             Toggle("隐藏已收藏作品", isOn: $draft.hideBookmarked)
           }

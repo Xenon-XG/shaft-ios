@@ -10,17 +10,42 @@ public struct RememberedSearch: Codable, Equatable, Identifiable, Sendable {
   public var exactTag: Bool?
   public var tagTranslation: String?
   public var updatedAt: Date?
+  public var options: SearchOptions?
   public var id: String { text }
+  public var hasFilters: Bool { options.map { $0 != SearchOptions() } ?? false }
 
   public init(
     text: String, pinned: Bool, exactTag: Bool? = nil, tagTranslation: String? = nil,
-    updatedAt: Date? = nil
+    updatedAt: Date? = nil, options: SearchOptions? = nil
   ) {
     self.text = text
     self.pinned = pinned
     self.exactTag = exactTag
     self.tagTranslation = tagTranslation
     self.updatedAt = updatedAt
+    self.options = options
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case text, pinned, exactTag, tagTranslation, updatedAt, options
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    text = try values.decode(String.self, forKey: .text)
+    pinned = try values.decode(Bool.self, forKey: .pinned)
+    exactTag = try values.decodeIfPresent(Bool.self, forKey: .exactTag)
+    tagTranslation = try values.decodeIfPresent(String.self, forKey: .tagTranslation)
+    updatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt)
+    // A missing preset (old backup), or a future enum case, must not
+    // make the complete history/backup unreadable.
+    options = try? values.decode(SearchOptions.self, forKey: .options)
+  }
+
+  public func restoredOptions(in scope: SearchScope, signedIn: Bool) -> SearchOptions {
+    var value = options ?? SearchOptions()
+    if options == nil && exactTag == true { value.match = .exactTag }
+    return value.available(in: scope, signedIn: signedIn)
   }
 }
 

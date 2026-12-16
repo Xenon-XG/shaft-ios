@@ -4,6 +4,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct PinnedContentView: View {
+  @Environment(SessionStore.self) private var session
   @Environment(SearchLibrary.self) private var searches
   @Environment(PinnedArtistStore.self) private var artists
   @State private var category: PinnedContent.Category
@@ -129,7 +130,8 @@ struct PinnedContentView: View {
           if let translation = entry.search.tagTranslation, translation != entry.search.text {
             Text(translation).font(.subheadline).foregroundStyle(.secondary)
           }
-          Text(entry.scopeTitle).font(.caption).foregroundStyle(.secondary)
+          Text(entry.scopeTitle + (entry.search.hasFilters ? " · 含筛选条件" : ""))
+            .font(.caption).foregroundStyle(.secondary)
         }
         .frame(minHeight: 44)
       }
@@ -154,12 +156,13 @@ struct PinnedContentView: View {
   }
 
   @ViewBuilder private func savedSearch(_ entry: PinnedContent.SearchEntry) -> some View {
-    if entry.search.exactTag == true, entry.scope != .artist {
+    if entry.search.exactTag == true, entry.search.options == nil, entry.scope != .artist {
       TagSearchResults(tag: entry.search.text, novel: entry.scope == .novel)
     } else {
+      let options = entry.search.restoredOptions(in: entry.scope, signedIn: session.user != nil)
       switch entry.scope {
-      case .artwork: SearchView(query: entry.search.text)
-      case .novel: NovelsView(query: entry.search.text)
+      case .artwork: SearchView(query: entry.search.text, options: options)
+      case .novel: NovelsView(query: entry.search.text, options: options)
       case .artist: ArtistSearchView(query: entry.search.text)
       }
     }

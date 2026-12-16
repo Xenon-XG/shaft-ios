@@ -35,8 +35,19 @@ public struct SearchHistory {
         let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { continue }
         if let index = indices[text] {
-          combined[index].pinned = combined[index].pinned || entry.pinned
-          combined[index].exactTag = combined[index].exactTag ?? entry.exactTag
+          // A newer ordinary search must never overwrite a pinned preset.
+          // Prefer local pins on conflict, but allow a backup to fill a
+          // legacy pin that had no filter selection.
+          let local = combined[index]
+          let newer = (entry.updatedAt ?? .distantPast) > (local.updatedAt ?? .distantPast)
+          if entry.pinned && !local.pinned ||
+            entry.pinned == local.pinned && (
+              (local.options == nil && local.exactTag != true) || (!local.pinned && newer)
+            ) {
+            combined[index].options = entry.options
+            combined[index].exactTag = entry.exactTag
+          }
+          combined[index].pinned = local.pinned || entry.pinned
           combined[index].tagTranslation = combined[index].tagTranslation ?? entry.tagTranslation
           if let date = entry.updatedAt, date > (combined[index].updatedAt ?? .distantPast) {
             combined[index].updatedAt = date
@@ -45,7 +56,7 @@ public struct SearchHistory {
           indices[text] = combined.count
           combined.append(RememberedSearch(
             text: text, pinned: entry.pinned, exactTag: entry.exactTag,
-            tagTranslation: entry.tagTranslation, updatedAt: entry.updatedAt))
+            tagTranslation: entry.tagTranslation, updatedAt: entry.updatedAt, options: entry.options))
         }
       }
       updated[scope.rawValue] = combined.sorted {
@@ -55,8 +66,27 @@ public struct SearchHistory {
     try save(updated)
   }
 
-  public mutating func record(_ query: String, in scope: SearchScope, at date: Date = .now) throws {
-    try update(query, in: scope, at: date) { _ in }
+  public mutating func record(
+    _ query: String, in scope: SearchScope, at date: Date = .now, options: SearchOptions? = nil
+  ) throws {
+    try update(query, in: scope, at: date) { entry in
+      guard !entry.pinned, scope != .artist, let options else { return }
+      entry.options = options == SearchOptions() ? nil : options
+      entry.exactTag = nil
+    }
+  }
+
+  /// Explicit save/update only: running the same query with new filters
+  /// leaves the user's existing pin untouched.
+  public mutating func savePreset(
+    _ query: String, options: SearchOptions, in scope: SearchScope, at date: Date = .now
+  ) throws {
+    guard scope != .artist else { return }
+    try update(query, in: scope, at: date) { entry in
+      entry.pinned = true
+      entry.options = options
+      entry.exactTag = nil
+    }
   }
 
   public mutating func toggleTag(
@@ -64,6 +94,7 @@ public struct SearchHistory {
   ) throws {
     try update(name, in: scope, at: date) { entry in
       entry.pinned.toggle()
+      entry.options = nil
       entry.exactTag = true
       entry.tagTranslation = translation ?? entry.tagTranslation
     }
