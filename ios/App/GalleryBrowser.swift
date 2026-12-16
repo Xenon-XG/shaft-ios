@@ -238,11 +238,10 @@ struct ArtworkGrid: View {
     }
     .buttonStyle(.plain)
     .contextMenu {
-      if pureBrowsing {
-        Button { relatedArtwork = artwork } label: {
-          Label("找相似作品", systemImage: "sparkles.rectangle.stack")
-        }
+      Button { relatedArtwork = artwork } label: {
+        Label("找相似作品", systemImage: "sparkles.rectangle.stack")
       }
+      .accessibilityIdentifier("artwork.related.\(artwork.id)")
       Button { library.toggle(artwork) } label: {
         Label(library.contains(artwork.id) ? "移出稍后再看" : "稍后再看", systemImage: "clock")
       }
@@ -261,17 +260,17 @@ struct ArtworkGrid: View {
       ShareLink(item: artwork.pixivURL)
     }
     .accessibilityIdentifier("artwork-\(artwork.id)")
+    .accessibilityAction(named: "找相似作品") { relatedArtwork = artwork }
     .overlay(alignment: .top) {
       if !pureBrowsing {
         Color.clear
           .aspectRatio(ratio, contentMode: .fit)
+          // A very short landscape cover may need a few points of caption space
+          // for the hit target; never place it over the preceding work.
+          .frame(minHeight: 44, alignment: .top)
           .allowsHitTesting(false)
           .overlay(alignment: .bottomTrailing) {
-            GalleryCardActions(
-              artwork: artwork, showRelated: { relatedArtwork = artwork },
-              signIn: { showBookmarkLogin = true }
-            )
-            .padding(4)
+            GalleryQuickBookmark(artwork: artwork, signIn: { showBookmarkLogin = true })
           }
       }
     }
@@ -279,59 +278,57 @@ struct ArtworkGrid: View {
   }
 }
 
-private struct GalleryCardActions: View {
+private struct GalleryQuickBookmark: View {
+  @Environment(\.colorSchemeContrast) private var contrast
   @Environment(SessionStore.self) private var session
   @State private var localBookmark: Bool?
   @State private var busy = false
   @State private var error: String?
   let artwork: Artwork
-  let showRelated: () -> Void
   let signIn: () -> Void
 
   var body: some View {
     let change = session.pendingChange(.artworkBookmark, targetID: artwork.id)
     let bookmarked = session.user != nil && (change?.enabled ?? localBookmark ?? artwork.isBookmarked)
-    HStack(spacing: 0) {
-      Button(action: showRelated) {
-        buttonIcon("sparkles.rectangle.stack")
-      }
-      .accessibilityLabel("找相似作品")
-      .accessibilityIdentifier("artwork.related.\(artwork.id)")
-      Button {
-        if session.user == nil { signIn() }
-        else { toggleBookmark(to: !bookmarked) }
-      } label: {
-        buttonIcon(bookmarked ? "heart.fill" : "heart",
-                   color: bookmarked ? Color(red: 1, green: 0.46, blue: 0.57) : .white)
+    Button {
+      if session.user == nil { signIn() }
+      else { toggleBookmark(to: !bookmarked) }
+    } label: {
+      // Only the glyph is painted. The rest of the 44 pt target stays transparent.
+      Image(systemName: bookmarked ? "heart.fill" : "heart")
+        .font(.system(size: contrast == .increased ? 16 : 14,
+                      weight: contrast == .increased ? .bold : .medium))
+        .symbolRenderingMode(.monochrome)
+        .foregroundStyle(bookmarked ? Color(red: 1, green: 0.36, blue: 0.51) : Color.white)
+        .shadow(color: .black.opacity(contrast == .increased ? 1 : 0.76), radius: 0.8)
+        .shadow(color: .black.opacity(0.35), radius: 1.8, y: 0.5)
+        .frame(width: 18, height: 18)
         .overlay(alignment: .topTrailing) {
-          if change != nil {
-            Image(systemName: change?.failure == nil ? "clock.fill" : "exclamationmark.circle.fill")
-              .font(.system(size: 9, weight: .bold)).foregroundStyle(.white).padding(5)
+          if let change {
+            Image(systemName: change.failure == nil ? "clock.fill" : "exclamationmark.circle.fill")
+              .font(.system(size: 9, weight: .semibold))
+              .foregroundStyle(.white)
+              .background(.black.opacity(0.65), in: Circle())
+              .offset(x: 5, y: -5)
+              .accessibilityHidden(true)
           }
         }
-      }
-      .disabled(busy)
-      .accessibilityLabel(session.user == nil ? "登录后收藏" : bookmarked ? "取消 Pixiv 收藏" : "收藏到 Pixiv")
-      .accessibilityValue(change?.failure != nil ? "同步失败" : change != nil ? "待同步" : "")
-      .accessibilityAddTraits(bookmarked ? .isSelected : [])
-      .accessibilityIdentifier("artwork.quickBookmark.\(artwork.id)")
+        .padding([.trailing, .bottom], 8)
+        .frame(width: 44, height: 44, alignment: .bottomTrailing)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .background(.black.opacity(0.72), in: Capsule())
+    .disabled(busy)
+    .accessibilityLabel(session.user == nil ? "登录后收藏" : bookmarked ? "取消 Pixiv 收藏" : "收藏到 Pixiv")
+    .accessibilityValue(change?.failure != nil ? "同步失败" : change != nil ? "待同步" : "")
+    .accessibilityAddTraits(bookmarked ? .isSelected : [])
+    .accessibilityIdentifier("artwork.quickBookmark.\(artwork.id)")
     .onChange(of: session.revision) { _, _ in localBookmark = nil; busy = false; error = nil }
     .alert("收藏未保存", isPresented: Binding(
       get: { error != nil }, set: { if !$0 { error = nil } }
     )) {
       Button("好", role: .cancel) {}
     } message: { Text(error ?? "") }
-  }
-
-  private func buttonIcon(_ symbol: String, color: Color = .white) -> some View {
-    Image(systemName: symbol)
-      .font(.system(size: 15, weight: .semibold))
-      .foregroundStyle(color)
-      .frame(width: 44, height: 44)
-      .contentShape(Rectangle())
   }
 
   private func toggleBookmark(to enabled: Bool) {

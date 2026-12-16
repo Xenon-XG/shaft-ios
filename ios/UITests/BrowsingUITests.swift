@@ -76,6 +76,9 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertGreaterThanOrEqual(exit.frame.height, 44)
     XCTAssertFalse(app.buttons["discover.rankings"].exists)
     XCTAssertFalse(app.tabBars.buttons["首页"].isHittable)
+    for prefix in ["artwork.quickBookmark.", "artwork.related."] {
+      XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch.exists)
+    }
     capture("17-discover-immersive", app)
     exit.tap()
     XCTAssertTrue(enter.waitForExistence(timeout: 8))
@@ -92,13 +95,29 @@ final class BrowsingUITests: XCTestCase {
     let saved = app.buttons["library.savedWorks"]
     XCTAssertTrue(saved.waitForExistence(timeout: 15))
     saved.tap()
-    let related = app.buttons["artwork.related.\(offlineArtworkID)"]
+    let artwork = app.buttons["artwork-\(offlineArtworkID)"]
     let heart = app.buttons["artwork.quickBookmark.\(offlineArtworkID)"]
-    XCTAssertTrue(related.waitForExistence(timeout: 15))
-    XCTAssertTrue(related.isHittable)
+    let relatedID = "artwork.related.\(offlineArtworkID)"
+    XCTAssertTrue(artwork.waitForExistence(timeout: 15))
+    XCTAssertTrue(heart.waitForExistence(timeout: 8))
     XCTAssertTrue(heart.isHittable)
     XCTAssertEqual(heart.label, "登录后收藏")
-    XCTAssertFalse(related.frame.intersects(heart.frame))
+    XCTAssertEqual(heart.frame.width, 44, accuracy: 1)
+    XCTAssertEqual(heart.frame.height, 44, accuracy: 1)
+    XCTAssertEqual(heart.frame.maxX, artwork.frame.maxX, accuracy: 1)
+    XCTAssertFalse(app.buttons[relatedID].exists, "The secondary action must not cover the artwork")
+    XCTAssertFalse(app.buttons["找相似作品"].exists)
+    capture("14a-quiet-heart", app)
+
+    // The card itself remains a normal navigation link. A long press, not
+    // a second persistent overlay or a bookmark, reveals the related feed.
+    artwork.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.3)).press(forDuration: 1.1)
+    let related = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier == %@ OR label == %@", relatedID, "找相似作品"))
+      .firstMatch
+    XCTAssertTrue(related.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(related.isHittable)
+    capture("14b-related-menu", app)
     related.tap()
     XCTAssertTrue(app.navigationBars["找相似"].waitForExistence(timeout: 12))
     app.navigationBars["找相似"].buttons["关闭"].tap()
@@ -451,8 +470,12 @@ final class BrowsingUITests: XCTestCase {
     }
     XCTAssertTrue(app.buttons["saved.batch"].exists)
     capture("14-saved-works", app)
-    // The lower-right image corner contains independent related/bookmark buttons.
-    artwork.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.23)).tap()
+    // Tap the exact area once occupied by the second action, just left of
+    // the heart. It should now open the artwork instead of the related sheet.
+    let heart = app.buttons["artwork.quickBookmark.\(offlineArtworkID)"]
+    XCTAssertTrue(heart.waitForExistence(timeout: 8))
+    let point = heart.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+    point.withOffset(CGVector(dx: -22, dy: 0)).tap()
     XCTAssertTrue(app.navigationBars["作品"].waitForExistence(timeout: 15), app.debugDescription)
     let preview = app.buttons["artwork.preview"]
     XCTAssertTrue(preview.waitForExistence(timeout: 15), app.debugDescription)
