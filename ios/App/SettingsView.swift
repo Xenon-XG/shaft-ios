@@ -51,7 +51,7 @@ struct SettingsView: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
-        Toggle("首页收藏后短暂显示相似作品", isOn: $showsRelatedAfterHeart)
+        Toggle("首页收藏后在原图下方展开相似作品", isOn: $showsRelatedAfterHeart)
           .accessibilityIdentifier("settings.relatedAfterHeart")
         Toggle("记录浏览历史与阅读统计", isOn: $recordHistory)
         Picker("AI 作品", selection: $preferences.filter.aiVisibility) {

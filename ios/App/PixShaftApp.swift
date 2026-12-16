@@ -430,40 +430,10 @@ private struct GalleryBookmarkIntentKey: EnvironmentKey {
   static let defaultValue: (@MainActor (PendingChange) -> Void)? = nil
 }
 
-private struct GallerySuggestionShelfKey: EnvironmentKey {
-  static let defaultValue = false
-}
-
-extension EnvironmentValues {
-  var gallerySuggestionShelfVisible: Bool {
-    get { self[GallerySuggestionShelfKey.self] }
-    set { self[GallerySuggestionShelfKey.self] = newValue }
-  }
-
-  var galleryBookmarkIntent: (@MainActor (PendingChange) -> Void)? {
-    get { self[GalleryBookmarkIntentKey.self] }
-    set { self[GalleryBookmarkIntentKey.self] = newValue }
-  }
-}
-
-// No card chrome or feed insertion: after a confirmed heart tap, show only
-// decoded thumbnails in a temporary shelf above the tab bar. Never auto-open.
-@MainActor
-struct DiscoveryBookmarkPreviews: ViewModifier {
-  let enabled: Bool
-  @Environment(SessionStore.self) private var session
-  @Environment(AppPreferences.self) private var preferences
-  @Environment(\.openWorkInSplitPane) private var openWork
-  @Environment(\.scenePhase) private var phase
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-  @Environment(\.dynamicTypeSize) private var typeSize
-  @AppStorage("discover.relatedAfterHeart.v1") private var optedIn = true
-  @State private var cue: BookmarkPreviewCue?
-  @State private var covers: [Cover] = []
-
-  @MainActor private final class Cover: Identifiable {
+// Published only after the matching write succeeds and real covers decode.
+// This value follows a specific artwork, never the viewport or a grid index.
+struct InlineArtworkSuggestions: Sendable {
+  @MainActor final class Cover: Identifiable {
     nonisolated let id: Int64
     let artwork: Artwork
     let image: UIImage
@@ -475,6 +445,49 @@ struct DiscoveryBookmarkPreviews: ViewModifier {
     }
   }
 
+  let sourceID: Int64
+  let presentation: UUID
+  let covers: [Cover]
+  let dismiss: @MainActor @Sendable () -> Void
+}
+
+private struct InlineSuggestionsKey: EnvironmentKey {
+  static let defaultValue: InlineArtworkSuggestions? = nil
+}
+
+private struct RevealInlineSuggestionsKey: EnvironmentKey {
+  static let defaultValue: (@MainActor (UUID, Bool) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+  var inlineArtworkSuggestions: InlineArtworkSuggestions? {
+    get { self[InlineSuggestionsKey.self] }
+    set { self[InlineSuggestionsKey.self] = newValue }
+  }
+
+  var revealInlineSuggestions: (@MainActor (UUID, Bool) -> Void)? {
+    get { self[RevealInlineSuggestionsKey.self] }
+    set { self[RevealInlineSuggestionsKey.self] = newValue }
+  }
+
+  var galleryBookmarkIntent: (@MainActor (PendingChange) -> Void)? {
+    get { self[GalleryBookmarkIntentKey.self] }
+    set { self[GalleryBookmarkIntentKey.self] = newValue }
+  }
+}
+
+@MainActor
+struct DiscoveryBookmarkPreviews: ViewModifier {
+  private typealias Cover = InlineArtworkSuggestions.Cover
+  let enabled: Bool
+  @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage("discover.relatedAfterHeart.v1") private var optedIn = true
+  @State private var cue: BookmarkPreviewCue?
+  @State private var covers: [Cover] = []
+
   private var eligible: Bool {
     enabled && optedIn && session.user != nil && phase == .active
   }
@@ -484,24 +497,19 @@ struct DiscoveryBookmarkPreviews: ViewModifier {
     return cue.changeID
   }
 
+  private var inline: InlineArtworkSuggestions? {
+    guard let confirmed, let cue, !covers.isEmpty else { return nil }
+    return InlineArtworkSuggestions(
+      sourceID: cue.artworkID, presentation: confirmed, covers: covers, dismiss: { dismissSection() })
+  }
+
   func body(content: Content) -> some View {
     content
-      .environment(\.gallerySuggestionShelfVisible, confirmed != nil && !covers.isEmpty)
+      .environment(\.inlineArtworkSuggestions, inline)
       .environment(\.galleryBookmarkIntent, { change in
         reset()
         if eligible { cue = BookmarkPreviewCue(change, session: session.revision) }
       })
-      .overlay(alignment: .bottom) {
-        if confirmed != nil && !covers.isEmpty {
-          shelf
-            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-            .task(id: voiceOver) {
-              guard !voiceOver else { return }
-              do { try await Task.sleep(for: .seconds(5)) } catch { return }
-              dismissShelf()
-            }
-        }
-      }
       .task(id: confirmed) {
         guard let ticket = cue, current(ticket) else { return }
         await load(ticket)
@@ -512,53 +520,12 @@ struct DiscoveryBookmarkPreviews: ViewModifier {
       .onDisappear { reset() }
   }
 
-  private var shelf: some View {
-    HStack(spacing: 6) {
-      if !typeSize.isAccessibilitySize {
-        Text("相似作品").font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.78)
-          .padding(.horizontal, 4)
-      }
-      ForEach(covers) { cover in
-        Group {
-          if let openWork {
-            Button { openWork(.artwork(cover.artwork)); reset() } label: { thumbnail(cover) }
-          } else {
-            NavigationLink(value: ArtworkRoute.artwork(cover.artwork)) { thumbnail(cover) }
-          }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("相似作品，\(cover.artwork.title)，\(cover.artwork.creator)")
-        .accessibilityIdentifier("discover.similar.\(cover.id)")
-      }
-      Button(action: dismissShelf) {
-        Image(systemName: "xmark").font(.footnote.weight(.medium))
-          .frame(width: 44, height: 44).contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("收起相似作品")
-      .accessibilityIdentifier("discover.hideSimilar")
-    }
-    .padding(6)
-    .background {
-      let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
-      if reduceTransparency { shape.fill(ShaftTheme.surface) }
-      else { shape.fill(.regularMaterial) }
-    }
-    .padding(.horizontal, 8)
-    .padding(.bottom, 10)
-  }
-
-  private func thumbnail(_ cover: Cover) -> some View {
-    Image(uiImage: cover.image).resizable().scaledToFill()
-      .frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 11))
-  }
-
   private func reset() {
     cue = nil
     covers = []
   }
 
-  private func dismissShelf() {
+  private func dismissSection() {
     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { reset() }
   }
 
@@ -582,7 +549,7 @@ struct DiscoveryBookmarkPreviews: ViewModifier {
         let artwork = works[index]
         guard !Task.isCancelled, let url = artwork.thumbnail,
               let image = try? await ArtworkImageCache.shared.image(
-                at: url, size: 160, client: client, route: route, cacheThumbnail: true)
+                at: url, size: 640, client: client, route: route, cacheThumbnail: true)
         else { return nil }
         return Cover(artwork: artwork, image: image)
       } present: { decoded in

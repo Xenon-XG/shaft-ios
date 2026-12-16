@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class BrowsingUITests: XCTestCase {
   private let offlineArtworkID: Int64 = 7_000_000_000_001
@@ -80,30 +81,56 @@ final class BrowsingUITests: XCTestCase {
     let exit = app.buttons["discover.exitPureBrowsing"]
     if exit.exists { exit.tap() }
     let heart = app.buttons["artwork.quickBookmark.1"]
-    let shelf = app.buttons["discover.hideSimilar"]
+    let fold = app.buttons["discover.hideSimilar"]
     XCTAssertTrue(heart.waitForExistence(timeout: 18), app.debugDescription)
     XCTAssertFalse(heart.isSelected)
     XCTAssertEqual(heart.label, "收藏到 Pixiv")
-    XCTAssertFalse(shelf.exists)
+    XCTAssertFalse(fold.exists)
     let frame = app.buttons["artwork-1"].frame
     let hitBox = heart.frame
+    let next = app.buttons["artwork-4"]
+    let nextY = next.frame.minY
+    let otherY = app.buttons["artwork-2"].frame.minY
     // Let the first layout and delayed thumbnail reveal settle. Use a single
     // normal-duration finger contact, never a retry that could undo a write.
     try await Task.sleep(for: .milliseconds(900))
     XCTAssertTrue(heart.isHittable && heart.isEnabled)
+    capture("20g0-before-heart", app)
     heart.press(forDuration: 0.14)
     let selected = XCTNSPredicateExpectation(
       predicate: NSPredicate(format: "label == %@", "取消 Pixiv 收藏"), object: heart)
     XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 8), .completed, app.debugDescription)
     XCTAssertTrue(heart.isSelected)
-    XCTAssertTrue(shelf.waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertTrue(fold.waitForExistence(timeout: 12), app.debugDescription)
     capture("20g-similar-after-heart", app)
     let previews = app.buttons.matching(
       NSPredicate(format: "identifier BEGINSWITH %@", "discover.similar."))
     XCTAssertEqual(previews.count, 3)
     XCTAssertFalse(app.buttons["discover.similar.1"].exists)
-    if shelf.exists { shelf.tap() }
-    XCTAssertTrue(shelf.waitForNonExistence(timeout: 6))
+    XCTAssertFalse(app.navigationBars["作品"].exists)
+    let primary = app.buttons["discover.similar.25"]
+    XCTAssertTrue(primary.isHittable && heart.isHittable)
+    XCTAssertEqual(app.buttons["artwork-1"].frame.minY, frame.minY, accuracy: 1)
+    XCTAssertEqual(app.buttons["artwork-2"].frame.minY, otherY, accuracy: 1)
+    XCTAssertGreaterThan(next.frame.minY - nextY, 140)
+    XCTAssertEqual(primary.frame.minX, frame.minX, accuracy: 2)
+    XCTAssertGreaterThanOrEqual(primary.frame.minY, frame.maxY - 1)
+    XCTAssertLessThan(primary.frame.minY - frame.maxY, 65)
+    XCTAssertGreaterThan(primary.frame.width, 82)
+    XCTAssertGreaterThan(primary.frame.height, 120)
+    for id in [26, 27] {
+      let tile = app.buttons["discover.similar.\(id)"]
+      XCTAssertTrue(tile.isHittable)
+      XCTAssertGreaterThanOrEqual(tile.frame.minX, primary.frame.maxX)
+      XCTAssertEqual(tile.frame.maxX, frame.maxX, accuracy: 2)
+      XCTAssertGreaterThanOrEqual(tile.frame.height, 44)
+    }
+    // An inline group is part of the feed, not a transient bottom toast.
+    try await Task.sleep(for: .milliseconds(5200))
+    XCTAssertTrue(fold.isHittable && primary.isHittable)
+    fold.tap()
+    XCTAssertTrue(fold.waitForNonExistence(timeout: 6))
+    XCTAssertEqual(next.frame.minY, nextY, accuracy: 1)
     XCTAssertTrue(heart.isSelected)
     XCTAssertEqual(frame.minY, app.buttons["artwork-1"].frame.minY, accuracy: 1)
     // The successful write has now left the pending queue. Remove the
@@ -115,7 +142,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(heart.waitForExistence(timeout: 8))
     XCTAssertTrue(heart.isSelected)
     XCTAssertEqual(heart.label, "取消 Pixiv 收藏")
-    XCTAssertFalse(shelf.exists)
+    XCTAssertFalse(fold.exists)
     let restored = app.buttons["artwork-1"].frame
     XCTAssertEqual(restored.minX, frame.minX, accuracy: 1)
     XCTAssertEqual(restored.width, frame.width, accuracy: 1)
@@ -130,7 +157,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertNotEqual(heart.value as? String, "待同步")
     XCTAssertNotEqual(heart.value as? String, "同步失败")
     XCTAssertFalse(heart.isSelected)
-    XCTAssertFalse(shelf.exists)
+    XCTAssertFalse(fold.exists)
   }
 
   @MainActor
@@ -139,11 +166,20 @@ final class BrowsingUITests: XCTestCase {
                       "-galleryColumns.v1", "2", "-galleryLayout.v1", "masonry"])
     let exit = app.buttons["discover.exitPureBrowsing"]
     if exit.exists { exit.tap() }
-    let heart = app.buttons["artwork.quickBookmark.1"]
-    XCTAssertTrue(heart.waitForExistence(timeout: 18))
-    XCTAssertFalse(heart.isSelected)
+    XCTAssertTrue(app.buttons["artwork-1"].waitForExistence(timeout: 18))
     try await Task.sleep(for: .milliseconds(900))
+    let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.73))
+    origin.press(forDuration: 0.08, thenDragTo: origin.withOffset(CGVector(dx: 0, dy: -315)),
+                 withVelocity: .slow, thenHoldForDuration: 0.30)
+    try await Task.sleep(for: .milliseconds(550))
+    let heart = app.buttons["artwork.quickBookmark.6"]
+    let source = app.buttons["artwork-6"]
+    XCTAssertTrue(heart.waitForExistence(timeout: 12))
+    XCTAssertFalse(heart.isSelected)
+    let frame = source.frame
+    XCTAssertGreaterThan(frame.minX, app.frame.width / 2)
     XCTAssertTrue(heart.isHittable && heart.isEnabled)
+    capture("20i0-scrolled-right-source", app)
     heart.press(forDuration: 0.14)
     let ready = app.buttons["discover.similar.25"]
     XCTAssertTrue(ready.waitForExistence(timeout: 8), app.debugDescription)
@@ -151,12 +187,116 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertEqual(heart.label, "取消 Pixiv 收藏")
     XCTAssertFalse(app.buttons["discover.similar.26"].exists)
     capture("20i-ready-before-slow-cover", app)
+    XCTAssertTrue(ready.isHittable && heart.isHittable)
+    XCTAssertFalse(app.navigationBars["作品"].exists)
+    XCTAssertEqual(source.frame.minY, frame.minY, accuracy: 1)
+    XCTAssertEqual(ready.frame.minX, frame.minX, accuracy: 2)
+    XCTAssertEqual(ready.frame.width, frame.width, accuracy: 2)
+    XCTAssertGreaterThanOrEqual(ready.frame.minY, frame.maxY - 1)
+    XCTAssertLessThan(ready.frame.minY - frame.maxY, 65)
     let close = app.buttons["discover.hideSimilar"]
     if close.exists { close.tap() }
     XCTAssertTrue(ready.waitForNonExistence(timeout: 6))
     XCTAssertTrue(heart.isSelected)
     XCTAssertNotEqual(heart.value as? String, "待同步")
     XCTAssertNotEqual(heart.value as? String, "同步失败")
+  }
+
+  @MainActor
+  func testDiscoverControlsScrollAwayAndReturn() async throws {
+    let app = launch(["--gallery-motion", "-galleryLayout.v1", "masonry", "-galleryColumns.v1", "2"])
+    let exit = app.buttons["discover.exitPureBrowsing"]
+    if exit.exists { exit.tap() }
+    let category = app.buttons["discover.section"]
+    let controls = [category, app.buttons["discover.explore"], app.buttons["gallery.options"],
+                    app.buttons["discover.pureBrowsing"]]
+    let first = app.buttons["artwork-1"]
+    XCTAssertTrue(first.waitForExistence(timeout: 24), app.debugDescription)
+    XCTAssertTrue(controls.allSatisfy { $0.isHittable })
+    XCTAssertFalse(app.navigationBars["推荐"].isHittable)
+    let top = category.frame
+    let width = app.frame.width
+    XCTAssertGreaterThan(top.minY, 20)
+    XCTAssertGreaterThanOrEqual(top.height, 44)
+    XCTAssertGreaterThanOrEqual(first.frame.minY, top.maxY)
+    // Wait for real, non-neutral postcard pixels rather than the existence
+    // of a placeholder or a navigation link in the accessibility tree.
+    let sample = first.frame.minY + first.frame.width * 0.9
+    for _ in 0..<12 {
+      if postcardBand(in: app.screenshot(), y: sample, screenWidth: width) { break }
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    XCTAssertTrue(postcardBand(in: app.screenshot(), y: sample, screenWidth: width))
+    capture("21a-top-controls", app)
+
+    func drag(_ points: CGFloat) {
+      let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.48))
+      let end = origin.withOffset(CGVector(dx: 0, dy: points))
+      origin.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.30)
+    }
+
+    // A short, controlled scroll moves the first image across both the
+    // status area and the former title strip without paging it offscreen.
+    drag(-222)
+    try await Task.sleep(for: .milliseconds(650))
+    let scrolled = app.screenshot()
+    let proof = XCTAttachment(screenshot: scrolled)
+    proof.name = "21b-full-bleed-scroll"
+    proof.lifetime = .keepAlways
+    add(proof)
+    XCTAssertTrue(controls.allSatisfy { !$0.exists || !$0.isHittable })
+    XCTAssertFalse(app.navigationBars["推荐"].isHittable)
+    XCTAssertFalse(exit.exists)
+    XCTAssertTrue(postcardBand(in: scrolled, y: 32, screenWidth: width))
+    XCTAssertTrue(postcardBand(in: scrolled, y: top.midY, screenWidth: width))
+
+    drag(262)
+    try await Task.sleep(for: .milliseconds(750))
+    XCTAssertTrue(category.waitForExistence(timeout: 8))
+    XCTAssertTrue(controls.allSatisfy { $0.isHittable })
+    XCTAssertEqual(category.frame.minY, top.minY, accuracy: 2)
+    XCTAssertTrue(app.tabBars.buttons["首页"].isHittable)
+    capture("21c-top-return", app)
+
+    // Switching to a login-only category as a guest must never strand us.
+    category.tap()
+    let latest = app.buttons["最新插画"]
+    XCTAssertTrue(latest.waitForExistence(timeout: 8))
+    latest.tap()
+    XCTAssertTrue(app.buttons["discover.pureBrowsing"].waitForNonExistence(timeout: 8))
+    XCTAssertTrue(category.waitForExistence(timeout: 8))
+    XCTAssertTrue(category.isHittable)
+    XCTAssertEqual(category.label, "最新插画")
+    category.tap()
+    let recommendations = app.buttons["推荐"]
+    XCTAssertTrue(recommendations.waitForExistence(timeout: 8))
+    recommendations.tap()
+    XCTAssertTrue(app.buttons["discover.pureBrowsing"].waitForExistence(timeout: 8))
+    XCTAssertTrue(controls.allSatisfy { $0.isHittable })
+  }
+
+  // Only sample the left image, away from the inter-column gap. A toolbar,
+  // white strip or pink placeholder cannot pass as the blue/green fixture.
+  @MainActor
+  private func postcardBand(in shot: XCUIScreenshot, y: CGFloat, screenWidth: CGFloat) -> Bool {
+    guard let image = shot.image.cgImage, screenWidth > 0 else { return false }
+    let scale = CGFloat(image.width) / screenWidth
+    let band = CGRect(x: CGFloat(image.width) * 0.09, y: (y - 4) * scale,
+                      width: CGFloat(image.width) * 0.31, height: 8 * scale).integral
+    guard let crop = image.cropping(to: band) else { return false }
+    let format = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    var rgba = [UInt8](repeating: 0, count: 24 * 4)
+    rgba.withUnsafeMutableBytes { data in
+      guard let canvas = CGContext(data: data.baseAddress, width: 24, height: 1,
+                                   bitsPerComponent: 8, bytesPerRow: 24 * 4,
+                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format)
+      else { return }
+      canvas.draw(crop, in: CGRect(x: 0, y: 0, width: 24, height: 1))
+    }
+    let tealOrBlue = stride(from: 0, to: rgba.count, by: 4).filter { index in
+      Int(max(rgba[index + 1], rgba[index + 2])) - Int(rgba[index]) > 22
+    }
+    return tealOrBlue.count >= 9
   }
 
   @MainActor

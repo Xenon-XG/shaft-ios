@@ -62,23 +62,25 @@ public actor GalleryMotionFixture {
     }
     let ids: [Int]
     let paged = url.query == "page=2"
+    // Second run targets a different row and the opposite column, after scroll.
+    let source = Self.slowCover ? 6 : 1
     if Self.bookmark {
       switch url.path {
       case "/v1/illust/recommended": ids = Array(1...12)
       case "/v2/illust/bookmark/add", "/v1/illust/bookmark/delete":
         let form = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
-        guard request.httpMethod == "POST", form.split(separator: "&").contains("illust_id=1")
+        guard request.httpMethod == "POST", form.split(separator: "&").contains(where: { $0 == "illust_id=\(source)" })
         else { throw PixivError.unexpectedResponse }
         try await Task.sleep(for: .milliseconds(300))
         saved = url.path.hasSuffix("/add")
-        Self.note(saved ? "added" : "removed", id: 1)
+        Self.note(saved ? "added" : "removed", id: Int64(source))
         return (Data("{}".utf8), http)
       case "/v2/illust/related":
         guard saved, URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-          .contains(where: { $0.name == "illust_id" && $0.value == "1" }) == true
+          .contains(where: { $0.name == "illust_id" && $0.value == String(source) }) == true
         else { throw PixivError.unexpectedResponse }
-        Self.note("related", id: 1)
-        ids = Self.slowCover ? [1, 25, 26] : [1, 25, 26, 25, 27] // Omit self and duplicates.
+        Self.note("related", id: Int64(source))
+        ids = Self.slowCover ? [source, 25, 26] : [source, 25, 26, 25, 27] // Omit self and duplicates.
       default: throw PixivError.invalidURL
       }
     } else {
@@ -88,11 +90,11 @@ public actor GalleryMotionFixture {
       ids = paged ? [12] + Array(15...24)
         : firstPages == 1 ? Array(1...12) : [13, 14] + Array(3...12)
     }
-    let firstBookmarked = saved
+    let sourceBookmarked = saved
     let works: [[String: Any]] = ids.map { id in
       let image = "https://i.pximg.net/fixture/\(namespace)/\(id).jpg"
       return ["id": id, "type": "illust", "title": Self.titles[(id - 1) % Self.titles.count],
-              "is_bookmarked": id == 1 && firstBookmarked,
+              "is_bookmarked": id == source && sourceBookmarked,
               "user": ["id": 700, "name": "风景练习"], "x_restrict": 0,
               "image_urls": ["medium": image], "width": 600, "height": Self.height(id)]
     }

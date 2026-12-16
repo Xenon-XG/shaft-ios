@@ -4,6 +4,7 @@ import SwiftUI
 struct DiscoverView: View {
   @Environment(SessionStore.self) private var session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var typeSize
   let openRankings: () -> Void
   @State private var section = DiscoverSection.recommendations
   @State private var destination: DiscoveryDestination?
@@ -30,10 +31,18 @@ struct DiscoverView: View {
   var body: some View {
     Group {
       if session.user != nil || section == .recommendations {
-        // Keep a single feed and scroll container alive as the chrome changes.
-        // No hero/header is inserted above the artwork, even in normal mode.
+        // The controls are the first normal row, not a toolbar or an overlay.
+        // Only that row receives the initial status inset: the artwork can
+        // reach the display edge as the user scrolls it out of view.
         GeometryReader { geometry in
-          ArtworkFeedView(feed: section.feed, emptyMessage: "暂时没有作品。", immersive: pureBrowsing)
+          ArtworkFeedView(
+            feed: section.feed, emptyMessage: "暂时没有作品。", immersive: pureBrowsing
+          ) {
+            if !pureBrowsing {
+              discoveryControls.padding(.top, geometry.safeAreaInsets.top)
+            }
+          }
+            .modifier(DiscoverTopEdge(hidden: !pureBrowsing))
             .modifier(DiscoveryBookmarkPreviews(
               enabled: !pureBrowsing && section == .recommendations && destination == nil))
             .overlay(alignment: .top) {
@@ -63,11 +72,13 @@ struct DiscoverView: View {
                 }
               }
             }
-            .ignoresSafeArea(.container, edges: pureBrowsing ? .top : [])
+            .ignoresSafeArea(.container, edges: .top)
         }
       } else {
         ScrollView {
           VStack(alignment: .leading, spacing: 16) {
+            // A guest who changes category still needs a route back to 推荐.
+            discoveryControls
             ShaftStatus(title: "登录后浏览最新投稿", icon: "person.crop.circle")
             PixivSignInAction().frame(maxWidth: .infinity)
           }
@@ -80,32 +91,7 @@ struct DiscoverView: View {
     .background(ShaftTheme.background)
     .navigationTitle(section.rawValue)
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar(pureBrowsing ? .hidden : .automatic, for: .navigationBar)
-    .toolbar {
-      if !pureBrowsing {
-        ToolbarItem(placement: .topBarLeading) { exploreMenu }
-        ToolbarTitleMenu {
-          Picker("发现分类", selection: $section) {
-            ForEach(DiscoverSection.allCases, id: \.self) { source in
-              Text(source.rawValue).tag(source)
-            }
-          }
-          .pickerStyle(.inline)
-        }
-        ToolbarItemGroup(placement: .topBarTrailing) {
-          GalleryOptionsButton()
-          if session.user != nil || section == .recommendations {
-            Button {
-              setPureBrowsing(true)
-            } label: {
-              Label("纯看图", systemImage: "rectangle.expand.vertical")
-                .labelStyle(.iconOnly)
-            }
-            .accessibilityIdentifier("discover.pureBrowsing")
-          }
-        }
-      }
-    }
+    .toolbar(.hidden, for: .navigationBar)
     .navigationDestination(item: $destination) { target in
       switch target {
       case .trending: DiscoveryViews()
@@ -118,8 +104,58 @@ struct DiscoverView: View {
     }
   }
 
-  // One transaction for the native navigation bar, tab bar, safe-area
-  // change and floating exit control. Never replace the underlying feed.
+  private var discoveryControls: some View {
+    let layout = typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout(spacing: 4))
+    return layout {
+      Menu {
+        ForEach(DiscoverSection.allCases, id: \.self) { source in
+          Button {
+            section = source
+          } label: {
+            if source == section {
+              Label(source.rawValue, systemImage: "checkmark")
+            } else {
+              Text(source.rawValue)
+            }
+          }
+        }
+      } label: {
+        HStack(spacing: 6) {
+          Text(section.rawValue).font(.headline).foregroundStyle(.primary)
+          Image(systemName: "chevron.down")
+            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+        }
+        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+      }
+      .menuIndicator(.hidden)
+      .accessibilityLabel(section.rawValue)
+      .accessibilityHint("切换推荐、最新插画或最新漫画")
+      .accessibilityIdentifier("discover.section")
+      if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+      HStack(spacing: 0) {
+        exploreMenu
+        if session.user != nil || section == .recommendations {
+          GalleryOptionsButton()
+          Button { setPureBrowsing(true) } label: {
+            Label("纯看图", systemImage: "rectangle.expand.vertical")
+              .labelStyle(.iconOnly)
+              .frame(minWidth: 44, minHeight: 44)
+              .contentShape(Rectangle())
+          }
+          .accessibilityIdentifier("discover.pureBrowsing")
+        }
+      }
+      .font(.body)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  // One transaction for the content row, tab bar and floating exit control.
+  // Never replace the underlying feed.
   private func setPureBrowsing(_ enabled: Bool) {
     #if DEBUG && targetEnvironment(simulator)
     if GalleryMotionFixture.bookmark {
@@ -152,15 +188,35 @@ struct DiscoverView: View {
       .accessibilityIdentifier("discover.shaft")
     } label: {
       Label("探索", systemImage: "safari")
-        .labelStyle(.titleAndIcon)
+        .labelStyle(.iconOnly)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
     }
+    .menuIndicator(.hidden)
     .accessibilityIdentifier("discover.explore")
     .accessibilityHint("作品排行榜、热门与特辑、关注动态和 Shaft 发现")
   }
 }
 
-// Native toolbars provide their own material. Only the standalone exit control
-// floats on the artwork, so it alone needs an explicit adaptive surface.
+// The system still owns the bottom glass tab bar and its scroll animation.
+// Suppress only the top edge mist on the normal discovery scroll view.
+private struct DiscoverTopEdge: ViewModifier {
+  let hidden: Bool
+
+  func body(content: Content) -> some View {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      content.scrollEdgeEffectHidden(hidden, for: .top)
+    } else {
+      content
+    }
+    #else
+    content
+    #endif
+  }
+}
+
+// Only the standalone exit control floats on the artwork.
 private struct DiscoverExitSurface: ViewModifier {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -574,7 +630,8 @@ struct ArtworkFeedView<Header: View>: View {
 struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: View, Header: View>: View {
   @Environment(SessionStore.self) private var session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.gallerySuggestionShelfVisible) private var shelfVisible
+  @Environment(\.inlineArtworkSuggestions) private var related
+  @State private var lastReveal: UUID?
   @State private var showsBackToTop = false
   let feed: Source
   let emptyMessage: String
@@ -646,6 +703,17 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
             content(model.items)
               .environment(\.galleryPureBrowsing, immersive)
               .environment(\.galleryArrivals, model.arrivals)
+              .environment(\.revealInlineSuggestions, { identity, clipped in
+                guard related?.presentation == identity, lastReveal != identity else { return }
+                lastReveal = identity
+                // Minimal displacement, and only if the new row is below the fold.
+                // With no anchor SwiftUI leaves a fully visible row exactly in place.
+                if clipped && !immersive {
+                  withAnimation(reduceMotion ? nil : .easeOut(duration: 0.23)) {
+                    proxy.scrollTo(identity)
+                  }
+                }
+              })
           }
 
           if model.isLoadingMore {
@@ -682,13 +750,15 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
           }
           .accessibilityLabel("回到顶部")
           .padding(16)
-          .padding(.bottom, shelfVisible ? 68 : 0)
         }
       }
       .onChange(of: feed) { _, _ in proxy.scrollTo("feed-start", anchor: .top) }
     }
     .background(ShaftTheme.background)
-    .refreshable { await refresh() }
+    .refreshable {
+      related?.dismiss()
+      await refresh()
+    }
     .task(id: FeedIdentity(feed: feed, session: session.revision, content: contentRevision)) {
       await refresh(automatic: true)
     }

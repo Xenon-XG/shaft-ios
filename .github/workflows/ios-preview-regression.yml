@@ -75,11 +75,11 @@ jobs:
               tests=(testArtworkBitmapMotion)
               export TEST_RUNNER_EXPECT_GALLERY_MOTION=1
               ;;
-            navigation) tests=(testWidgetLinksOpenTheRequestedFeed testPinnedSearchRestoresFiltersAfterRelaunch) ;;
+            navigation) tests=(testDiscoverControlsScrollAwayAndReturn testDiscoverRankingsAndRememberedGalleryLayout testWidgetLinksOpenTheRequestedFeed testPinnedSearchRestoresFiltersAfterRelaunch) ;;
             card) tests=(testBookmarkOpensOnlyConfirmedRelatedPreviews testConfirmedHeartSurvivesAStalledSecondThumbnail testGalleryCardHasIndependentBookmarkAndRelatedActions testOfflineArtworkDetailAndViewer testPureBrowsingHidesChromeAndCanAlwaysBeExited) ;;
             shelf) tests=(testEmptyNovelShelfUsesOneCompactLabeledImportEntry testSettingsExposeMigrationAndOptInRankingTab) ;;
           esac
-          if [[ "$GROUP" == motion || "$GROUP" == card ]]; then
+          if [[ "$GROUP" == motion || "$GROUP" == card || "$GROUP" == navigation ]]; then
             xcrun simctl io "$SIM" recordVideo --codec=h264 --force "$RUNNER_TEMP/gallery.mov" &
             capture=$!
             finish_capture() {
@@ -137,11 +137,11 @@ jobs:
               stamps = [float(t) for t, s, i, x in slow if s == stage and int(i) == work]
               assert len(stamps) == 1, (stage, work, stamps)
               return stamps[0]
-          start = at("heart", 1)
-          commit = at("committed", 1)
+          start = at("heart", 6)
+          commit = at("committed", 6)
           ready = at("bytes", 25)
-          show = at("covers", 1)
-          assert start < commit < at("related", 1) < at("fetch", 25) < ready < show
+          show = at("covers", 6)
+          assert start < commit < at("related", 6) < at("fetch", 25) < ready < show
           assert ready - at("fetch", 25) >= 0.85
           assert at("fetch", 26) < ready and show <= at("cancelled", 26)
           assert show - start < 8 and not any(r[1:3] == ["bytes", "26"] for r in slow)
