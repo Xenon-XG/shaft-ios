@@ -11,7 +11,8 @@ public actor GalleryMotionFixture {
   public static let bookmark = ProcessInfo.processInfo.arguments.contains("--gallery-bookmark")
   private static let slowCover = bookmark && ProcessInfo.processInfo.arguments.contains("--delayed-related")
   public static let enabled = normal || reduceMotion || bookmark
-  private var saved = false
+  private static let history = bookmark && ProcessInfo.processInfo.arguments.contains("--related-history")
+  private var saved = Set<Int>()
   private static let lock = NSLock()
   private var firstPages = 0
   private let namespace = UUID().uuidString
@@ -24,7 +25,7 @@ public actor GalleryMotionFixture {
   public static func note(_ stage: String, id: Int64, x: Double = 0) {
     guard enabled else { return }
     lock.withLock {
-      let mode = slowCover ? "slow" : (bookmark ? "bookmark" : (reduceMotion ? "reduced" : "normal"))
+      let mode = history ? "history" : slowCover ? "slow" : bookmark ? "bookmark" : reduceMotion ? "reduced" : "normal"
       let file = URL.cachesDirectory.appending(path: "gallery-\(mode).tsv")
       let line = "\(ProcessInfo.processInfo.systemUptime)\t\(stage)\t\(id)\t\(x)\n"
       if let output = try? FileHandle(forWritingTo: file) {
@@ -45,7 +46,7 @@ public actor GalleryMotionFixture {
       Self.note("fetch", id: id)
       // Force the old metadata-triggered animation to have ended first.
       if Self.slowCover && id == 26 {
-        // Slower than the entire lifetime of a fresh recommendation cue.
+        // An independent, slow card must not hold up its first neighbour.
         do { try await Task.sleep(for: .seconds(9)) }
         catch {
           Self.note("cancelled", id: id)
@@ -62,25 +63,53 @@ public actor GalleryMotionFixture {
     }
     let ids: [Int]
     let paged = url.query == "page=2"
-    // Second run targets a different row and the opposite column, after scroll.
-    let source = Self.slowCover ? 6 : 1
     if Self.bookmark {
       switch url.path {
-      case "/v1/illust/recommended": ids = Array(1...12)
+      case "/v1/illust/recommended":
+        if Self.history {
+          if paged {
+            Self.note("append", id: 2)
+            ids = [6] + Array(15...24)
+          } else {
+            firstPages += 1
+            if firstPages == 2 {
+              Self.note("refreshFailed", id: 2)
+              throw PixivError.unexpectedResponse
+            }
+            Self.note("batch", id: Int64(firstPages))
+            ids = firstPages == 1 ? Array(1...6) : [13, 14, 3, 4, 5, 6]
+          }
+        } else {
+          ids = Array(1...12)
+        }
       case "/v2/illust/bookmark/add", "/v1/illust/bookmark/delete":
         let form = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
-        guard request.httpMethod == "POST", form.split(separator: "&").contains(where: { $0 == "illust_id=\(source)" })
+        guard request.httpMethod == "POST",
+              let part = form.split(separator: "&").first(where: { $0.hasPrefix("illust_id=") }),
+              let source = Int(part.dropFirst("illust_id=".count)), [1, 2, 6, 25].contains(source)
         else { throw PixivError.unexpectedResponse }
         try await Task.sleep(for: .milliseconds(300))
-        saved = url.path.hasSuffix("/add")
-        Self.note(saved ? "added" : "removed", id: Int64(source))
+        let adding = url.path.hasSuffix("/add")
+        if adding { saved.insert(source) } else { saved.remove(source) }
+        Self.note(adding ? "added" : "removed", id: Int64(source))
         return (Data("{}".utf8), http)
-      case "/v2/illust/related":
-        guard saved, URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-          .contains(where: { $0.name == "illust_id" && $0.value == String(source) }) == true
+      case "/v1/illust/detail":
+        guard let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+          .first(where: { $0.name == "illust_id" })?.value, id == "25"
         else { throw PixivError.unexpectedResponse }
+        ids = [25]
+      case "/v2/illust/related":
+        guard let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+          .first(where: { $0.name == "illust_id" })?.value,
+          let source = Int(id), saved.contains(source) else { throw PixivError.unexpectedResponse }
         Self.note("related", id: Int64(source))
-        ids = Self.slowCover ? [source, 25, 26] : [source, 25, 26, 25, 27] // Omit self and duplicates.
+        if Self.slowCover {
+          ids = [source, 25, 26]
+        } else if source == 1 {
+          ids = [25, 26, 27, 28, 29, 30]
+        } else {
+          ids = [31, 32, 33, 34, 35, 36]
+        }
       default: throw PixivError.invalidURL
       }
     } else {
@@ -90,16 +119,23 @@ public actor GalleryMotionFixture {
       ids = paged ? [12] + Array(15...24)
         : firstPages == 1 ? Array(1...12) : [13, 14] + Array(3...12)
     }
-    let sourceBookmarked = saved
+    let favorites = saved
     let works: [[String: Any]] = ids.map { id in
       let image = "https://i.pximg.net/fixture/\(namespace)/\(id).jpg"
       return ["id": id, "type": "illust", "title": Self.titles[(id - 1) % Self.titles.count],
-              "is_bookmarked": id == source && sourceBookmarked,
+              "is_bookmarked": favorites.contains(id),
               "user": ["id": 700, "name": "风景练习"], "x_restrict": 0,
               "image_urls": ["medium": image], "width": 600, "height": Self.height(id)]
     }
+    if url.path == "/v1/illust/detail", var detail = works.first {
+      detail["page_count"] = 1
+      detail["meta_single_page"] = ["original_image_url": "https://i.pximg.net/fixture/\(namespace)/25.jpg"]
+      return (try JSONSerialization.data(withJSONObject: ["illust": detail]), http)
+    }
     var result: [String: Any] = ["illusts": works]
-    if !paged && !Self.bookmark {
+    if !paged && Self.history && firstPages == 1 {
+      result["next_url"] = "https://app-api.pixiv.net/v1/illust/recommended?page=2"
+    } else if !paged && !Self.bookmark {
       result["next_url"] = "https://app-api.pixiv.net/v1/walkthrough/illusts?page=2"
     }
     return (try JSONSerialization.data(withJSONObject: result), http)
@@ -108,6 +144,9 @@ public actor GalleryMotionFixture {
   private static let titles = [
     "夏山", "暮色", "黎明", "霜降", "湖畔", "晚霞", "山谷", "浅滩",
     "风起", "远方", "绿洲", "星落", "日出", "春雪", "月下", "归航",
+    "晴湖", "山背", "南风", "远岭", "残照", "露水", "岸边", "岛屿",
+    "浮云", "橘海", "晨雾", "倒影", "原野", "叠山", "夜航", "暮山",
+    "微光", "落日", "风语", "深谷",
   ]
 
   private static func height(_ id: Int) -> Int { [720, 520, 800, 590][(id - 1) % 4] }

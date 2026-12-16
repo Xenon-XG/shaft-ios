@@ -22,7 +22,11 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private(set) var accounts: [PixivTokens.User] = []
   private(set) var revision = UUID()
   private(set) var bookmarkRevision = 0
-  private(set) var lastSyncedArtworkBookmark: UUID?
+  // Match each request to its own successful write. A second successful heart
+  // must never hide or replace the first one's recommendations.
+  @ObservationIgnored private var feedConfirmations: [
+    Int64: (id: UUID, action: @MainActor (PendingChange) -> Void)
+  ] = [:]
   // Cards, including their @State, disappear in pure browsing and can return
   // in a different column. Keep successful writes on the account, not a cell.
   private var committedArtworkHearts: [Int64: (enabled: Bool, version: Int)] = [:]
@@ -290,7 +294,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     accessToken = nil
     expiration = .distantPast
     revision = UUID()
-    lastSyncedArtworkBookmark = nil
+    feedConfirmations.removeAll()
     committedArtworkHearts.removeAll()
     syncTask?.cancel()
     syncTask = nil
@@ -334,13 +338,27 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
 
   func setBookmark(
     _ enabled: Bool, artworkID: Int64, visibility: WorkVisibility = .privateOnly,
-    tags: [String] = [], onIntent: (@MainActor (PendingChange) -> Void)? = nil
+    tags: [String] = [], onConfirmed: (@MainActor (PendingChange) -> Void)? = nil
   ) async throws {
     let change = PendingChange(
       kind: .artworkBookmark, targetID: artworkID, enabled: enabled,
       bookmarkVisibility: visibility, bookmarkTags: tags)
-    onIntent?(change)
-    try await enqueue(change)
+    feedConfirmations.removeValue(forKey: artworkID)
+    if enabled, let onConfirmed {
+      // These callbacks are session-local. Restored offline changes do not
+      // create unexpected insertions in a different browsing session.
+      if feedConfirmations.count >= 32, let stale = feedConfirmations.keys.first {
+        feedConfirmations.removeValue(forKey: stale)
+      }
+      feedConfirmations[artworkID] = (change.id, onConfirmed)
+    }
+    do { try await enqueue(change) }
+    catch {
+      if feedConfirmations[artworkID]?.id == change.id {
+        feedConfirmations.removeValue(forKey: artworkID)
+      }
+      throw error
+    }
   }
 
   func setNovelBookmark(
@@ -457,6 +475,9 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
             syncError = error.localizedDescription
             try await Task.sleep(for: .seconds(1 << networkFailures))
           } else {
+            if feedConfirmations[next.targetID]?.id == next.id {
+              feedConfirmations.removeValue(forKey: next.targetID)
+            }
             try await changes.setFailure(
               error.localizedDescription, id: next.id, accountID: accountID)
           }
@@ -476,7 +497,10 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
              let oldest = committedArtworkHearts.min(by: { $0.value.version < $1.value.version }) {
             committedArtworkHearts.removeValue(forKey: oldest.key)
           }
-          lastSyncedArtworkBookmark = next.enabled ? next.id : nil
+          if let completion = feedConfirmations[next.targetID], completion.id == next.id {
+            feedConfirmations.removeValue(forKey: next.targetID)
+            if next.enabled { completion.action(next) }
+          }
         }
         switch next.kind {
         case .artworkBookmark, .novelBookmark: bookmarkRevision &+= 1

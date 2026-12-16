@@ -4,7 +4,7 @@ import Foundation
 /// grid layout must not replay an entrance. This ledger never holds image data.
 @MainActor
 public final class ArtworkArrivalQueue {
-  public enum Batch: Sendable { case initial, refresh, nextPage }
+  public enum Batch: Sendable { case initial, refresh, nextPage, related }
 
   public struct Cue: Sendable, Equatable {
     public let sequence: Int
@@ -23,7 +23,7 @@ public final class ArtworkArrivalQueue {
   public init() {}
 
   public func stage(_ ids: [Int64], existing: Set<Int64>, batch: Batch) {
-    if batch != .nextPage {
+    if batch == .initial || batch == .refresh {
       let retained = Set(ids)
       order.removeAll { !retained.contains($0) }
       pending = pending.filter { retained.contains($0.key) }
@@ -32,10 +32,10 @@ public final class ArtworkArrivalQueue {
     // outstanding tickets for slow images, but doesn't reissue consumed ones.
     var ordinal = 0
     for id in ids where !existing.contains(id) && pending[id] == nil {
-      pending[id] = Cue(sequence: ordinal, isPage: batch == .nextPage)
+      pending[id] = Cue(sequence: ordinal, isPage: batch == .nextPage || batch == .related)
       order.append(id)
       ordinal += 1
-      if ordinal == (batch == .nextPage ? 4 : 8) { break }
+      if ordinal == (batch == .related ? 5 : batch == .nextPage ? 4 : 8) { break }
     }
     // Bound outstanding work even during aggressive prefetching.
     while order.count > 16 { pending.removeValue(forKey: order.removeFirst()) }

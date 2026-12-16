@@ -426,144 +426,29 @@ private struct DiscoveryTabMotion: ViewModifier {
   }
 }
 
-private struct GalleryBookmarkIntentKey: EnvironmentKey {
+// Home installs a callback on each eligible card. Other feeds have no
+// insertion target. Confirmations are scoped to the original feed generation.
+private struct GalleryBookmarkConfirmationKey: EnvironmentKey {
   static let defaultValue: (@MainActor (PendingChange) -> Void)? = nil
 }
-
-// Published only after the matching write succeeds and real covers decode.
-// This value follows a specific artwork, never the viewport or a grid index.
-struct InlineArtworkSuggestions: Sendable {
-  @MainActor final class Cover: Identifiable {
-    nonisolated let id: Int64
-    let artwork: Artwork
-    let image: UIImage
-
-    init(artwork: Artwork, image: UIImage) {
-      id = artwork.id
-      self.artwork = artwork
-      self.image = image
-    }
-  }
-
-  let sourceID: Int64
-  let presentation: UUID
-  let covers: [Cover]
-  let dismiss: @MainActor @Sendable () -> Void
+private struct HomeRecommendationsKey: EnvironmentKey {
+  static let defaultValue = false
 }
-
-private struct InlineSuggestionsKey: EnvironmentKey {
-  static let defaultValue: InlineArtworkSuggestions? = nil
-}
-
-private struct RevealInlineSuggestionsKey: EnvironmentKey {
-  static let defaultValue: (@MainActor (UUID, Bool) -> Void)? = nil
+private struct RelatedArtworkIDsKey: EnvironmentKey {
+  static let defaultValue: Set<Int64> = []
 }
 
 extension EnvironmentValues {
-  var inlineArtworkSuggestions: InlineArtworkSuggestions? {
-    get { self[InlineSuggestionsKey.self] }
-    set { self[InlineSuggestionsKey.self] = newValue }
+  var galleryBookmarkConfirmation: (@MainActor (PendingChange) -> Void)? {
+    get { self[GalleryBookmarkConfirmationKey.self] }
+    set { self[GalleryBookmarkConfirmationKey.self] = newValue }
   }
-
-  var revealInlineSuggestions: (@MainActor (UUID, Bool) -> Void)? {
-    get { self[RevealInlineSuggestionsKey.self] }
-    set { self[RevealInlineSuggestionsKey.self] = newValue }
+  var homeRecommendations: Bool {
+    get { self[HomeRecommendationsKey.self] }
+    set { self[HomeRecommendationsKey.self] = newValue }
   }
-
-  var galleryBookmarkIntent: (@MainActor (PendingChange) -> Void)? {
-    get { self[GalleryBookmarkIntentKey.self] }
-    set { self[GalleryBookmarkIntentKey.self] = newValue }
-  }
-}
-
-@MainActor
-struct DiscoveryBookmarkPreviews: ViewModifier {
-  private typealias Cover = InlineArtworkSuggestions.Cover
-  let enabled: Bool
-  @Environment(SessionStore.self) private var session
-  @Environment(AppPreferences.self) private var preferences
-  @Environment(\.scenePhase) private var phase
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @AppStorage("discover.relatedAfterHeart.v1") private var optedIn = true
-  @State private var cue: BookmarkPreviewCue?
-  @State private var covers: [Cover] = []
-
-  private var eligible: Bool {
-    enabled && optedIn && session.user != nil && phase == .active
-  }
-
-  private var confirmed: UUID? {
-    guard eligible, let cue, cue.changeID == session.lastSyncedArtworkBookmark else { return nil }
-    return cue.changeID
-  }
-
-  private var inline: InlineArtworkSuggestions? {
-    guard let confirmed, let cue, !covers.isEmpty else { return nil }
-    return InlineArtworkSuggestions(
-      sourceID: cue.artworkID, presentation: confirmed, covers: covers, dismiss: { dismissSection() })
-  }
-
-  func body(content: Content) -> some View {
-    content
-      .environment(\.inlineArtworkSuggestions, inline)
-      .environment(\.galleryBookmarkIntent, { change in
-        reset()
-        if eligible { cue = BookmarkPreviewCue(change, session: session.revision) }
-      })
-      .task(id: confirmed) {
-        guard let ticket = cue, current(ticket) else { return }
-        await load(ticket)
-      }
-      .onChange(of: eligible) { _, active in if !active { reset() } }
-      .onChange(of: session.revision) { _, _ in reset() }
-      .onChange(of: preferences.filterRevision) { _, _ in reset() }
-      .onDisappear { reset() }
-  }
-
-  private func reset() {
-    cue = nil
-    covers = []
-  }
-
-  private func dismissSection() {
-    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { reset() }
-  }
-
-  private func current(_ ticket: BookmarkPreviewCue) -> Bool {
-    !Task.isCancelled && cue == ticket && ticket.accepts(
-      confirmation: confirmed, session: session.revision,
-      pending: session.pendingChange(.artworkBookmark, targetID: ticket.artworkID))
-  }
-
-  private func load(_ ticket: BookmarkPreviewCue) async {
-    do {
-      let page: ArtworkBatch = try await session.request { access in
-        guard let access else { throw PixivError.authenticationRequired }
-        return try await session.client.feed(.related(ticket.artworkID), cursor: nil, access: access)
-      }
-      guard current(ticket) else { return }
-      let works = ticket.candidates(in: page.items, filter: preferences.filter)
-      let route = preferences.imageRoute
-      let client = session.client
-      await ticket.collectCovers(count: works.count) { index -> Cover? in
-        let artwork = works[index]
-        guard !Task.isCancelled, let url = artwork.thumbnail,
-              let image = try? await ArtworkImageCache.shared.image(
-                at: url, size: 640, client: client, route: route, cacheThumbnail: true)
-        else { return nil }
-        return Cover(artwork: artwork, image: image)
-      } present: { decoded in
-        guard current(ticket) else { return }
-        #if DEBUG && targetEnvironment(simulator)
-        if GalleryMotionFixture.bookmark {
-          GalleryMotionFixture.note("covers", id: ticket.artworkID, x: Double(decoded.count))
-        }
-        #endif
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { covers = decoded }
-      }
-    } catch {
-      // Related content is optional. Never report a second network error
-      // as a failed bookmark or replace the user's current feed.
-    }
+  var relatedArtworkIDs: Set<Int64> {
+    get { self[RelatedArtworkIDsKey.self] }
+    set { self[RelatedArtworkIDsKey.self] = newValue }
   }
 }

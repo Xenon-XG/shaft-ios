@@ -7,6 +7,10 @@ import PixShaftCore
 final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   private(set) var items: [Item] = []
   private(set) var arrivals = ArtworkArrivalQueue()
+  private(set) var relatedIDs: Set<Int64> = []
+  private(set) var generation = UUID()
+  @ObservationIgnored private var waiting: [RelatedArtworkInsertion] = []
+  @ObservationIgnored private var active: [UUID: Task<Void, Never>] = [:]
   private var hasFirstPage = false
   private(set) var cursor: PageCursor?
   private(set) var isLoading = false
@@ -33,6 +37,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     if currentFeed != feed || currentSession != revision
       || currentContentRevision != contentRevision
     {
+      resetRelated()
       items = []
       cursor = nil
       seenCursors.removeAll()
@@ -74,6 +79,9 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     } catch {
       guard requestID == id, session.revision == revision, !Task.isCancelled else { return }
       self.error = error.localizedDescription
+      #if DEBUG && targetEnvironment(simulator)
+      recordHomeList()
+      #endif
     }
   }
 
@@ -102,6 +110,83 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     }
   }
 
+  /// The normal cards own their own image requests and enter when decoded.
+  /// Insert metadata once, so one slow cover cannot hold up its neighbours.
+  /// This is the actual backing list: ordinary scrolling, tab changes, detail,
+  /// pure mode and later bookmark changes have no removal path.
+  func requestRelated(
+    _ change: PendingChange, for expected: UUID, session: SessionStore, preferences: AppPreferences
+  ) {
+    guard generation == expected, currentSession == session.revision, session.user != nil,
+          Item.self == Artwork.self, waiting.count < 24,
+          let request = RelatedArtworkInsertion(change, generation: expected, session: session.revision)
+    else { return }
+    waiting.append(request)
+    pumpRelated(session: session, preferences: preferences)
+  }
+
+  private func pumpRelated(session: SessionStore, preferences: AppPreferences) {
+    while active.count < 3, !waiting.isEmpty {
+      let ticket = waiting.removeFirst()
+      guard ticket.generation == generation, ticket.session == session.revision else { continue }
+      let filterRevision = preferences.filterRevision
+      active[ticket.changeID] = Task { @MainActor [weak self] in
+        defer { self?.finished(ticket.changeID, session: session, preferences: preferences) }
+        do {
+          let page: ArtworkBatch = try await session.request { access in
+            guard let access else { throw PixivError.authenticationRequired }
+            return try await session.client.feed(.related(ticket.sourceID), cursor: nil, access: access)
+          }
+          guard let self, !Task.isCancelled, preferences.filterRevision == filterRevision,
+                let list = self.items as? [Artwork],
+                let insertion = ticket.plan(
+                  after: list.map(\.id), from: page.items, filter: preferences.filter,
+                  generation: self.generation, session: session.revision),
+                let additions = insertion.items as? [Item] else { return }
+          let ids = insertion.items.map(\.id)
+          self.arrivals.stage(ids, existing: Set(list.map(\.id)), batch: .related)
+          self.relatedIDs.formUnion(ids)
+          self.items.insert(contentsOf: additions, at: insertion.index)
+          #if DEBUG && targetEnvironment(simulator)
+          if GalleryMotionFixture.bookmark {
+            GalleryMotionFixture.note("inserted", id: ticket.sourceID, x: Double(additions.count))
+            self.recordHomeList()
+          }
+          #endif
+        } catch {
+          // This optional fetch never changes the result of the actual bookmark
+          // and never discards existing works, including earlier insertions.
+        }
+      }
+    }
+  }
+
+  private func finished(_ id: UUID, session: SessionStore, preferences: AppPreferences) {
+    guard active.removeValue(forKey: id) != nil else { return }
+    pumpRelated(session: session, preferences: preferences)
+  }
+
+  /// Called at a safety boundary, or *after* a complete first page succeeds.
+  /// An in-flight pull-to-refresh or a failed one leaves the list untouched.
+  private func resetRelated() {
+    generation = UUID()
+    for task in active.values { task.cancel() }
+    active.removeAll()
+    waiting.removeAll()
+    relatedIDs.removeAll()
+  }
+
+  #if DEBUG && targetEnvironment(simulator)
+  private func recordHomeList() {
+    guard GalleryMotionFixture.bookmark, (currentFeed as? ArtworkFeed) == .recommendations,
+          let list = items as? [Artwork] else { return }
+    GalleryMotionFixture.note("list", id: Int64(list.count), x: Double(relatedIDs.count))
+    for (index, card) in list.enumerated() {
+      GalleryMotionFixture.note("row", id: card.id, x: Double(index))
+    }
+  }
+  #endif
+
   private func fetch(
     session: SessionStore, usesAccount: Bool,
     _ operation: (PixivAccess?) async throws -> FeedBatch<Item>
@@ -121,10 +206,14 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
                      batch: replacing ? (items.isEmpty ? .initial : .refresh) : .nextPage)
     }
     if replacing {
+      resetRelated()
       items = newItems
     } else {
       items.append(contentsOf: newItems)
     }
     cursor = batch.next.flatMap { seenCursors.contains($0) ? nil : $0 }
+    #if DEBUG && targetEnvironment(simulator)
+    recordHomeList()
+    #endif
   }
 }

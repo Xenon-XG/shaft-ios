@@ -73,91 +73,89 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
-  func testBookmarkOpensOnlyConfirmedRelatedPreviews() async throws {
-    // A launch argument shadows writes to @AppStorage for the lifetime of
-    // the app. Leave the setting editable and exit a remembered pure session.
+  func testBookmarkInsertsRegularWorksThatSurviveOtherActions() async throws {
     let app = launch(["--gallery-bookmark", "-discover.relatedAfterHeart.v1", "YES",
                       "-galleryColumns.v1", "2", "-galleryLayout.v1", "masonry"])
+    func card(_ id: Int) -> XCUIElement { app.buttons["artwork-\(id)"] }
+    func heart(_ id: Int) -> XCUIElement { app.buttons["artwork.quickBookmark.\(id)"] }
     let exit = app.buttons["discover.exitPureBrowsing"]
     if exit.exists { exit.tap() }
-    let heart = app.buttons["artwork.quickBookmark.1"]
-    let fold = app.buttons["discover.hideSimilar"]
-    XCTAssertTrue(heart.waitForExistence(timeout: 18), app.debugDescription)
-    XCTAssertFalse(heart.isSelected)
-    XCTAssertEqual(heart.label, "收藏到 Pixiv")
-    XCTAssertFalse(fold.exists)
-    let frame = app.buttons["artwork-1"].frame
-    let hitBox = heart.frame
-    let next = app.buttons["artwork-4"]
-    let nextY = next.frame.minY
-    let otherY = app.buttons["artwork-2"].frame.minY
-    // Let the first layout and delayed thumbnail reveal settle. Use a single
-    // normal-duration finger contact, never a retry that could undo a write.
-    try await Task.sleep(for: .milliseconds(900))
-    XCTAssertTrue(heart.isHittable && heart.isEnabled)
+    XCTAssertTrue(heart(1).waitForExistence(timeout: 20))
+    try await Task.sleep(for: .milliseconds(1050))
+    let first = card(1).frame
+    let control = heart(1).frame
+    XCTAssertFalse(heart(1).isSelected)
+    XCTAssertFalse(card(25).exists)
     capture("20g0-before-heart", app)
-    heart.press(forDuration: 0.14)
-    let selected = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "label == %@", "取消 Pixiv 收藏"), object: heart)
-    XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 8), .completed, app.debugDescription)
-    XCTAssertTrue(heart.isSelected)
-    XCTAssertTrue(fold.waitForExistence(timeout: 12), app.debugDescription)
-    capture("20g-similar-after-heart", app)
-    let previews = app.buttons.matching(
-      NSPredicate(format: "identifier BEGINSWITH %@", "discover.similar."))
-    XCTAssertEqual(previews.count, 3)
-    XCTAssertFalse(app.buttons["discover.similar.1"].exists)
+    heart(1).press(forDuration: 0.14)
+    XCTAssertTrue(card(25).waitForExistence(timeout: 16), app.debugDescription)
+    try await Task.sleep(for: .milliseconds(1250))
+    XCTAssertTrue(heart(1).isSelected)
+    XCTAssertTrue(card(25).isHittable && heart(25).isHittable)
+    XCTAssertTrue(card(26).isHittable && heart(26).isHittable)
+    XCTAssertEqual(card(1).frame.minY, first.minY, accuracy: 1)
+    XCTAssertEqual(card(25).frame.minY, first.minY, accuracy: 1)
+    XCTAssertEqual(card(25).frame.width, first.width, accuracy: 1)
+    XCTAssertEqual(card(26).frame.width, first.width, accuracy: 1)
+    XCTAssertFalse(app.buttons["discover.hideSimilar"].exists)
+    XCTAssertFalse(app.staticTexts["相似作品"].exists)
     XCTAssertFalse(app.navigationBars["作品"].exists)
-    let primary = app.buttons["discover.similar.25"]
-    XCTAssertTrue(primary.isHittable && heart.isHittable)
-    XCTAssertEqual(app.buttons["artwork-1"].frame.minY, frame.minY, accuracy: 1)
-    XCTAssertEqual(app.buttons["artwork-2"].frame.minY, otherY, accuracy: 1)
-    XCTAssertGreaterThan(next.frame.minY - nextY, 140)
-    XCTAssertEqual(primary.frame.minX, frame.minX, accuracy: 2)
-    XCTAssertGreaterThanOrEqual(primary.frame.minY, frame.maxY - 1)
-    XCTAssertLessThan(primary.frame.minY - frame.maxY, 65)
-    XCTAssertGreaterThan(primary.frame.width, 82)
-    XCTAssertGreaterThan(primary.frame.height, 120)
-    for id in [26, 27] {
-      let tile = app.buttons["discover.similar.\(id)"]
-      XCTAssertTrue(tile.isHittable)
-      XCTAssertGreaterThanOrEqual(tile.frame.minX, primary.frame.maxX)
-      XCTAssertEqual(tile.frame.maxX, frame.maxX, accuracy: 2)
-      XCTAssertGreaterThanOrEqual(tile.frame.height, 44)
-    }
-    // An inline group is part of the feed, not a transient bottom toast.
-    try await Task.sleep(for: .milliseconds(5200))
-    XCTAssertTrue(fold.isHittable && primary.isHittable)
-    fold.tap()
-    XCTAssertTrue(fold.waitForNonExistence(timeout: 6))
-    XCTAssertEqual(next.frame.minY, nextY, accuracy: 1)
-    XCTAssertTrue(heart.isSelected)
-    XCTAssertEqual(frame.minY, app.buttons["artwork-1"].frame.minY, accuracy: 1)
-    // The successful write has now left the pending queue. Remove the
-    // actual overlay and recreate it over the same immutable feed item.
+    capture("20g-five-real-works", app)
+
+    // The first inserted work is itself a normal card. Bookmark it to grow
+    // the same feed again, while retaining every item from the first response.
+    let second = card(25).frame
+    heart(25).press(forDuration: 0.14)
+    XCTAssertTrue(card(31).waitForExistence(timeout: 15), app.debugDescription)
+    try await Task.sleep(for: .milliseconds(1100))
+    XCTAssertTrue(heart(1).isSelected && heart(25).isSelected)
+    XCTAssertTrue(card(25).isHittable && card(31).isHittable)
+    XCTAssertTrue(heart(25).isHittable && heart(31).isHittable)
+    XCTAssertEqual(card(1).frame.minY, first.minY, accuracy: 1)
+    XCTAssertEqual(card(25).frame.minY, second.minY, accuracy: 1)
+    capture("20g2-both-batches", app)
+    let before = card(25).frame
+    app.tabBars.buttons["搜索"].tap()
+    XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+    app.tabBars.buttons["首页"].tap()
+    XCTAssertTrue(card(25).waitForExistence(timeout: 10))
+    XCTAssertTrue(card(31).isHittable)
+    card(25).tap()
+    let detail = app.navigationBars["作品"]
+    XCTAssertTrue(detail.waitForExistence(timeout: 12))
+    detail.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(heart(25).waitForExistence(timeout: 12))
+    XCTAssertTrue(card(31).isHittable)
+    XCTAssertEqual(card(25).frame.minY, before.minY, accuracy: 1)
+    capture("20g3-detail-return", app)
+
     app.buttons["discover.pureBrowsing"].tap()
-    XCTAssertTrue(exit.waitForExistence(timeout: 8))
-    XCTAssertFalse(heart.exists)
+    XCTAssertTrue(exit.waitForExistence(timeout: 10))
+    XCTAssertTrue(card(25).exists && card(31).exists)
+    XCTAssertFalse(heart(1).exists)
     exit.tap()
-    XCTAssertTrue(heart.waitForExistence(timeout: 8))
-    XCTAssertTrue(heart.isSelected)
-    XCTAssertEqual(heart.label, "取消 Pixiv 收藏")
-    XCTAssertFalse(fold.exists)
-    let restored = app.buttons["artwork-1"].frame
-    XCTAssertEqual(restored.minX, frame.minX, accuracy: 1)
-    XCTAssertEqual(restored.width, frame.width, accuracy: 1)
-    XCTAssertEqual(heart.frame.maxX, hitBox.maxX, accuracy: 1)
-    XCTAssertEqual(heart.frame.maxY, hitBox.maxY, accuracy: 1)
-    capture("20h-heart-survives-immersive", app)
-    heart.press(forDuration: 0.14)
+    XCTAssertTrue(heart(1).waitForExistence(timeout: 10))
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertTrue(heart(1).isSelected && heart(25).isSelected)
+    XCTAssertTrue(card(25).isHittable && card(31).isHittable)
+    XCTAssertEqual(card(1).frame.minX, first.minX, accuracy: 1)
+    XCTAssertEqual(card(1).frame.width, first.width, accuracy: 1)
+    XCTAssertEqual(heart(1).frame.maxX, control.maxX, accuracy: 1)
+    XCTAssertEqual(heart(1).frame.maxY, control.maxY, accuracy: 1)
+    capture("20h-after-immersive", app)
+    heart(1).press(forDuration: 0.14)
+    let sourceHeart = heart(1)
     let removed = XCTNSPredicateExpectation(
-      predicate: NSPredicate(format: "label == %@", "收藏到 Pixiv"), object: heart)
+      predicate: NSPredicate(format: "label == %@", "收藏到 Pixiv"), object: sourceHeart)
     XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 8), .completed, app.debugDescription)
     try await Task.sleep(for: .seconds(1))
-    XCTAssertNotEqual(heart.value as? String, "待同步")
-    XCTAssertNotEqual(heart.value as? String, "同步失败")
-    XCTAssertFalse(heart.isSelected)
-    XCTAssertFalse(fold.exists)
+    XCTAssertNotEqual(sourceHeart.value as? String, "待同步")
+    XCTAssertNotEqual(sourceHeart.value as? String, "同步失败")
+    XCTAssertFalse(sourceHeart.isSelected)
+    XCTAssertTrue(heart(25).isSelected)
+    XCTAssertTrue(card(25).isHittable && card(31).isHittable)
+    XCTAssertEqual(card(25).frame.minY, before.minY, accuracy: 1)
+    capture("20h2-still-here-after-unheart", app)
   }
 
   @MainActor
@@ -167,39 +165,77 @@ final class BrowsingUITests: XCTestCase {
     let exit = app.buttons["discover.exitPureBrowsing"]
     if exit.exists { exit.tap() }
     XCTAssertTrue(app.buttons["artwork-1"].waitForExistence(timeout: 18))
-    try await Task.sleep(for: .milliseconds(900))
-    let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.73))
+    try await Task.sleep(for: .milliseconds(950))
+    let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.73))
     origin.press(forDuration: 0.08, thenDragTo: origin.withOffset(CGVector(dx: 0, dy: -315)),
                  withVelocity: .slow, thenHoldForDuration: 0.30)
     try await Task.sleep(for: .milliseconds(550))
     let heart = app.buttons["artwork.quickBookmark.6"]
     let source = app.buttons["artwork-6"]
     XCTAssertTrue(heart.waitForExistence(timeout: 12))
-    XCTAssertFalse(heart.isSelected)
     let frame = source.frame
     XCTAssertGreaterThan(frame.minX, app.frame.width / 2)
-    XCTAssertTrue(heart.isHittable && heart.isEnabled)
+    XCTAssertTrue(heart.isHittable && heart.isEnabled && !heart.isSelected)
     capture("20i0-scrolled-right-source", app)
     heart.press(forDuration: 0.14)
-    let ready = app.buttons["discover.similar.25"]
-    XCTAssertTrue(ready.waitForExistence(timeout: 8), app.debugDescription)
+    let ready = app.buttons["artwork-25"]
+    XCTAssertTrue(ready.waitForExistence(timeout: 15), app.debugDescription)
+    try await Task.sleep(for: .milliseconds(1650))
     XCTAssertTrue(heart.isSelected)
-    XCTAssertEqual(heart.label, "取消 Pixiv 收藏")
-    XCTAssertFalse(app.buttons["discover.similar.26"].exists)
-    capture("20i-ready-before-slow-cover", app)
-    XCTAssertTrue(ready.isHittable && heart.isHittable)
+    XCTAssertTrue(ready.isHittable)
+    XCTAssertEqual(ready.frame.width, frame.width, accuracy: 2)
     XCTAssertFalse(app.navigationBars["作品"].exists)
     XCTAssertEqual(source.frame.minY, frame.minY, accuracy: 1)
-    XCTAssertEqual(ready.frame.minX, frame.minX, accuracy: 2)
-    XCTAssertEqual(ready.frame.width, frame.width, accuracy: 2)
-    XCTAssertGreaterThanOrEqual(ready.frame.minY, frame.maxY - 1)
-    XCTAssertLessThan(ready.frame.minY - frame.maxY, 65)
-    let close = app.buttons["discover.hideSimilar"]
-    if close.exists { close.tap() }
-    XCTAssertTrue(ready.waitForNonExistence(timeout: 6))
+    capture("20i-ready-before-slow-cover", app)
+    try await Task.sleep(for: .seconds(9))
+    XCTAssertTrue(ready.isHittable && heart.isSelected)
+    XCTAssertTrue(app.buttons["artwork-26"].exists)
+    XCTAssertEqual(source.frame.minY, frame.minY, accuracy: 1)
+    capture("20i2-slow-neighbor-resolved", app)
+  }
+
+  @MainActor
+  func testRelatedWorksSurvivePaginationAndFailedRefresh() async throws {
+    let app = launch(["--gallery-bookmark", "--related-history", "-discover.relatedAfterHeart.v1", "YES",
+                      "-galleryColumns.v1", "2", "-galleryLayout.v1", "masonry"])
+    let exit = app.buttons["discover.exitPureBrowsing"]
+    if exit.exists { exit.tap() }
+    func card(_ id: Int) -> XCUIElement { app.buttons["artwork-\(id)"] }
+    func drag(_ a: CGFloat, _ b: CGFloat) {
+      let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: a))
+      let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: b))
+      from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.24)
+    }
+    let heart = app.buttons["artwork.quickBookmark.1"]
+    XCTAssertTrue(heart.waitForExistence(timeout: 20))
+    try await Task.sleep(for: .seconds(1))
+    heart.press(forDuration: 0.14)
+    XCTAssertTrue(card(25).waitForExistence(timeout: 15))
+    for _ in 0..<8 {
+      if card(20).exists && card(20).isHittable { break }
+      drag(0.78, 0.25)
+    }
+    XCTAssertTrue(card(20).waitForExistence(timeout: 15))
+    capture("20j-more", app)
+    let top = app.buttons["回到顶部"]
+    XCTAssertTrue(top.waitForExistence(timeout: 10))
+    top.tap()
+    try await Task.sleep(for: .milliseconds(850))
+    XCTAssertTrue(heart.waitForExistence(timeout: 12))
+    XCTAssertTrue(card(25).isHittable)
+    // A controlled server error on the first pull must preserve everything.
+    drag(0.24, 0.82)
+    let failed = app.staticTexts["刷新失败"]
+    XCTAssertTrue(failed.waitForExistence(timeout: 16), app.debugDescription)
+    XCTAssertTrue(card(25).exists)
     XCTAssertTrue(heart.isSelected)
-    XCTAssertNotEqual(heart.value as? String, "待同步")
-    XCTAssertNotEqual(heart.value as? String, "同步失败")
+    capture("20j1-failed-refresh-keeps-insert", app)
+    drag(0.24, 0.82)
+    XCTAssertTrue(card(13).waitForExistence(timeout: 16))
+    XCTAssertFalse(failed.exists)
+    XCTAssertFalse(card(25).exists)
+    XCTAssertFalse(card(1).exists)
+    capture("20j2-fresh-replacement", app)
   }
 
   @MainActor
@@ -233,7 +269,9 @@ final class BrowsingUITests: XCTestCase {
     capture("21a-top-controls", app)
 
     func drag(_ points: CGFloat) {
-      let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.48))
+      // Use the 8 pt gutter between the two fixed fixture columns. The
+      // purpose here is the header, not the card's tap / hold recognizer.
+      let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.48))
       let end = origin.withOffset(CGVector(dx: 0, dy: points))
       origin.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.30)
     }
@@ -251,7 +289,13 @@ final class BrowsingUITests: XCTestCase {
     partial.lifetime = .keepAlways
     add(partial)
     XCTAssertEqual(top.midY - travel, statusMidY, accuracy: 16)
-    XCTAssertTrue(controls.allSatisfy { !$0.exists || !$0.isHittable })
+    // Allow the accessibility snapshot to catch up with the layout pass;
+    // the screenshot above still samples the original stop, not a retry.
+    for _ in 0..<4 {
+      if controls.allSatisfy({ !$0.exists || !$0.isHittable }) { break }
+      try await Task.sleep(for: .milliseconds(120))
+    }
+    XCTAssertTrue(controls.allSatisfy { !$0.exists || !$0.isHittable }, app.debugDescription)
     XCTAssertEqual(controlTint(in: paused, through: pausedY - 4, screenWidth: width), 0)
 
     // Continue to the same 212 pt offset, accounting for touch slop on the

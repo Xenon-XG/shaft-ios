@@ -44,8 +44,7 @@ struct DiscoverView: View {
             }
           }
             .modifier(DiscoverTopEdge(hidden: !pureBrowsing))
-            .modifier(DiscoveryBookmarkPreviews(
-              enabled: !pureBrowsing && section == .recommendations && destination == nil))
+            .environment(\.homeRecommendations, section == .recommendations && destination == nil)
             .overlay(alignment: .top) {
               if pureBrowsing {
                 LinearGradient(colors: [ShaftTheme.background.opacity(0.82), .clear],
@@ -206,23 +205,35 @@ struct DiscoverView: View {
 // group separately so the second line at accessibility sizes stays usable.
 private struct DiscoverControlFade: ViewModifier {
   let safeTop: CGFloat
-  @State private var obscured = false
+  @State private var reservedSize: CGSize?
 
   func body(content: Content) -> some View {
     if safeTop > 0 {
       let inset = safeTop
-      content
-        .visualEffect { effect, geometry in
-          let y = geometry.frame(in: .scrollView).minY
-          // At rest: safe area + 12 pt of feed padding. Fully gone before
-          // the middle of even a 44 pt control can enter the status region.
-          return effect.opacity(Double(min(1, max(0, (y - inset + 8) / 20))))
+      // A system Menu can keep an accessible, tappable backing control
+      // after its visual effect reaches zero. Remove the control itself;
+      // keep the same geometry so the feed never moves under the finger.
+      ZStack(alignment: .leading) {
+        if let reservedSize {
+          Color.clear
+            .frame(width: reservedSize.width, height: reservedSize.height)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        } else {
+          content
         }
-        .onGeometryChange(for: Bool.self) { geometry in
-          geometry.frame(in: .scrollView).minY <= inset - 8
-        } action: { obscured = $0 }
-        .allowsHitTesting(!obscured)
-        .accessibilityHidden(obscured)
+      }
+      .onGeometryChange(for: CGSize?.self) { geometry -> CGSize? in
+        guard geometry.size.width > 0, geometry.size.height > 0,
+              geometry.frame(in: .scrollView).minY <= inset - 8
+        else { return nil }
+        return geometry.size
+      } action: { reservedSize = $0 }
+      .visualEffect { effect, geometry in
+        let y = geometry.frame(in: .scrollView).minY
+        // Fade the active controls before the status icons, not the artwork.
+        return effect.opacity(Double(min(1, max(0, (y - inset + 8) / 20))))
+      }
     } else {
       content
     }
@@ -661,8 +672,9 @@ struct ArtworkFeedView<Header: View>: View {
 struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: View, Header: View>: View {
   @Environment(SessionStore.self) private var session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.inlineArtworkSuggestions) private var related
-  @State private var lastReveal: UUID?
+  @Environment(AppPreferences.self) private var preferences
+  @Environment(\.homeRecommendations) private var home
+  @AppStorage("discover.relatedAfterHeart.v1") private var offersRelated = true
   @State private var showsBackToTop = false
   let feed: Source
   let emptyMessage: String
@@ -693,6 +705,19 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     self.header = header
     self.loadPage = loadPage
     self.content = content
+  }
+
+  private var afterBookmark: (@MainActor (PendingChange) -> Void)? {
+    guard home, !immersive, offersRelated, session.user != nil,
+          (feed as? ArtworkFeed) == .recommendations else { return nil }
+    let epoch = model.generation
+    let revision = session.revision
+    let rules = preferences.filterRevision
+    return { [weak model, weak session, weak preferences] change in
+      guard let model, let session, let preferences, session.revision == revision,
+            preferences.filterRevision == rules else { return }
+      model.requestRelated(change, for: epoch, session: session, preferences: preferences)
+    }
   }
 
   private struct FeedIdentity: Hashable {
@@ -734,17 +759,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
             content(model.items)
               .environment(\.galleryPureBrowsing, immersive)
               .environment(\.galleryArrivals, model.arrivals)
-              .environment(\.revealInlineSuggestions, { identity, clipped in
-                guard related?.presentation == identity, lastReveal != identity else { return }
-                lastReveal = identity
-                // Minimal displacement, and only if the new row is below the fold.
-                // With no anchor SwiftUI leaves a fully visible row exactly in place.
-                if clipped && !immersive {
-                  withAnimation(reduceMotion ? nil : .easeOut(duration: 0.23)) {
-                    proxy.scrollTo(identity)
-                  }
-                }
-              })
+              .environment(\.relatedArtworkIDs, model.relatedIDs)
+              .environment(\.galleryBookmarkConfirmation, afterBookmark)
           }
 
           if model.isLoadingMore {
@@ -786,10 +802,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
       .onChange(of: feed) { _, _ in proxy.scrollTo("feed-start", anchor: .top) }
     }
     .background(ShaftTheme.background)
-    .refreshable {
-      related?.dismiss()
-      await refresh()
-    }
+    .refreshable { await refresh() }
     .task(id: FeedIdentity(feed: feed, session: session.revision, content: contentRevision)) {
       await refresh(automatic: true)
     }

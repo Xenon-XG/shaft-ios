@@ -140,8 +140,6 @@ private struct GalleryLayoutSample: View {
 struct ArtworkGrid: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.galleryPureBrowsing) private var pureBrowsing
-  @Environment(\.inlineArtworkSuggestions) private var suggestions
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.openWorkInSplitPane) private var openWork
   @Environment(AppPreferences.self) private var preferences
   @Environment(LibraryStore.self) private var library
@@ -239,19 +237,6 @@ struct ArtworkGrid: View {
   }
 
   private func card(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>) -> some View {
-    // A single stable child per source in the lazy grid. Do not insert
-    // synthetic feed entries or rebalance the masonry column assignments.
-    VStack(alignment: .leading, spacing: 0) {
-      sourceCard(artwork, ratio: ratio, square: square, downloaded: downloaded)
-      if !pureBrowsing, let suggestions, suggestions.sourceID == artwork.id {
-        InlineRelatedWorks(suggestions: suggestions)
-          .id(suggestions.presentation)
-          .transition(reduceMotion ? .identity : .scale(scale: 0.96, anchor: .top).combined(with: .opacity))
-      }
-    }
-  }
-
-  private func sourceCard(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>) -> some View {
     let label = ArtworkCard(artwork: artwork, ratio: ratio, square: square,
                             downloaded: downloaded.contains(artwork.id), showsCaption: !pureBrowsing)
     return Group {
@@ -320,92 +305,8 @@ private struct GalleryTapOrHold<Actions: View>: PrimitiveButtonStyle {
   }
 }
 
-// The covers belong to this card. They are siblings of its navigation
-// link, so neither closing the fold nor choosing a cover opens the source.
-private struct InlineRelatedWorks: View {
-  @Environment(\.openWorkInSplitPane) private var openWork
-  @Environment(\.revealInlineSuggestions) private var reveal
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var needsReveal = false
-  let suggestions: InlineArtworkSuggestions
-  private var covers: [InlineArtworkSuggestions.Cover] { suggestions.covers }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Button { suggestions.dismiss() } label: {
-        HStack(spacing: 4) {
-          Text("相似作品").font(.caption.weight(.medium)).lineLimit(1)
-            .minimumScaleFactor(0.8)
-          Spacer(minLength: 0)
-          Image(systemName: "chevron.up").font(.caption2.weight(.medium))
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 3)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("收起相似作品")
-      .accessibilityIdentifier("discover.hideSimilar")
-
-      GeometryReader { region in
-        let width = region.size.width
-        let height = region.size.height
-        if covers.count == 3 && width >= 108 && width < 290 {
-          // A large lead image and two easy-to-hit neighbours, not 3 tiny icons.
-          HStack(spacing: 4) {
-            tile(covers[0]).frame(width: (width - 4) * 0.55)
-            VStack(spacing: 4) { tile(covers[1]); tile(covers[2]) }
-          }
-          .frame(width: width, height: height)
-        } else if width < 108 && covers.count > 1 {
-          VStack(spacing: 4) { ForEach(covers) { tile($0) } }
-            .frame(width: width, height: height)
-        } else {
-          HStack(spacing: 4) { ForEach(covers) { tile($0) } }
-            .frame(width: width, height: height)
-        }
-      }
-      .frame(height: 144)
-    }
-    .padding(.bottom, 6)
-    .onGeometryChange(for: Bool.self) { geometry in
-      guard let visible = geometry.bounds(of: .scrollView) else { return false }
-      // If the user already scrolled away during a network wait, never chase
-      // the old selection. A bottom-edge tap can put the fold just below view.
-      return visible.maxY > -86 && visible.maxY < geometry.size.height - 1
-    } action: { needsReveal = $0 }
-    .task(id: suggestions.presentation) {
-      if reduceMotion {
-        await Task.yield()
-      } else {
-        do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-      }
-      if !Task.isCancelled { reveal?(suggestions.presentation, needsReveal) }
-    }
-  }
-
-  private func tile(_ cover: InlineArtworkSuggestions.Cover) -> some View {
-    let thumbnail = Color.clear
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .overlay { Image(uiImage: cover.image).resizable().scaledToFill() }
-      .clipShape(.rect(cornerRadius: 10))
-      .contentShape(Rectangle())
-    return Group {
-      if let openWork {
-        Button { openWork(.artwork(cover.artwork)) } label: { thumbnail }
-      } else {
-        NavigationLink(value: ArtworkRoute.artwork(cover.artwork)) { thumbnail }
-      }
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel("相似作品，\(cover.artwork.title)，\(cover.artwork.creator)")
-    .accessibilityIdentifier("discover.similar.\(cover.id)")
-  }
-}
-
 private struct GalleryQuickBookmark: View {
-  @Environment(\.galleryBookmarkIntent) private var previewIntent
+  @Environment(\.galleryBookmarkConfirmation) private var afterConfirmation
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(SessionStore.self) private var session
   @State private var busy = false
@@ -468,7 +369,7 @@ private struct GalleryQuickBookmark: View {
     Task { @MainActor in
       defer { if session.revision == revision { busy = false } }
       do {
-        try await session.setBookmark(enabled, artworkID: artwork.id, onIntent: previewIntent)
+        try await session.setBookmark(enabled, artworkID: artwork.id, onConfirmed: afterConfirmation)
       } catch {
         if session.revision == revision { self.error = error.localizedDescription }
       }
@@ -534,6 +435,7 @@ private struct GalleryRelatedWorks: View {
 }
 
 private struct ArtworkCard: View {
+  @Environment(\.relatedArtworkIDs) private var relatedIDs
   @Environment(\.dynamicTypeSize) private var typeSize
   let artwork: Artwork
   let ratio: Double
@@ -553,6 +455,15 @@ private struct ArtworkCard: View {
             galleryArtworkID: artwork.id)
         }
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(alignment: .topLeading) {
+          if showsCaption && relatedIDs.contains(artwork.id) {
+            Text("NEW").font(.system(size: 9, weight: .semibold))
+              .foregroundStyle(.white)
+              .padding(.horizontal, 4).padding(.vertical, 2)
+              .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 4))
+              .padding(6).allowsHitTesting(false)
+          }
+        }
         .overlay(alignment: .topTrailing) {
           if showsCaption && (artwork.pageCount > 1 || artwork.kind == .animation) {
             Label(
