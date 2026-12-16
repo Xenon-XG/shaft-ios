@@ -30,11 +30,53 @@ public final class ArtworkArrivalQueue {
   private var order: [Int64] = []
   private var preparedWaves: [Int64: (batch: TimeInterval, epoch: TimeInterval)] = [:]
 
+  // Keep edge re-entry separate from the one-shot batch ledger. A real
+  // return across a viewport edge is not a second page or a second bloom.
+  public enum EdgeMotion: Sendable, Equatable {
+    case steady, develop, onward, history
+  }
+  private var observed = Set<Int64>()
+  private var leftAt: [Int64: Double] = [:]
+  private var travel: Double = 0
+  private var lastShift: TimeInterval = -.infinity
+  private var towardEnd = true
+
+  public func noteViewportTravel(_ delta: Double, at time: TimeInterval) {
+    guard delta.isFinite, abs(delta) >= 0.5 else { return }
+    travel += abs(delta)
+    towardEnd = delta > 0
+    lastShift = time
+  }
+
+  /// Decide at the threshold, before the decoder resolves. Loading for five
+  /// seconds cannot erase the direction in which the card was uncovered.
+  public func crossing(_ id: Int64, edge: Int, at time: TimeInterval) -> EdgeMotion {
+    let moving = time >= lastShift && time - lastShift < 0.65
+    if observed.contains(id) {
+      guard let start = leftAt[id], travel - start >= 88, moving else { return .steady }
+    }
+    if edge < 0 && (moving || observed.contains(id)) { return .history }
+    if edge > 0 || (moving && towardEnd) { return .onward }
+    return moving ? .history : .develop
+  }
+
+  public func didDisplay(_ id: Int64) {
+    observed.insert(id)
+    leftAt.removeValue(forKey: id)
+  }
+
+  public func didLeave(_ id: Int64) {
+    guard observed.contains(id), leftAt[id] == nil else { return }
+    leftAt[id] = travel
+  }
+
   public init() {}
 
   public func stage(_ ids: [Int64], existing: Set<Int64>, batch: Batch, sourceID: Int64? = nil) {
     if batch == .initial || batch == .refresh {
       let retained = Set(ids)
+      observed.formIntersection(retained)
+      leftAt = leftAt.filter { retained.contains($0.key) }
       order.removeAll { !retained.contains($0) }
       pending = pending.filter { retained.contains($0.key) }
     }

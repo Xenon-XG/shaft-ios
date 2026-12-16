@@ -1,6 +1,7 @@
 import PixShaftCore
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 struct ArtworkDetailView: View {
   @Environment(SessionStore.self) private var session
@@ -11,6 +12,7 @@ struct ArtworkDetailView: View {
 
   let id: Int64
   let initial: Artwork?
+  var transitionPreview: UIImage? = nil
   @State private var artwork: Artwork?
   @State private var pages: [ArtworkPage] = []
   @State private var isBookmarked: Bool?
@@ -256,7 +258,8 @@ struct ArtworkDetailView: View {
   private func gallery(_ item: Artwork) -> some View {
     let available = visiblePages
     if available.isEmpty {
-      PixivImage(url: item.thumbnail, maxPixels: 880, label: item.title, showsRetry: true)
+      PixivImage(url: item.thumbnail, maxPixels: 880, label: item.title, showsRetry: true,
+                 openingCover: transitionPreview)
         .frame(height: 260)
         .clipShape(RoundedRectangle(cornerRadius: 22))
     } else {
@@ -270,7 +273,8 @@ struct ArtworkDetailView: View {
             .frame(maxWidth: .infinity)
             .overlay {
               PixivImage(url: page.image, maxPixels: 1600, label: item.title,
-                         localFile: localPages.file(for: item.id, at: index, original: page.original))
+                         localFile: localPages.file(for: item.id, at: index, original: page.original),
+                         openingCover: index == 0 ? transitionPreview : nil)
             }
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .overlay(alignment: .bottomTrailing) {

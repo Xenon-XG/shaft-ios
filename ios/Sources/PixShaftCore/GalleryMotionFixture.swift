@@ -11,9 +11,17 @@ public actor GalleryMotionFixture {
   public static let bookmark = ProcessInfo.processInfo.arguments.contains("--gallery-bookmark")
   private static let slowCover = bookmark && ProcessInfo.processInfo.arguments.contains("--delayed-related")
   private static let surface = bookmark && ProcessInfo.processInfo.arguments.contains("--gallery-surface")
-  public static let lifecycleScenario: String? = ["off", "lock", "inflight", "account", "tab", "quiettab", "latetab"].first {
+  public static let lifecycleScenario: String? = [
+    "off", "lock", "inflight", "account", "tab", "quiettab", "latetab",
+    "autocache", "readcache", "scrollcache", "failcache", "edges", "quietedges"
+  ].first {
     ProcessInfo.processInfo.arguments.contains("--gallery-lifecycle-\($0)")
   }
+  public static let traceReading = lifecycleScenario.map {
+    ["autocache", "readcache", "scrollcache", "failcache", "edges", "quietedges"].contains($0)
+  } ?? false
+  private nonisolated(unsafe) static var inspectedSnapshot = false
+  private nonisolated(unsafe) static var blankInViewport = Set<Int64>()
   public static let rated = ProcessInfo.processInfo.arguments.contains("--gallery-rated")
   public static let enabled = normal || reduceMotion || bookmark || rated || lifecycleScenario != nil
   private static let history = bookmark && ProcessInfo.processInfo.arguments.contains("--related-history")
@@ -40,17 +48,25 @@ public actor GalleryMotionFixture {
       guard let url = request.url,
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
       else { throw PixivError.invalidURL }
-      let items = Self.works(37...42, namespace: "cached-lifecycle", favorites: [])
+      let count = lifecycleScenario == "scrollcache" ? 16 : 6
+      let items = Self.works(37..<(37 + count), namespace: "cached-" + UUID().uuidString, favorites: [])
       return (try JSONSerialization.data(withJSONObject: ["illusts": items]), response)
     })
     let items = (try? await client.feed(.recommendations))?.items ?? []
-    note("snapshot", id: Int64(items.count))
-    return items
+    guard let key = ArtworkFeed.recommendations.snapshotKey(accountID: nil) else { return [] }
+    let repository = FeedSnapshots(directory: URL.cachesDirectory.appending(
+      path: "SyntheticFeedSnapshots", directoryHint: .isDirectory))
+    await repository.save(items, for: key)
+    let loaded: [Artwork] = await repository.load(for: key)
+    note("snapshot", id: Int64(loaded.count))
+    return loaded
   }
 
   public static func note(_ stage: String, id: Int64, x: Double = 0) {
     guard enabled else { return }
     lock.withLock {
+      if stage == "readingCache" { inspectedSnapshot = true }
+      if stage == "waitingVisible" { blankInViewport.insert(id) }
       let mode = lifecycleScenario.map { "lifecycle-\($0)" }
         ?? (surface ? "surface" : history ? "history" : slowCover ? "slow" : bookmark && reduceMotion ? "quiet"
           : bookmark ? "bookmark" : reduceMotion ? "reduced" : "normal")
@@ -72,8 +88,30 @@ public actor GalleryMotionFixture {
     else { throw PixivError.invalidURL }
     if url.host == "i.pximg.net", let id = Int64(url.deletingPathExtension().lastPathComponent) {
       Self.note("fetch", id: id)
+      if url.path.contains("/full/") {
+        Self.note("detailRequest", id: id)
+        try await Task.sleep(for: .milliseconds(3300))
+        let bytes = await Self.postcard(Int(id))
+        Self.note("detailResponse", id: id)
+        return (bytes, http)
+      }
+      if Self.traceReading && id >= 37 {
+        return (await Self.postcard(Int(id)), http)
+      }
       // Force the old metadata-triggered animation to have ended first.
-      if Self.surface && [26, 27].contains(id) {
+      if Self.lifecycleScenario == "edges", [9, 10].contains(id) {
+        // The normal preload path can start well below the fold. Hold the
+        // bytes until the slot has genuinely crossed into the viewport.
+        for _ in 0..<450 {
+          if Self.lock.withLock({ Self.blankInViewport.contains(id) }) { break }
+          try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(id == 9 ? 1180 : 1540))
+      } else if Self.lifecycleScenario == "autocache" {
+        try await Task.sleep(for: .milliseconds(id.isMultiple(of: 2) ? 1380 : 730))
+      } else if Self.traceReading {
+        try await Task.sleep(for: .milliseconds(200))
+      } else if Self.surface && [26, 27].contains(id) {
         // Hold two neighbouring slots until the test releases the source
         // bookmark. This allows actual pixel and AX checks without racing a
         // simulator timer. One JPEG then succeeds, one deliberately fails.
@@ -158,7 +196,17 @@ public actor GalleryMotionFixture {
             try await Task.sleep(for: .milliseconds(100))
           }
         }
-        if scenario == "quiettab" && request == 2 {
+        if request == 1 && ["readcache", "scrollcache"].contains(scenario) {
+          // Have the real first request complete under a finger or while
+          // detail is active, independent of how long the runner took to boot.
+          for _ in 0..<400 {
+            if Self.lock.withLock({ Self.inspectedSnapshot }) { break }
+            try await Task.sleep(for: .milliseconds(100))
+          }
+          try await Task.sleep(for: .milliseconds(1100))
+        } else if request == 1 && ["autocache", "failcache"].contains(scenario) {
+          try await Task.sleep(for: .milliseconds(5400))
+        } else if scenario == "quiettab" && request == 2 {
           try await Task.sleep(for: .milliseconds(5800))
         } else if scenario == "tab" && request > 1 {
           // Leave enough wall time to see the progress state on a busy
@@ -171,12 +219,20 @@ public actor GalleryMotionFixture {
         Self.note("homeCancelled", id: account, x: Double(request))
         throw error
       }
+      if scenario == "failcache" && request == 1 {
+        Self.note("cacheFailure", id: 1)
+        throw PixivError.unexpectedResponse
+      }
       if scenario == "tab" && request == 4 {
         Self.note("tabFailure", id: account, x: Double(request))
         throw PixivError.unexpectedResponse
       }
       Self.note("homeResponse", id: account, x: Double(request))
-      if scenario == "latetab" {
+      if scenario == "edges" || scenario == "quietedges" {
+        ids = Array(1...30)
+      } else if scenario.hasSuffix("cache") {
+        ids = Array(25...36)
+      } else if scenario == "latetab" {
         ids = request == 1 ? Array(1...12) : [25,26,27] + Array(4...12)
       } else if scenario == "tab" || scenario == "quiettab" {
         let lead = request == 1 ? 1 : 25 + (request - 2) * 2
@@ -274,7 +330,9 @@ public actor GalleryMotionFixture {
       return ["id": id, "type": "illust", "title": titles[(id - 1) % titles.count],
               "is_bookmarked": favorites.contains(id),
               "user": ["id": 700, "name": "风景练习"], "x_restrict": 0,
-              "image_urls": ["medium": image], "width": 600, "height": height(id)]
+              "image_urls": ["medium": image,
+                              "large": traceReading ? "https://i.pximg.net/fixture/\(namespace)/full/\(id).jpg" : image],
+              "width": 600, "height": height(id)]
     }
   }
 

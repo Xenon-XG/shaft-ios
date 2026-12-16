@@ -26,9 +26,9 @@ private func homeGestureNote(_ event: String, _ y: CGFloat = 0) {
 }
 
 @MainActor @Observable
-private final class HomeTabInteraction: NSObject {
+final class HomeTabInteraction: NSObject {
   enum Feedback: String {
-    case refreshing = "正在刷新", updated = "刷新完成", failed = "刷新失败"
+    case refreshing = "正在刷新", updated = "刷新完成", failed = "刷新失败", held = "下拉换图"
   }
 
   private(set) var feedback: Feedback?
@@ -104,13 +104,23 @@ private final class HomeTabInteraction: NSObject {
     scroll = nil
   }
 
-  func begin() -> UUID {
+  func reset() {
+    stop()
+    request = nil
+    feedback = nil
+    covers.discard()
+  }
+
+  func begin(automatic: Bool = false) -> UUID {
     let token = UUID()
     request = token
     started = Date()
     finished = nil
     feedback = .refreshing
-    homeGestureNote("showRefresh")
+    if !automatic { homeGestureNote("showRefresh") }
+    #if DEBUG && targetEnvironment(simulator)
+    if automatic { GalleryMotionFixture.note("autoNotice", id: 0) }
+    #endif
     return token
   }
 
@@ -120,11 +130,14 @@ private final class HomeTabInteraction: NSObject {
     while display != nil { try await Task.sleep(for: .milliseconds(16)) }
   }
 
-  func finish(_ token: UUID, success: Bool) {
+  func finish(_ token: UUID, success: Bool, automatic: Bool = false, held: Bool = false) {
     guard token == request else { return }
     finished = Date()
-    feedback = success ? .updated : .failed
-    homeGestureNote(success ? "showUpdated" : "showFailure")
+    feedback = held ? .held : (success ? .updated : .failed)
+    if !automatic { homeGestureNote(success ? "showUpdated" : "showFailure") }
+    #if DEBUG && targetEnvironment(simulator)
+    if automatic { GalleryMotionFixture.note(held ? "autoHeld" : success ? "autoDone" : "autoFailed", id: 0) }
+    #endif
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(1050))
       guard let self, self.request == token else { return }
@@ -305,6 +318,8 @@ private final class HomeTabPress: UIGestureRecognizer {
 private struct HomeTabTouchReader: UIViewRepresentable {
   let interaction: HomeTabInteraction
   let reduced: Bool
+  let listenToTab: Bool
+  let inspect: @MainActor () -> Void
   let refresh: @MainActor () -> Void
 
   func makeUIView(context: Context) -> Observer { Observer(frame: .zero) }
@@ -316,19 +331,27 @@ private struct HomeTabTouchReader: UIViewRepresentable {
     #else
     view.reduced = reduced
     #endif
-    view.refresh = refresh
+    view.inspect = inspect
+    view.refresh = listenToTab ? refresh : nil
+    if !listenToTab { view.stopListening() }
   }
 
   static func dismantleUIView(_ view: Observer, coordinator: ()) {
     view.detach()
     view.refresh = nil
+    view.inspect = nil
     view.interaction?.stop()
   }
 
   final class Observer: UIView, UIGestureRecognizerDelegate {
     weak var interaction: HomeTabInteraction?
     var reduced = false
+    var inspect: (@MainActor () -> Void)?
     var refresh: (@MainActor () -> Void)?
+    func stopListening() {
+      firstPress = nil
+      if interaction != nil { interaction?.stop() }
+    }
     private weak var acceptedBar: UITabBar?
     private var firstPress: (point: CGPoint, time: TimeInterval)?
     private lazy var pair: HomeTabPress = {
@@ -377,6 +400,17 @@ private struct HomeTabTouchReader: UIViewRepresentable {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      // Observe the first touch-down, not just a completed tap. Never
+      // participate in the content gesture or delay a menu/pan recognizer.
+      if let scroller = ancestor(UIScrollView.self, from: superview),
+         let target = touch.view, ancestor(UITabBar.self, from: target) == nil,
+         target === scroller || target.isDescendant(of: scroller)
+           || scroller.bounds.contains(touch.location(in: scroller)) {
+        inspect?()
+        firstPress = nil
+        return false
+      }
+      guard refresh != nil else { return false }
       // No transparent hit overlay; touches outside the selected native tab
       // never participate. Do not replace the tab controller's delegate.
       guard let window, let bar = ancestor(UITabBar.self, from: touch.view),
@@ -437,7 +471,7 @@ struct DiscoverView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.homeTabActive) private var homeSelected
-  @State private var tabInteraction = HomeTabInteraction()
+  private var tabInteraction: HomeTabInteraction { feedModel.homeInteraction }
   let openRankings: () -> Void
   @State private var destination: DiscoveryDestination?
   @Binding var pureBrowsing: Bool
@@ -1118,7 +1152,8 @@ struct ArtworkFeedView<Header: View>: View {
     key: FeedSnapshotKey?, filter: ContentFilter
   ) -> FeedModel<ArtworkFeed, Artwork>.SnapshotReader? {
     #if DEBUG && targetEnvironment(simulator)
-    if retainedModel != nil, GalleryMotionFixture.lifecycleScenario == "lock" {
+    if retainedModel != nil, let scenario = GalleryMotionFixture.lifecycleScenario,
+       ["lock", "autocache", "readcache", "scrollcache", "failcache"].contains(scenario) {
       return { await GalleryMotionFixture.lifecycleSnapshot().filter { filter.allows($0) } }
     }
     #endif
@@ -1204,8 +1239,12 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
           header()
           if !isCurrent || model.items.isEmpty {
             if !isCurrent || model.isLoading {
-              ProgressView("加载作品…")
-                .frame(maxWidth: .infinity, minHeight: 300)
+              if retainedModel != nil, !immersive, interaction?.feedback == .refreshing {
+                Color.clear.frame(height: 300).accessibilityHidden(true)
+              } else {
+                ProgressView("加载作品…")
+                  .frame(maxWidth: .infinity, minHeight: 300)
+              }
             } else if let error = model.error {
               ShaftStatus(title: "加载失败", icon: "wifi.exclamationmark", message: error) {
                 Task { await refresh() }
@@ -1256,8 +1295,10 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
         .frame(maxWidth: .infinity)
         .id("feed-start")
         .background {
-          if retainedModel != nil, !immersive, homeSelected, let interaction {
-            HomeTabTouchReader(interaction: interaction, reduced: reduceMotion) {
+          if retainedModel != nil, (homeSelected || immersive), let interaction {
+            HomeTabTouchReader(interaction: interaction, reduced: reduceMotion,
+                               listenToTab: homeSelected && !immersive,
+                               inspect: { model.inspectSnapshot() }) {
               Task { await refresh() }
             }
           }
@@ -1272,6 +1313,10 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
         }
       }
       .onChange(of: feed) { _, _ in proxy.scrollTo("feed-start", anchor: .top) }
+      .onChange(of: homeSelected) { _, active in
+        if !active { model.inspectSnapshot() }
+      }
+      .onDisappear { model.inspectSnapshot() }
     }
     .background(ShaftTheme.background)
     .refreshable {
@@ -1294,11 +1339,13 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   }
 
   private func refresh(automatic: Bool = false) async {
-    let manual = !automatic && retainedModel != nil ? interaction : nil
-    if let manual {
-      guard manual.feedback != .refreshing, !model.isLoading else { return }
+    let notice = retainedModel != nil ? interaction : nil
+    if let notice, !automatic {
+      guard notice.feedback != .refreshing, !model.isLoading else { return }
     }
-    let token = manual?.begin()
+    // Only start the mark inside a genuine first-page read. A re-mounted
+    // view which joins an existing request never starts its own indicator.
+    var token: UUID?
     let revision = session.revision
     let policy = preferences.filterRevision
     let original = loadPage
@@ -1306,28 +1353,31 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
       feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
       usesAccount: usesAccount, automatic: automatic, keepOnRemount: retainedModel != nil
     ) { source, cursor, access in
+      if cursor == nil, token == nil, let notice { token = notice.begin(automatic: automatic) }
       do {
         let result = try await original(source, cursor, access)
-        if let manual, cursor == nil, session.revision == revision,
+        if let notice, cursor == nil, session.revision == revision,
            preferences.filterRevision == policy, !Task.isCancelled,
+           (!automatic || !model.readingSnapshot),
            let next = result.items as? [Artwork], let prior = model.items as? [Artwork] {
           let complete = Set(downloads.downloads.lazy.filter { $0.status == .complete }.map(\.id))
           let square = preferences.galleryLayout == .grid && !typeSize.isAccessibilitySize && !immersive
-          // Pin the hand-off to the actual top cells, not to an old row in
-          // the middle of the return. The feed read has already completed.
-          try await manual.beforeApplyingResponse()
-          try await manual.covers.prepare(
+          try await notice.beforeApplyingResponse()
+          try await notice.covers.prepare(
             next, replacing: prior, in: model.arrivals, square: square,
             downloaded: complete, client: session.client, route: preferences.imageRoute)
         }
-        try await manual?.beforeApplyingResponse()
+        try await notice?.beforeApplyingResponse()
         return result
       } catch {
-        try await manual?.beforeApplyingResponse()
+        try await notice?.beforeApplyingResponse()
         throw error
       }
     }
-    if let token, let manual { manual.finish(token, success: model.error == nil) }
+    if let token, let notice {
+      notice.finish(token, success: model.error == nil && !model.snapshotReadFailed,
+                    automatic: automatic, held: model.deferredHomeChange)
+    }
   }
 }
 

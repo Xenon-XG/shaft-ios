@@ -505,6 +505,9 @@ private struct PixShaftDestinations: ViewModifier {
         case .rankings: RankingsView()
         }
       }
+      .navigationDestination(for: GalleryArtworkRoute.self) { route in
+        GalleryArtworkDestination(route: route)
+      }
       .navigationDestination(for: ArtworkRoute.self) { route in
         switch route {
         case .artwork(let artwork): ArtworkDetailView(id: artwork.id, initial: artwork)

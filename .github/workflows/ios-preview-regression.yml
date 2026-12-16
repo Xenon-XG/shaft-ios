@@ -2,7 +2,7 @@ name: iOS preview targeted regression
 
 on:
   push:
-    branches: [fix/ios-parity-preview, fix/ios-related-origin-preview, fix/ios-whole-card-preview, fix/ios-whole-card-handoff, fix/ios-flowing-gallery-space, fix/ios-home-tab-refresh, fix/ios-home-tab-motion, 'fix/ios-home-tab-press*']
+    branches: [fix/ios-parity-preview, fix/ios-related-origin-preview, fix/ios-whole-card-preview, fix/ios-whole-card-handoff, fix/ios-flowing-gallery-space, fix/ios-home-tab-refresh, fix/ios-home-tab-motion, 'fix/ios-home-tab-press*', 'fix/ios-reader-flow*']
     paths:
       - .github/workflows/ios-preview-regression.yml
       - ios/App/GalleryBrowser.swift
@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press-handoff') && '["home","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press') && '["home"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab') && '["home","lifecycle","motion","card"]' || '["card","lifecycle","motion","navigation","shelf","home"]') }}
+        group: ${{ fromJSON(startsWith(github.ref, 'refs/heads/fix/ios-reader-flow') && '["reading","edges","rated","home","lifecycle","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press-handoff') && '["home","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press') && '["home"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab') && '["home","lifecycle","motion","card"]' || '["card","lifecycle","motion","navigation","shelf","home"]') }}
     env:
       GROUP: ${{ matrix.group }}
     steps:
@@ -73,6 +73,15 @@ jobs:
         run: |
           set -euo pipefail
           case "$GROUP" in
+            reading)
+              tests=(testAutomaticHomeUsesTheActualCacheAndOneHandoff testCachedArtworkTapKeepsExactWorkThroughZoomAndBack testScrollAndFailureNeverReplaceTheActiveSnapshot)
+              export TEST_RUNNER_EXPECT_READING_FLOW=1
+              ;;
+            edges)
+              tests=(testDecodedArtworkTracksBothViewportEdges)
+              export TEST_RUNNER_EXPECT_READING_FLOW=1
+              ;;
+            rated) tests=(testEligibleSearchRatingAndRankingWaterfallOpenNativeDetail) ;;
             home)
               tests=(testHomeDoubleTapReturnsThenRefreshes testHomeTabReducedMotionKeepsAStaticSnail testHomeRefreshWithLateAndBrokenImages)
               export TEST_RUNNER_EXPECT_HOME_PAIRS=1
@@ -91,7 +100,7 @@ jobs:
               tests=(testRelatedSurfaceIsClearAndInertUntilContentsArrive testBookmarkInsertsRegularWorksThatSurviveOtherActions testConfirmedHeartSurvivesAStalledSecondThumbnail testRelatedCardsStayStillWithReducedMotion testRelatedWorksSurvivePaginationAndFailedRefresh testGalleryCardHasIndependentBookmarkAndRelatedActions testOfflineArtworkDetailAndViewer testPureBrowsingHidesChromeAndCanAlwaysBeExited) ;;
             shelf) tests=(testEmptyNovelShelfUsesOneCompactLabeledImportEntry testSettingsExposeMigrationAndOptInRankingTab) ;;
           esac
-          if [[ "$GROUP" == home || "$GROUP" == motion || "$GROUP" == card || "$GROUP" == navigation || "$GROUP" == lifecycle ]]; then
+          if [[ "$GROUP" != shelf ]]; then
             xcrun simctl io "$SIM" recordVideo --codec=h264 --force "$RUNNER_TEMP/gallery.mov" &
             capture=$!
             finish_capture() {
@@ -108,6 +117,14 @@ jobs:
             ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
             -resultBundlePath "$RUNNER_TEMP/Review.xcresult" \
             "${selectors[@]}" test-without-building | tee "$RUNNER_TEMP/$GROUP.log"
+      - name: Verify real reading, navigation and viewport motion
+        if: always() && (matrix.group == 'reading' || matrix.group == 'edges')
+        run: |
+          set -euo pipefail
+          container=$(xcrun simctl get_app_container "$SIM" org.pixshaft.ios data)
+          cp "$container"/Library/Caches/gallery-lifecycle-*.tsv "$RUNNER_TEMP/"
+          python3 ios/UITests/verify-reading-motion.py "$RUNNER_TEMP" "$GROUP" | tee "$RUNNER_TEMP/gallery-verdict.log"
+          test -s "$RUNNER_TEMP/gallery.mov"
       - name: Verify physical Home tap pairs against the actual fixture requests
         if: always() && matrix.group == 'home'
         run: |

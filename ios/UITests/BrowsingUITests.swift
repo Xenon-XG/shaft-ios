@@ -8,6 +8,144 @@ final class BrowsingUITests: XCTestCase {
     continueAfterFailure = false
   }
 
+  private func requireReading() throws {
+    guard ProcessInfo.processInfo.environment["EXPECT_READING_FLOW"] == "1" else {
+      throw XCTSkip("The dedicated simulator records the authenticated-free reading fixture.")
+    }
+  }
+
+  @MainActor
+  private func glide(_ app: XCUIApplication, _ a: CGFloat, _ b: CGFloat) {
+    let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: a))
+    let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: b))
+    from.press(forDuration: 0.055, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.18)
+  }
+
+  @MainActor
+  func testAutomaticHomeUsesTheActualCacheAndOneHandoff() async throws {
+    try requireReading()
+    let app = launch(homeLifecycleArgs("autocache", lock: false))
+    let old = app.buttons["artwork-37"]
+    let notice = app.descendants(matching: .any)["home.refresh.active"]
+    XCTAssertTrue(old.waitForExistence(timeout: 20))
+    XCTAssertTrue(notice.waitForExistence(timeout: 8))
+    XCTAssertEqual(notice.frame.midX, app.frame.midX, accuracy: 1.0)
+    let center = old.frame.midX
+    try await Task.sleep(for: .milliseconds(950))
+    capture("29a-cache-visible", app)
+    XCTAssertTrue(app.buttons["artwork-25"].waitForExistence(timeout: 22), app.debugDescription)
+    XCTAssertTrue(app.buttons["artwork-26"].waitForExistence(timeout: 10))
+    XCTAssertEqual(app.buttons["artwork-25"].frame.midX, center, accuracy: 1)
+    XCTAssertFalse(old.exists)
+    XCTAssertFalse(notice.exists)
+    try await Task.sleep(for: .milliseconds(1150))
+    capture("29b-cache-settled", app)
+    app.terminate()
+  }
+
+  @MainActor
+  func testCachedArtworkTapKeepsExactWorkThroughZoomAndBack() async throws {
+    try requireReading()
+    let app = launch(homeLifecycleArgs("readcache", lock: false))
+    let old = app.buttons["artwork-37"]
+    XCTAssertTrue(old.waitForExistence(timeout: 20))
+    try await Task.sleep(for: .milliseconds(1650))
+    let before = old.frame
+    XCTAssertTrue(old.isHittable)
+    capture("29c-cached-origin", app)
+    old.tap()
+    let detail = app.navigationBars["作品"]
+    XCTAssertTrue(detail.waitForExistence(timeout: 16), app.debugDescription)
+    XCTAssertTrue(app.buttons["artwork.preview"].waitForExistence(timeout: 10))
+    capture("29d-opened-cache", app)
+    try await Task.sleep(for: .milliseconds(3750))
+    XCTAssertTrue(app.buttons["artwork.preview"].isHittable)
+    capture("29e-high-resolution", app)
+    detail.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(old.waitForExistence(timeout: 15))
+    try await Task.sleep(for: .milliseconds(650))
+    XCTAssertTrue(old.isHittable)
+    XCTAssertEqual(old.frame.minX, before.minX, accuracy: 1)
+    XCTAssertEqual(old.frame.minY, before.minY, accuracy: 1)
+    XCTAssertFalse(app.buttons["artwork-25"].exists)
+    capture("29f-exact-origin", app)
+    pullHomeRefresh(app)
+    XCTAssertTrue(app.buttons["artwork-25"].waitForExistence(timeout: 18), app.debugDescription)
+    XCTAssertFalse(old.exists)
+    capture("29g-manual-update", app)
+    app.terminate()
+  }
+
+  @MainActor
+  func testScrollAndFailureNeverReplaceTheActiveSnapshot() async throws {
+    try requireReading()
+    let reading = launch(homeLifecycleArgs("scrollcache", lock: false))
+    XCTAssertTrue(reading.buttons["artwork-37"].waitForExistence(timeout: 20))
+    try await Task.sleep(for: .milliseconds(1050))
+    glide(reading, 0.76, 0.27)
+    try await Task.sleep(for: .milliseconds(650))
+    let anchor = reading.buttons["artwork-42"]
+    XCTAssertTrue(anchor.waitForExistence(timeout: 10))
+    let y = anchor.frame.minY
+    try await Task.sleep(for: .seconds(2))
+    XCTAssertEqual(anchor.frame.minY, y, accuracy: 2)
+    XCTAssertTrue(anchor.isHittable)
+    XCTAssertFalse(reading.buttons["artwork-25"].exists)
+    capture("29h-cache-held-while-reading", reading)
+    reading.terminate()
+
+    let failed = launch(homeLifecycleArgs("failcache", lock: false))
+    let first = failed.buttons["artwork-37"]
+    XCTAssertTrue(first.waitForExistence(timeout: 16))
+    let top = first.frame.minY
+    try await Task.sleep(for: .milliseconds(6300))
+    XCTAssertEqual(first.frame.minY, top, accuracy: 1)
+    XCTAssertFalse(failed.descendants(matching: .any)["home.refresh.active"].exists)
+    capture("29i-failed-keeps-cached-grid", failed)
+    failed.terminate()
+  }
+
+  @MainActor
+  func testDecodedArtworkTracksBothViewportEdges() async throws {
+    try requireReading()
+    let app = launch(homeLifecycleArgs("edges", lock: false))
+    let first = app.buttons["artwork-1"]
+    XCTAssertTrue(first.waitForExistence(timeout: 20))
+    try await Task.sleep(for: .milliseconds(1450))
+    let baseline = first.frame
+    capture("30a-origin", app)
+    glide(app, 0.83, 0.20)
+    try await Task.sleep(for: .milliseconds(2650))
+    capture("30b-decoded-after-edge", app)
+    for _ in 0..<2 {
+      glide(app, 0.81, 0.21)
+      try await Task.sleep(for: .milliseconds(540))
+    }
+    capture("30c-deep", app)
+    for _ in 0..<3 {
+      glide(app, 0.20, 0.79)
+      try await Task.sleep(for: .milliseconds(440))
+    }
+    if !first.exists || !first.isHittable { glide(app, 0.26, 0.54) }
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    XCTAssertTrue(first.isHittable)
+    XCTAssertEqual(first.frame.width, baseline.width, accuracy: 1)
+    capture("30d-retraced", app)
+    app.terminate()
+
+    let quiet = launch(homeLifecycleArgs("quietedges", lock: false) + ["--gallery-motion-reduced"])
+    XCTAssertTrue(quiet.buttons["artwork-1"].waitForExistence(timeout: 20))
+    try await Task.sleep(for: .milliseconds(1250))
+    glide(quiet, 0.82, 0.24)
+    glide(quiet, 0.25, 0.82)
+    try await Task.sleep(for: .milliseconds(1050))
+    XCTAssertTrue(quiet.buttons["artwork-1"].isHittable)
+    quiet.buttons["artwork-1"].tap()
+    XCTAssertTrue(quiet.navigationBars["作品"].waitForExistence(timeout: 12))
+    capture("30e-quiet-detail", quiet)
+    quiet.terminate()
+  }
+
   // Invoked only by the dedicated simulator workflow. No external Pixiv
   // account, export or network connection is required.
   @MainActor

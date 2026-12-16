@@ -164,6 +164,13 @@ final class GalleryRefreshHandoff {
   private var tiles: [Int64: Tile] = [:]
   private var wave = UUID()
 
+  func discard() {
+    wave = UUID()
+    for prior in tiles.values { prior.invalidate() }
+    tiles.removeAll()
+    scope = nil
+  }
+
   func keepsTracks(in queue: ArtworkArrivalQueue?) -> Bool {
     guard let queue else { return false }
     return scope === queue
@@ -268,6 +275,10 @@ struct PixivImage: View {
   var localFile: URL? = nil
   var downloadedCoverID: Int64? = nil
   var galleryArtworkID: Int64? = nil
+  var openingCover: UIImage? = nil
+  @Environment(\.galleryLaunch) private var launch
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var loadReceipt = UUID()
   @Environment(\.galleryArrivals) private var arrivals
   @Environment(\.galleryCardSurface) private var cardSurface
   @Environment(\.galleryRefreshTile) private var handoff
@@ -293,6 +304,9 @@ struct PixivImage: View {
       tile.id == galleryArtworkID && tile.url == url && tile.size == maxPixels
         && tile.route == key.route && downloadedCoverID == nil && key.retry == 0 ? tile : nil
     }
+    // A recycled cell must not present yesterday's bitmap under today's
+    // title for the frame before SwiftUI starts its replacement .task.
+    let current = (loadedKey == key ? image : nil) ?? ticket?.decoded
     ZStack {
       ShaftTheme.placeholder.overlay {
         if let previous = ticket?.previous {
@@ -302,51 +316,78 @@ struct PixivImage: View {
           ShaftTheme.background
         }
       }
-      if let image = image ?? ticket?.decoded {
-        if allowsZoom {
-          ZoomableArtwork(image: image, label: label)
-        } else if let id = galleryArtworkID, let arrivals {
-          // Ordinary page loads animate the bitmap. New related works keep
-          // all arrival chrome together until their complete cover lands.
-          GalleryBitmap(image: image, id: id, queue: arrivals, transfer: ticket)
-            .accessibilityLabel(label)
-        } else {
-          Image(uiImage: image)
-            .resizable()
-            .aspectRatio(contentMode: contentMode)
-            .accessibilityLabel(label)
-        }
-      } else if failed || (url == nil && localFile == nil && downloadedCoverID == nil) {
-        if showsRetry {
-          Button {
-            retryCount += 1
-          } label: {
-            Label("重试加载图片", systemImage: "arrow.clockwise")
-              .font(.subheadline)
-              .frame(minHeight: 48)
+      if let id = galleryArtworkID, let arrivals {
+        // The plane observes the *slot*, even before the image exists.
+        // Entering a visible placeholder arms a direction, never a clock.
+        GalleryBitmap(image: current, id: id, queue: arrivals, transfer: ticket)
+          .accessibilityLabel(label)
+          .onChange(of: current, initial: true) { _, picture in
+            if let picture, let launch, launch.id == id { launch.cover = picture }
           }
-        } else {
-          Image(systemName: "photo")
-            .foregroundStyle(ShaftTheme.muted)
+      } else {
+        if let openingCover {
+          Image(uiImage: openingCover).resizable().aspectRatio(contentMode: contentMode)
             .accessibilityHidden(true)
         }
-      } else if galleryArtworkID == nil {
-        ProgressView().accessibilityHidden(!showsRetry)
+        if let current {
+          if allowsZoom {
+            ZoomableArtwork(image: current, label: label)
+          } else {
+            Image(uiImage: current)
+              .resizable()
+              .aspectRatio(contentMode: contentMode)
+              .accessibilityLabel(label)
+              .transition(.opacity)
+          }
+        }
+      }
+      if current == nil && openingCover == nil {
+        if failed || (url == nil && localFile == nil && downloadedCoverID == nil) {
+          if showsRetry {
+            Button {
+              retryCount += 1
+            } label: {
+              Label("重试加载图片", systemImage: "arrow.clockwise")
+                .font(.subheadline)
+                .frame(minHeight: 48)
+            }
+          } else {
+            Image(systemName: "photo")
+              .foregroundStyle(ShaftTheme.muted)
+              .accessibilityHidden(true)
+          }
+        } else if galleryArtworkID == nil {
+          ProgressView().accessibilityHidden(!showsRetry)
+        }
       }
     }
     .clipped()
     .task(id: key) {
       // A tab or detail round trip can restart a .task without a new URL.
-      if galleryArtworkID != nil, loadedKey == key, image != nil { return }
+      if loadedKey == key, image != nil { return }
+      let request = UUID()
+      loadReceipt = request
+      @MainActor func accept(_ picture: UIImage) {
+        guard !Task.isCancelled, request == loadReceipt else { return }
+        // Only a non-gallery still image fades here. The gallery owns every
+        // other transition. Never apply this to the zoomable viewer.
+        let soft = galleryArtworkID == nil && !allowsZoom && !reduceMotion
+        withAnimation(soft ? .easeOut(duration: 0.22) : nil) {
+          loadedKey = key
+          image = picture
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if openingCover != nil { GalleryMotionFixture.note("detailSharp", id: Int64(maxPixels)) }
+        #endif
+      }
       failed = false
       loadedKey = nil
       image = nil
       if let ticket, let read = ticket.read {
         let copy = await read.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, request == loadReceipt else { return }
         if let copy {
-          loadedKey = key
-          image = copy
+          accept(copy)
         } else {
           failed = true
           ticket.settle()
@@ -362,7 +403,7 @@ struct PixivImage: View {
       if let preferredFile, let local = try? await ArtworkImageCache.shared.localImage(
         at: preferredFile, size: maxPixels, cacheThumbnail: cacheThumbnail)
       {
-        if !Task.isCancelled { loadedKey = key; image = local }
+        accept(local)
         return
       }
       guard !Task.isCancelled else { return }
@@ -376,10 +417,9 @@ struct PixivImage: View {
           at: url, size: maxPixels, client: session.client, route: preferences.imageRoute, cacheThumbnail: cacheThumbnail
         )
         try Task.checkCancellation()
-        loadedKey = key
-        image = loaded
+        accept(loaded)
       } catch {
-        if !Task.isCancelled {
+        if !Task.isCancelled, request == loadReceipt {
           failed = true
           settleUnavailableSurface()
         }
@@ -401,7 +441,7 @@ private struct GalleryBitmap: View {
   @Environment(\.galleryCardSurface) private var surface
   @Environment(\.galleryMakingRoom) private var makingRoom
   @State private var side = 0
-  let image: UIImage
+  let image: UIImage?
   let id: Int64
   let queue: ArtworkArrivalQueue
   let transfer: GalleryRefreshHandoff.Tile?
@@ -421,7 +461,10 @@ private struct GalleryBitmap: View {
         let frame = CGRect(origin: .zero, size: proxy.size)
         let visible = frame.intersection(viewport)
         guard visible.width > 0, visible.height >= min(18, frame.height) else { return 0 }
-        return frame.midX < viewport.midX ? -1 : 1
+        let column = frame.midX < viewport.midX ? -1 : 1
+        if frame.minY < viewport.minY - 2 { return column * 2 }
+        if frame.maxY > viewport.maxY + 2 { return column * 3 }
+        return column
       } action: { side = $0 }
       .onDisappear { side = 0 }
   }
@@ -433,7 +476,7 @@ func galleryHasVisibleSource(_ id: Int64, in queue: ArtworkArrivalQueue) -> Bool
 }
 
 private struct GalleryImagePlane: UIViewRepresentable {
-  let image: UIImage
+  let image: UIImage?
   let id: Int64
   let queue: ArtworkArrivalQueue
   let side: Int
@@ -460,6 +503,9 @@ private struct GalleryImagePlane: UIViewRepresentable {
     private var reduceMotion = false
     private let bitmap = UIImageView()
     private let animationKey = "gallery.image.entry"
+    private var entry: ArtworkArrivalQueue.EdgeMotion?
+    private var presented = false
+    private var waitingAtEdge = false
 
     override init(frame: CGRect) {
       super.init(frame: frame)
@@ -490,6 +536,7 @@ private struct GalleryImagePlane: UIViewRepresentable {
       super.didMoveToWindow()
       if window == nil {
         Self.displayed.remove(self)
+        leave()
         finishArrival()
       } else {
         Self.displayed.add(self)
@@ -497,22 +544,46 @@ private struct GalleryImagePlane: UIViewRepresentable {
       }
     }
 
-    func display(image: UIImage, id: Int64, queue: ArtworkArrivalQueue, side: Int, reduced: Bool,
+    private func leave() {
+      if let id = artworkID, presented { arrivalQueue?.didLeave(id) }
+      entry = nil
+      presented = false
+      waitingAtEdge = false
+    }
+
+    func display(image: UIImage?, id: Int64, queue: ArtworkArrivalQueue, side: Int, reduced: Bool,
                  surface: GalleryCardSurface?, transfer: GalleryRefreshHandoff.Tile?) {
-      if bitmap.image !== image || artworkID != id || arrivalQueue !== queue {
+      if artworkID != id || arrivalQueue !== queue {
+        leave()
         finishArrival()
-        bitmap.image = image
         artworkID = id
         arrivalQueue = queue
+        bitmap.image = nil
+      }
+      if bitmap.image !== image {
+        finishArrival()
+        bitmap.image = image
         #if DEBUG && targetEnvironment(simulator)
-        GalleryMotionFixture.note("decoded", id: id)
+        if image != nil { GalleryMotionFixture.note("decoded", id: id) }
         #endif
       }
       self.surface = surface
       self.transfer = transfer
-      direction = side
+      direction = side.signum()
       reduceMotion = reduced
       if reduced || side == 0 { finishArrival() }
+      if side == 0 {
+        leave()
+      } else if entry == nil {
+        let edge = abs(side) == 2 ? -1 : abs(side) == 3 ? 1 : 0
+        entry = queue.crossing(id, edge: edge, at: CACurrentMediaTime())
+        waitingAtEdge = image == nil
+        #if DEBUG && targetEnvironment(simulator)
+        if waitingAtEdge && GalleryMotionFixture.traceReading {
+          GalleryMotionFixture.note("waitingVisible", id: id, x: Double(edge))
+        }
+        #endif
+      }
       revealIfReady()
     }
 
@@ -735,10 +806,68 @@ private struct GalleryImagePlane: UIViewRepresentable {
       #endif
     }
 
+    // Ordinary browsing is deliberately separate from special one-shot
+    // effects. Only bitmap pixels change: captions, targets and rails stay
+    // put. A card moving back into view pulls near; a new lower card slips
+    // in from its own side and below. No CPU blur or global animation.
+    private func unfold(_ motion: ArtworkArrivalQueue.EdgeMotion, id: Int64) {
+      guard !reduceMotion, motion != .steady else { return }
+      let depth = motion == .history
+      let onward = motion == .onward
+      let dx = onward ? CGFloat(direction) * min(54, bounds.width * 0.30) : 0
+      let dy = onward ? min(24, bounds.height * 0.13) : 0
+      let scale: CGFloat = depth ? 0.79 : 1
+      let span = depth ? 0.36 : onward ? 0.34 : 0.22
+      let group = CAAnimationGroup()
+      let alpha = CABasicAnimation(keyPath: "opacity")
+      alpha.fromValue = depth && !waitingAtEdge ? 0.52 : 0
+      alpha.toValue = 1
+      alpha.duration = min(span, 0.23)
+      alpha.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      group.animations = [alpha]
+      if depth || onward {
+        let travel = CABasicAnimation(keyPath: "transform")
+        let start = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: dx, ty: dy)
+        travel.fromValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(start))
+        travel.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        travel.duration = span
+        travel.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.62, 0.25, 1)
+        group.animations = [alpha, travel]
+      }
+      group.duration = span
+      bitmap.layer.add(group, forKey: animationKey)
+      #if DEBUG && targetEnvironment(simulator)
+      if GalleryMotionFixture.traceReading {
+        let event = depth ? "near" : onward ? "sweep" : "develop"
+        GalleryMotionFixture.note(event, id: id, x: depth ? Double(scale) : Double(dx))
+        for t in [0.045, 0.105, 0.164, 0.285, 0.44] {
+          DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+            guard let self, self.artworkID == id, let layer = self.bitmap.layer.presentation(),
+                  layer.contents != nil, !self.bitmap.isHidden, self.direction != 0 else { return }
+            GalleryMotionFixture.note(event + "Scale", id: id, x: Double(layer.transform.m11))
+            GalleryMotionFixture.note(event + "Y", id: id, x: Double(layer.transform.m42))
+            GalleryMotionFixture.note(event + "X", id: id, x: Double(layer.transform.m41))
+            GalleryMotionFixture.note(event + "Alpha", id: id, x: Double(layer.opacity))
+          }
+        }
+      }
+      #endif
+    }
+
     private func revealIfReady() {
       guard let id = artworkID, let queue = arrivalQueue, bitmap.image != nil else { return }
+      let entering = !presented && window != nil && direction != 0 && bounds.width > 0 && bounds.height > 0
+      if entering {
+        presented = true
+        queue.didDisplay(id)
+      }
       guard queue.contains(id) else {
-        bitmap.isHidden = false
+        // Never let the first visible frame beat a planned animation.
+        bitmap.isHidden = !presented && entry != .steady
+        if entering, flyingHolder == nil, preparingID == nil, surface?.waiting != true,
+           transfer?.landed != false, let entry {
+          unfold(entry, id: id)
+        }
         if flyingHolder == nil && preparingID == nil { surface?.settleAfterLayout() }
         if let transfer, !transfer.landed, bitmap.layer.animation(forKey: animationKey) == nil {
           DispatchQueue.main.async { [weak transfer] in transfer?.settle() }
@@ -788,7 +917,12 @@ private struct GalleryImagePlane: UIViewRepresentable {
       opacity.timingFunction = CAMediaTimingFunction(name: .easeOut)
 
       let entrance = CAAnimationGroup()
-      entrance.animations = [shift, opacity]
+      let lift = CABasicAnimation(keyPath: "transform.translation.y")
+      lift.fromValue = min(22, bounds.height * 0.12)
+      lift.toValue = 0
+      lift.duration = shift.duration
+      lift.timingFunction = shift.timingFunction
+      entrance.animations = cue.isPage || entry == .onward ? [shift, lift, opacity] : [shift, opacity]
       entrance.duration = cue.duration
       entrance.beginTime = bitmap.layer.convertTime(CACurrentMediaTime(), from: nil) + cue.delay
       entrance.fillMode = .backwards

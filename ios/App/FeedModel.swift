@@ -12,6 +12,28 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   @ObservationIgnored private var waiting: [RelatedArtworkInsertion] = []
   @ObservationIgnored private var active: [UUID: Task<Void, Never>] = [:]
   private var hasFirstPage = false
+  // The authorized Home feed and its refresh indicator have the same
+  // lifetime, including an in-flight read when the privacy lock remounts.
+  @ObservationIgnored let homeInteraction = HomeTabInteraction()
+  @ObservationIgnored private var protectsSnapshot = false
+  @ObservationIgnored private(set) var readingSnapshot = false
+  @ObservationIgnored private(set) var deferredHomeChange = false
+  @ObservationIgnored private(set) var snapshotReadFailed = false
+
+  func inspectSnapshot() {
+    guard protectsSnapshot, !readingSnapshot, isLoading, !items.isEmpty else { return }
+    readingSnapshot = true
+    #if DEBUG && targetEnvironment(simulator)
+    GalleryMotionFixture.note("readingCache", id: Int64(items.count))
+    #endif
+  }
+
+  private func clearSnapshotIntent() {
+    protectsSnapshot = false
+    readingSnapshot = false
+    deferredHomeChange = false
+    snapshotReadFailed = false
+  }
   private(set) var cursor: PageCursor?
   private(set) var isLoading = false
   private(set) var isLoadingMore = false
@@ -50,6 +72,8 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   }
 
   func discard() {
+    clearSnapshotIntent()
+    homeInteraction.reset()
     retainedLoad?.2.cancel()
     retainedLoad = nil
     resetRelated()
@@ -95,7 +119,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       guard let self, let session, session.revision == scope.session else { return }
       await self.loadFirstPage(
         feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
-        usesAccount: usesAccount, automatic: false, using: loader)
+        usesAccount: usesAccount, automatic: false, protectCached: automatic, using: loader)
     }
     retainedLoad = (scope, id, task)
     await task.value
@@ -104,11 +128,12 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
 
   private func loadFirstPage(
     _ feed: Source, session: SessionStore, contentRevision: Int, snapshot: SnapshotReader?,
-    usesAccount: Bool, automatic: Bool, using loader: Loader
+    usesAccount: Bool, automatic: Bool, protectCached: Bool = false, using loader: Loader
   ) async {
     let revision = session.revision
     guard !Task.isCancelled else { return }
     if !isCurrent(feed, session: revision, contentRevision: contentRevision) {
+      if currentSession != nil { homeInteraction.reset() }
       resetRelated()
       items = []
       cursor = nil
@@ -124,6 +149,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     currentContentRevision = contentRevision
     let id = UUID()
     requestID = id
+    clearSnapshotIntent()
     isLoading = true
     isLoadingMore = false
     error = nil
@@ -135,6 +161,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       guard requestID == id, session.revision == revision, !Task.isCancelled else { return }
       // This is the last usable frame, not a new result. Only freshly
       // returned images may enter; a warm launch can never play two waves.
+      protectsSnapshot = protectCached && !cached.isEmpty
       items = cached
     }
 
@@ -144,11 +171,35 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       }
       try Task.checkCancellation()
       guard requestID == id, session.revision == revision else { return }
+      // A touch-down or a scroll on a cached work owns this page. It is
+      // never replaced under a finger, behind detail, on return, or by an
+      // idle timer. The fresh disk snapshot is already saved; an explicit
+      // pull or double-tap still makes one real fresh request.
+      if protectsSnapshot && readingSnapshot {
+        deferredHomeChange = items.map(\.id) != batch.items.map(\.id)
+        homeInteraction.covers.discard()
+        hasFirstPage = true
+        #if DEBUG && targetEnvironment(simulator)
+        GalleryMotionFixture.note("keptCache", id: Int64(items.count))
+        #endif
+        return
+      }
       seenCursors.removeAll()
       merge(batch, replacing: true)
       hasFirstPage = true
     } catch {
       guard requestID == id, session.revision == revision, !Task.isCancelled else { return }
+      if protectsSnapshot {
+        // No failed-refresh banner pushing the cached grid down, and no
+        // blind reload after unlock. The centered failure notice can retry
+        // through the ordinary, explicit refresh controls.
+        hasFirstPage = true
+        snapshotReadFailed = true
+        #if DEBUG && targetEnvironment(simulator)
+        GalleryMotionFixture.note("keptOnFailure", id: Int64(items.count))
+        #endif
+        return
+      }
       self.error = error.localizedDescription
       #if DEBUG && targetEnvironment(simulator)
       recordHomeList()

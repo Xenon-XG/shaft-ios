@@ -291,10 +291,148 @@ private final class GalleryRails {
   }
 }
 
+// This reference belongs to ONE visible artwork in ONE grid. It never
+// stores pixels in navigation state or a global cache until the actual tap.
+final class GalleryLaunch: Hashable {
+  let id: Int64
+  @MainActor weak var cover: UIImage?
+  @MainActor private(set) var selected: UIImage?
+  init(id: Int64) { self.id = id }
+  static func == (lhs: GalleryLaunch, rhs: GalleryLaunch) -> Bool { lhs === rhs }
+  func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+
+  @MainActor func capture() {
+    selected = cover
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.traceReading {
+      GalleryMotionFixture.note("captured", id: id, x: Double(selected?.size.width ?? 0))
+    }
+    #endif
+  }
+
+  @MainActor func release() { selected = nil }
+}
+
+private struct GalleryLaunchKey: EnvironmentKey {
+  static let defaultValue: GalleryLaunch? = nil
+}
+
+extension EnvironmentValues {
+  var galleryLaunch: GalleryLaunch? {
+    get { self[GalleryLaunchKey.self] }
+    set { self[GalleryLaunchKey.self] = newValue }
+  }
+}
+
+struct GalleryArtworkRoute: Hashable {
+  let artwork: Artwork
+  let launch: GalleryLaunch
+  let namespace: Namespace.ID
+  let account: UUID
+  let policy: Int
+}
+
+private struct GalleryTile<Content: View>: View {
+  @State private var launch: GalleryLaunch
+  let build: (GalleryLaunch) -> Content
+
+  init(id: Int64, @ViewBuilder build: @escaping (GalleryLaunch) -> Content) {
+    _launch = State(initialValue: GalleryLaunch(id: id))
+    self.build = build
+  }
+
+  var body: some View {
+    build(launch).environment(\.galleryLaunch, launch)
+  }
+}
+
+private struct GalleryZoomSource: ViewModifier {
+  let id: Int64
+  let namespace: Namespace.ID
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if #available(iOS 18, *) {
+      content.matchedTransitionSource(id: id, in: namespace)
+    } else {
+      content
+    }
+  }
+}
+
+struct GalleryArtworkDestination: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let route: GalleryArtworkRoute
+  @State private var preview: UIImage?
+
+  init(route: GalleryArtworkRoute) {
+    self.route = route
+    _preview = State(initialValue: route.launch.selected)
+  }
+
+  private var quiet: Bool {
+    #if DEBUG && targetEnvironment(simulator)
+    reduceMotion || GalleryMotionFixture.reduceMotion
+    #else
+    reduceMotion
+    #endif
+  }
+
+  @ViewBuilder var body: some View {
+    if session.revision == route.account, preferences.filterRevision == route.policy {
+      let detail = ArtworkDetailView(id: route.artwork.id, initial: route.artwork,
+                                     transitionPreview: preview)
+      if #available(iOS 18, *), !quiet, preview != nil {
+        detail.navigationTransition(.zoom(sourceID: route.artwork.id, in: route.namespace))
+          .onAppear { note("nativeZoom") }
+      } else {
+        detail.onAppear { note("standardPush") }
+      }
+    } else {
+      ContentUnavailableView("当前内容范围已更改", systemImage: "photo")
+    }
+  }
+
+  private func note(_ action: String) {
+    route.launch.release()
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.traceReading {
+      GalleryMotionFixture.note(action, id: route.artwork.id,
+                                x: Double(preview?.size.width ?? 0))
+    }
+    #endif
+  }
+}
+
+// One non-publishing sample per grid. A scroll never forces SwiftUI to
+// lay out or redraw every row. Geometry changes of a single bitmap only
+// publish the three edge buckets, not every intermediate scroll position.
+private struct GalleryScrollMeter: View {
+  let queue: ArtworkArrivalQueue
+  @State private var ruler = Ruler()
+  private final class Ruler { var lastY: CGFloat? }
+
+  var body: some View {
+    Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+      .onGeometryChange(for: CGFloat.self) {
+        $0.frame(in: .scrollView).minY.rounded(.toNearestOrAwayFromZero)
+      } action: { y in
+        defer { ruler.lastY = y }
+        guard let previous = ruler.lastY else { return }
+        queue.noteViewportTravel(Double(previous - y), at: CACurrentMediaTime())
+      }
+      .onDisappear { ruler.lastY = nil }
+  }
+}
+
 struct ArtworkGrid: View {
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.relatedArtworkIDs) private var related
   @State private var rails = GalleryRails()
+  @State private var localQueue = ArtworkArrivalQueue()
+  @Namespace private var zoomNamespace
   private var canOpenSlots: Bool {
     #if DEBUG && targetEnvironment(simulator)
     !systemReduceMotion && !pureBrowsing && !GalleryMotionFixture.reduceMotion
@@ -347,6 +485,9 @@ struct ArtworkGrid: View {
         GalleryMotionFixture.note("grid", id: 0, x: Double(newWidth))
       }
       #endif
+    }
+    .background {
+      if restrictedCard == nil { GalleryScrollMeter(queue: arrivals ?? localQueue) }
     }
     .fullScreenCover(item: $slideshow) { playlist in ArtworkSlideshow(playlist: playlist) }
     .sheet(item: $batch) { list in
@@ -421,11 +562,18 @@ struct ArtworkGrid: View {
     if let restrictedCard {
       restrictedCard(artwork, ratio)
     } else {
-      ordinaryCard(artwork, ratio: ratio, square: square, downloaded: downloaded)
+      GalleryTile(id: artwork.id) { launch in
+        ordinaryCard(artwork, ratio: ratio, square: square, downloaded: downloaded,
+                     launch: launch)
+          .environment(\.galleryArrivals, arrivals ?? localQueue)
+          .modifier(GalleryZoomSource(id: artwork.id, namespace: zoomNamespace))
+      }
+      .id(artwork.id)
     }
   }
 
-  private func ordinaryCard(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>) -> some View {
+  private func ordinaryCard(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>,
+                            launch: GalleryLaunch) -> some View {
     let waiting = arrivals?.awaitsSurface(artwork.id) == true
     let surface = waiting ? GalleryCardSurface(
       artwork: artwork, showsCaption: !pureBrowsing, session: session,
@@ -436,10 +584,12 @@ struct ArtworkGrid: View {
       if let openWork {
         Button { openWork(.artwork(artwork)) } label: { label }
       } else {
-        NavigationLink(value: ArtworkRoute.artwork(artwork)) { label }
+        NavigationLink(value: GalleryArtworkRoute(
+          artwork: artwork, launch: launch, namespace: zoomNamespace,
+          account: session.revision, policy: preferences.filterRevision)) { label }
       }
     }
-    .buttonStyle(GalleryTapOrHold {
+    .buttonStyle(GalleryTapOrHold(willOpen: { if openWork == nil { launch.capture() } }) {
       Button { relatedArtwork = artwork } label: {
         Label("找相似作品", systemImage: "sparkles.rectangle.stack")
       }
@@ -485,6 +635,7 @@ struct ArtworkGrid: View {
 // recognizer layered on top of a live NavigationLink can push detail as the
 // menu opens. The separate heart is still outside this gesture target.
 private struct GalleryTapOrHold<Actions: View>: PrimitiveButtonStyle {
+  let willOpen: @MainActor () -> Void
   @ViewBuilder let actions: () -> Actions
 
   func makeBody(configuration: Configuration) -> some View {
@@ -493,6 +644,7 @@ private struct GalleryTapOrHold<Actions: View>: PrimitiveButtonStyle {
     } label: {
       configuration.label
     } primaryAction: {
+      willOpen()
       configuration.trigger()
     }
     .menuIndicator(.hidden)

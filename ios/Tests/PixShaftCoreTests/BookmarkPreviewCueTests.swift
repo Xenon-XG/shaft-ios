@@ -157,3 +157,28 @@ private func postcard(_ id: Int64, saved: Bool = false) -> Artwork {
   #expect(q.take(26, visible: true, reduceMotion: false)?.sourceID == 1)
   #expect(q.freshRelatedSource(for: 26) == nil)
 }
+
+@Test @MainActor func ordinaryArtworkThresholdTracksTheViewportNotTheBatchBudget() {
+  let queue = ArtworkArrivalQueue()
+  queue.stage(Array(1...20), existing: [], batch: .initial)
+  #expect(!queue.contains(11))
+  queue.noteViewportTravel(220, at: 4)
+  let armedBeforeNetwork = queue.crossing(11, edge: 1, at: 4.1)
+  #expect(armedBeforeNetwork == .onward)
+  queue.didDisplay(11)
+  queue.didLeave(11)
+  queue.noteViewportTravel(12, at: 7)
+  queue.noteViewportTravel(-12, at: 7.03)
+  #expect(queue.crossing(11, edge: -1, at: 7.04) == .steady)
+  queue.didDisplay(11)
+  queue.didLeave(11)
+  queue.noteViewportTravel(210, at: 8)
+  queue.noteViewportTravel(-210, at: 9)
+  #expect(queue.crossing(11, edge: -1, at: 9.1) == .history)
+  queue.didDisplay(11)
+  #expect(queue.crossing(11, edge: -1, at: 17) == .steady)
+  #expect(armedBeforeNetwork == .onward)
+  #expect(queue.crossing(16, edge: 0, at: 17) == .develop)
+  queue.stage([12,13,14], existing: [12,13,14], batch: .refresh)
+  #expect(queue.crossing(11, edge: 1, at: 18) == .onward)
+}
