@@ -164,8 +164,18 @@ struct ArtworkGrid: View {
         Color.clear.frame(height: 1)
       }
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { width = $0 }
+    // Measure the parent proposal, not the old fixed-width masonry columns.
+    // Without a zero minimum a full-bleed grid can keep its wider size when
+    // the normal margins return or the split pane gets narrower.
+    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { newWidth in
+      width = newWidth
+      #if DEBUG && targetEnvironment(simulator)
+      if GalleryMotionFixture.bookmark {
+        GalleryMotionFixture.note("grid", id: 0, x: Double(newWidth))
+      }
+      #endif
+    }
     .fullScreenCover(item: $slideshow) { playlist in ArtworkSlideshow(playlist: playlist) }
     .sheet(item: $batch) { list in
       NavigationStack { BatchWorkSelectionView(list: list, managesReadLater: managesReadLater) }

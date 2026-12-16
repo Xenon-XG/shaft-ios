@@ -9,6 +9,7 @@ public actor GalleryMotionFixture {
   private static let normal = ProcessInfo.processInfo.arguments.contains("--gallery-motion")
   public static let reduceMotion = ProcessInfo.processInfo.arguments.contains("--gallery-motion-reduced")
   public static let bookmark = ProcessInfo.processInfo.arguments.contains("--gallery-bookmark")
+  private static let slowCover = bookmark && ProcessInfo.processInfo.arguments.contains("--delayed-related")
   public static let enabled = normal || reduceMotion || bookmark
   private var saved = false
   private static let lock = NSLock()
@@ -23,7 +24,7 @@ public actor GalleryMotionFixture {
   public static func note(_ stage: String, id: Int64, x: Double = 0) {
     guard enabled else { return }
     lock.withLock {
-      let mode = bookmark ? "bookmark" : (reduceMotion ? "reduced" : "normal")
+      let mode = slowCover ? "slow" : (bookmark ? "bookmark" : (reduceMotion ? "reduced" : "normal"))
       let file = URL.cachesDirectory.appending(path: "gallery-\(mode).tsv")
       let line = "\(ProcessInfo.processInfo.systemUptime)\t\(stage)\t\(id)\t\(x)\n"
       if let output = try? FileHandle(forWritingTo: file) {
@@ -43,7 +44,18 @@ public actor GalleryMotionFixture {
     if url.host == "i.pximg.net", let id = Int64(url.deletingPathExtension().lastPathComponent) {
       Self.note("fetch", id: id)
       // Force the old metadata-triggered animation to have ended first.
-      try await Task.sleep(for: .milliseconds(Self.bookmark ? 120 : 750 + Int(id % 4) * 65))
+      if Self.slowCover && id == 26 {
+        // Slower than the entire lifetime of a fresh recommendation cue.
+        do { try await Task.sleep(for: .seconds(9)) }
+        catch {
+          Self.note("cancelled", id: id)
+          throw error
+        }
+      } else if Self.slowCover && id == 25 {
+        try await Task.sleep(for: .milliseconds(900))
+      } else {
+        try await Task.sleep(for: .milliseconds(Self.bookmark ? 120 : 750 + Int(id % 4) * 65))
+      }
       let bytes = await Self.postcard(Int(id))
       Self.note("bytes", id: id)
       return (bytes, http)
@@ -66,7 +78,7 @@ public actor GalleryMotionFixture {
           .contains(where: { $0.name == "illust_id" && $0.value == "1" }) == true
         else { throw PixivError.unexpectedResponse }
         Self.note("related", id: 1)
-        ids = [1, 25, 26, 25, 27] // Drop the source work and a repeated suggestion.
+        ids = Self.slowCover ? [1, 25, 26] : [1, 25, 26, 25, 27] // Omit self and duplicates.
       default: throw PixivError.invalidURL
       }
     } else {

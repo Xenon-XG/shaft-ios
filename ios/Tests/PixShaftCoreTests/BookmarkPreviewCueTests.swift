@@ -35,3 +35,41 @@ import Testing
   let page = [1, 2, 2, 3, 4, 5, 6, 7, 8, 9].map { work(Int64($0)) }
   #expect(cue.candidates(in: page, filter: filter).map(\.id) == [2, 7, 8])
 }
+
+@MainActor @Test func coverBatchPreservesOrderAndPublishesOnce() async throws {
+  let change = PendingChange(kind: .artworkBookmark, targetID: 1, enabled: true)
+  let ticket = try #require(BookmarkPreviewCue(change, session: UUID()))
+  var rows: [[Int]] = []
+  await ticket.collectCovers(count: 3) { index -> Int? in
+    try? await Task.sleep(for: .milliseconds([90, 10, 30][index]))
+    return index + 25
+  } present: { rows.append($0) }
+  #expect(rows == [[25, 26, 27]])
+}
+
+@MainActor @Test func readyImageAppearsWhileAnotherRequestStalls() async throws {
+  let session = UUID()
+  let change = PendingChange(kind: .artworkBookmark, targetID: 1, enabled: true)
+  let ticket = try #require(BookmarkPreviewCue(change, session: session))
+  var rows: [[Int]] = []
+  let start = ContinuousClock.now
+  await ticket.collectCovers(count: 2) { index -> Int? in
+    do {
+      try await Task.sleep(for: index == 0 ? .milliseconds(900) : .seconds(9))
+      return index + 25
+    } catch { return nil }
+  } present: { ready in
+    #expect(ticket.accepts(confirmation: change.id, session: session, pending: nil))
+    rows.append(ready)
+  }
+  #expect(rows == [[25]])
+  #expect(start.duration(to: .now) < .seconds(8))
+}
+
+@MainActor @Test func allFailedThumbnailsDoNotOpenAnEmptyShelf() async throws {
+  let change = PendingChange(kind: .artworkBookmark, targetID: 1, enabled: true)
+  let ticket = try #require(BookmarkPreviewCue(change, session: UUID()))
+  var rows: [[Int]] = []
+  await ticket.collectCovers(count: 3) { _ -> Int? in nil } present: { rows.append($0) }
+  #expect(rows.isEmpty)
+}

@@ -86,6 +86,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertEqual(heart.label, "收藏到 Pixiv")
     XCTAssertFalse(shelf.exists)
     let frame = app.buttons["artwork-1"].frame
+    let hitBox = heart.frame
     // Let the first layout and delayed thumbnail reveal settle. Use a single
     // normal-duration finger contact, never a retry that could undo a write.
     try await Task.sleep(for: .milliseconds(900))
@@ -115,6 +116,11 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(heart.isSelected)
     XCTAssertEqual(heart.label, "取消 Pixiv 收藏")
     XCTAssertFalse(shelf.exists)
+    let restored = app.buttons["artwork-1"].frame
+    XCTAssertEqual(restored.minX, frame.minX, accuracy: 1)
+    XCTAssertEqual(restored.width, frame.width, accuracy: 1)
+    XCTAssertEqual(heart.frame.maxX, hitBox.maxX, accuracy: 1)
+    XCTAssertEqual(heart.frame.maxY, hitBox.maxY, accuracy: 1)
     capture("20h-heart-survives-immersive", app)
     heart.press(forDuration: 0.14)
     let removed = XCTNSPredicateExpectation(
@@ -125,6 +131,32 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertNotEqual(heart.value as? String, "同步失败")
     XCTAssertFalse(heart.isSelected)
     XCTAssertFalse(shelf.exists)
+  }
+
+  @MainActor
+  func testConfirmedHeartSurvivesAStalledSecondThumbnail() async throws {
+    let app = launch(["--gallery-bookmark", "--delayed-related", "-discover.relatedAfterHeart.v1", "YES",
+                      "-galleryColumns.v1", "2", "-galleryLayout.v1", "masonry"])
+    let exit = app.buttons["discover.exitPureBrowsing"]
+    if exit.exists { exit.tap() }
+    let heart = app.buttons["artwork.quickBookmark.1"]
+    XCTAssertTrue(heart.waitForExistence(timeout: 18))
+    XCTAssertFalse(heart.isSelected)
+    try await Task.sleep(for: .milliseconds(900))
+    XCTAssertTrue(heart.isHittable && heart.isEnabled)
+    heart.press(forDuration: 0.14)
+    let ready = app.buttons["discover.similar.25"]
+    XCTAssertTrue(ready.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(heart.isSelected)
+    XCTAssertEqual(heart.label, "取消 Pixiv 收藏")
+    XCTAssertFalse(app.buttons["discover.similar.26"].exists)
+    capture("20i-ready-before-slow-cover", app)
+    let close = app.buttons["discover.hideSimilar"]
+    if close.exists { close.tap() }
+    XCTAssertTrue(ready.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(heart.isSelected)
+    XCTAssertNotEqual(heart.value as? String, "待同步")
+    XCTAssertNotEqual(heart.value as? String, "同步失败")
   }
 
   @MainActor

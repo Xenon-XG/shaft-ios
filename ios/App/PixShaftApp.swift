@@ -463,10 +463,16 @@ struct DiscoveryBookmarkPreviews: ViewModifier {
   @State private var cue: BookmarkPreviewCue?
   @State private var covers: [Cover] = []
 
-  private struct Cover: Identifiable {
+  @MainActor private final class Cover: Identifiable {
+    nonisolated let id: Int64
     let artwork: Artwork
     let image: UIImage
-    var id: Int64 { artwork.id }
+
+    init(artwork: Artwork, image: UIImage) {
+      id = artwork.id
+      self.artwork = artwork
+      self.image = image
+    }
   }
 
   private var eligible: Bool {
@@ -569,22 +575,25 @@ struct DiscoveryBookmarkPreviews: ViewModifier {
         return try await session.client.feed(.related(ticket.artworkID), cursor: nil, access: access)
       }
       guard current(ticket) else { return }
-      var decoded: [Cover] = []
-      for artwork in ticket.candidates(in: page.items, filter: preferences.filter) {
-        guard current(ticket), let url = artwork.thumbnail else { return }
-        if let image = try? await ArtworkImageCache.shared.image(
-          at: url, size: 160, client: session.client, route: preferences.imageRoute, cacheThumbnail: true
-        ) {
-          decoded.append(Cover(artwork: artwork, image: image))
+      let works = ticket.candidates(in: page.items, filter: preferences.filter)
+      let route = preferences.imageRoute
+      let client = session.client
+      await ticket.collectCovers(count: works.count) { index -> Cover? in
+        let artwork = works[index]
+        guard !Task.isCancelled, let url = artwork.thumbnail,
+              let image = try? await ArtworkImageCache.shared.image(
+                at: url, size: 160, client: client, route: route, cacheThumbnail: true)
+        else { return nil }
+        return Cover(artwork: artwork, image: image)
+      } present: { decoded in
+        guard current(ticket) else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if GalleryMotionFixture.bookmark {
+          GalleryMotionFixture.note("covers", id: ticket.artworkID, x: Double(decoded.count))
         }
+        #endif
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { covers = decoded }
       }
-      guard current(ticket), !decoded.isEmpty else { return }
-      #if DEBUG && targetEnvironment(simulator)
-      if GalleryMotionFixture.bookmark {
-        GalleryMotionFixture.note("covers", id: ticket.artworkID, x: Double(decoded.count))
-      }
-      #endif
-      withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { covers = decoded }
     } catch {
       // Related content is optional. Never report a second network error
       // as a failed bookmark or replace the user's current feed.
