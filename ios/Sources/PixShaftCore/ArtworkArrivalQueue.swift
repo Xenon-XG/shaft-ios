@@ -12,16 +12,12 @@ public final class ArtworkArrivalQueue {
 
     public let sourceID: Int64?
     fileprivate let stagedAt: TimeInterval
-    fileprivate var firstDecodedAt: TimeInterval?
     /// Stale off-screen prefetches show normally, never animate from a long-
     /// gone parent. This only limits the *effect*, not the inserted records.
     public var hasLiveOrigin: Bool {
       sourceID != nil && ProcessInfo.processInfo.systemUptime - stagedAt < 2.8
     }
     public var delay: Double {
-      if let start = firstDecodedAt {
-        return max(0, start + 0.055 + Double(sequence) * 0.062 - ProcessInfo.processInfo.systemUptime)
-      }
       return Double(sequence) * (isPage ? 0.025 : 0.032)
     }
     public var duration: Double { sourceID != nil ? 0.68 : isPage ? 0.38 : 0.48 }
@@ -32,6 +28,7 @@ public final class ArtworkArrivalQueue {
 
   private var pending: [Int64: Cue] = [:]
   private var order: [Int64] = []
+  private var preparedWaves: [Int64: (batch: TimeInterval, epoch: TimeInterval)] = [:]
 
   public init() {}
 
@@ -73,20 +70,26 @@ public final class ArtworkArrivalQueue {
   /// Called by the decoded image layer when it intersects the viewport.
   /// Reduced motion consumes the ticket too, so toggling it later can't replay.
   public func take(_ id: Int64, visible: Bool, reduceMotion: Bool) -> Cue? {
-    guard visible, var cue = pending.removeValue(forKey: id) else { return nil }
+    guard visible, let cue = pending.removeValue(forKey: id) else { return nil }
     order.removeAll { $0 == id }
     guard !reduceMotion else { return nil }
-    if let sourceID = cue.sourceID, cue.firstDecodedAt == nil {
-      // Synchronize a fan of up to five by list order, not HTTP completion
-      // order. Never wait for an earlier download that may be stalled.
-      let start = ProcessInfo.processInfo.systemUptime
-      cue.firstDecodedAt = start
-      for next in order where pending[next]?.sourceID == sourceID
-        && pending[next]?.stagedAt == cue.stagedAt {
-        pending[next]?.firstDecodedAt = start
-      }
-    }
     return cue
+  }
+
+  /// Start the stagger only when the decorated layers are ready, not when
+  /// the first decoder entered a busy layout pass. A later independently
+  /// decoded cluster gets a fresh clock instead of an already expired one.
+  public func presentationDelay(_ cue: Cue, now: TimeInterval) -> TimeInterval {
+    guard let sourceID = cue.sourceID else { return cue.delay }
+    preparedWaves = preparedWaves.filter { now - $0.value.epoch < 0.34 }
+    let base: TimeInterval
+    if let active = preparedWaves[sourceID], active.batch == cue.stagedAt {
+      base = active.epoch
+    } else {
+      base = now + 0.085
+      preparedWaves[sourceID] = (cue.stagedAt, base)
+    }
+    return max(0.018, base + Double(cue.sequence) * 0.062 - now)
   }
 }
 

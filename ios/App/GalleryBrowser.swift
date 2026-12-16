@@ -246,7 +246,7 @@ struct ArtworkGrid: View {
     let waiting = arrivals?.awaitsSurface(artwork.id) == true
     let surface = waiting ? GalleryCardSurface(
       artwork: artwork, showsCaption: !pureBrowsing, session: session,
-      contrast: contrast, scheme: scheme, typeSize: typeSize) : nil
+      contrast: contrast, scheme: scheme) : nil
     let label = ArtworkCard(artwork: artwork, ratio: ratio, square: square,
                             downloaded: downloaded.contains(artwork.id), showsCaption: !pureBrowsing)
     return Group {
@@ -293,7 +293,7 @@ struct ArtworkGrid: View {
           }
       }
     }
-    .modifier(GalleryCardGate(surface))
+    .modifier(GalleryCardGate(surface, picture: label))
   }
 }
 
@@ -316,8 +316,7 @@ private struct GalleryTapOrHold<Actions: View>: PrimitiveButtonStyle {
   }
 }
 
-// One piece of artwork, one set of badges and one heart. Both the live
-// controls and the temporary, non-interactive cover use these same views.
+// Live controls and their brief, non-interactive flight share glyph state.
 private struct GalleryHeartGlyph: View {
   let bookmarked: Bool
   let change: PendingChange?
@@ -387,42 +386,85 @@ final class GalleryCardSurface {
   let showsCaption: Bool
   private let glyph: GalleryHeartGlyph
   private let scheme: ColorScheme
-  private let typeSize: DynamicTypeSize
   private(set) var waiting = true
   private(set) var captionVisible = false
 
   init(artwork: Artwork, showsCaption: Bool, session: SessionStore,
-       contrast: ColorSchemeContrast, scheme: ColorScheme, typeSize: DynamicTypeSize) {
+       contrast: ColorSchemeContrast, scheme: ColorScheme) {
     self.artwork = artwork
     self.showsCaption = showsCaption
     self.scheme = scheme
-    self.typeSize = typeSize
     let change = session.pendingChange(.artworkBookmark, targetID: artwork.id)
     let checked = session.user != nil
       && (change?.enabled ?? session.committedHeart(for: artwork.id) ?? artwork.isBookmarked)
     glyph = GalleryHeartGlyph(bookmarked: checked, change: change, contrast: contrast)
   }
 
-  // Render only a live, visible, newly decoded cover. No app screenshots,
-  // off-screen fetches, opaque rectangle, shadow or duplicate control tree.
-  func cover(_ image: UIImage, size: CGSize, scale: CGFloat) -> CGImage? {
-    guard waiting, size.width > 0, size.height > 0 else { return nil }
-    let surface = Image(uiImage: image)
-      .resizable().scaledToFill()
-      .frame(width: size.width, height: size.height)
-      .clipped()
-      .background(ShaftTheme.placeholder)
-      .modifier(GalleryCoverDecoration(artwork: artwork, isNew: true, showsCaption: showsCaption))
-      .overlay(alignment: .bottomTrailing) {
-        if showsCaption { glyph }
+  // Never start a second SwiftUI renderer from inside a view update. The
+  // decoded artwork is the moving layer's own contents. Only a few tiny
+  // pieces of chrome are needed; they inherit that same transform and clip.
+  func decorate(_ face: CALayer, scale: CGFloat) {
+    face.masksToBounds = true
+    face.cornerRadius = 12
+    face.cornerCurve = .continuous
+    face.backgroundColor = UIColor(ShaftTheme.placeholder).resolvedColor(
+      with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)).cgColor
+    guard showsCaption else { return }
+    let w = face.bounds.width
+    let h = face.bounds.height
+    func badge(_ title: String, symbol: String? = nil, right: Bool = false) {
+      let font = UIFont.systemFont(ofSize: right ? 11 : 9, weight: right ? .bold : .semibold)
+      let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
+      let text = title as NSString
+      let textSize = text.size(withAttributes: attributes)
+      let pad: CGFloat = right ? 6 : 4
+      let icon = symbol.flatMap {
+        UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(font: font))?
+          .withTintColor(.white, renderingMode: .alwaysOriginal)
       }
-      .environment(\.colorScheme, scheme)
-      .environment(\.dynamicTypeSize, typeSize)
-    let renderer = ImageRenderer(content: surface)
-    renderer.proposedSize = ProposedViewSize(size)
-    renderer.isOpaque = false
-    renderer.scale = min(scale, 1280 / max(size.width, size.height))
-    return renderer.cgImage
+      let gap: CGFloat = icon.map { $0.size.width + 4 } ?? 0
+      let size = CGSize(width: ceil(textSize.width + pad * 2 + gap), height: ceil(textSize.height + pad))
+      let format = UIGraphicsImageRendererFormat()
+      format.opaque = false
+      format.scale = scale
+      let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        UIColor.black.withAlphaComponent(right ? 0.72 : 0.5).setFill()
+        UIBezierPath(roundedRect: CGRect(origin: .zero, size: size),
+                     cornerRadius: right ? size.height / 2 : 4).fill()
+        if let icon { icon.draw(at: CGPoint(x: pad, y: (size.height - icon.size.height) / 2)) }
+        text.draw(at: CGPoint(x: pad + gap, y: (size.height - textSize.height) / 2), withAttributes: attributes)
+      }
+      let tag = CALayer()
+      tag.contents = image.cgImage
+      tag.frame = CGRect(origin: CGPoint(x: right ? w - size.width - 6 : 6, y: 6), size: size)
+      face.addSublayer(tag)
+    }
+    badge("NEW")
+    if artwork.kind == .animation { badge("动图", symbol: "play.fill", right: true) }
+    else if artwork.pageCount > 1 { badge(String(artwork.pageCount), symbol: "square.on.square", right: true) }
+
+    let bold = glyph.contrast == .increased
+    let config = UIImage.SymbolConfiguration(pointSize: bold ? 16 : 14, weight: bold ? .bold : .medium)
+    let tint: UIColor = glyph.bookmarked ? UIColor(red: 1, green: 0.36, blue: 0.51, alpha: 1) : .white
+    if let icon = UIImage(systemName: glyph.bookmarked ? "heart.fill" : "heart", withConfiguration: config) {
+      // Draw the small symbol into a transparent tile. SF Symbols can be
+      // vector-backed and have no cgImage until drawn.
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = scale
+      format.opaque = false
+      let tile = CGSize(width: 32, height: 32)
+      let image = UIGraphicsImageRenderer(size: tile, format: format).image { context in
+        context.cgContext.setShadow(offset: CGSize(width: 0, height: 0.5), blur: 1.2,
+                                    color: UIColor.black.withAlphaComponent(0.8).cgColor)
+        let rect = CGRect(x: 16 - icon.size.width / 2, y: 16 - icon.size.height / 2,
+                          width: icon.size.width, height: icon.size.height)
+        icon.withTintColor(tint, renderingMode: .alwaysOriginal).draw(in: rect)
+      }
+      let heart = CALayer()
+      heart.contents = image.cgImage
+      heart.frame = CGRect(x: w - 33, y: h - 33, width: 32, height: 32)
+      face.addSublayer(heart)
+    }
   }
 
   func settle(animateCaption: Bool = false) {
@@ -449,11 +491,20 @@ final class GalleryCardSurface {
   }
 }
 
+private struct GalleryHitLayerKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
 private struct GalleryCardSurfaceKey: EnvironmentKey {
   static let defaultValue: GalleryCardSurface? = nil
 }
 
 extension EnvironmentValues {
+  fileprivate var galleryHitLayer: Bool {
+    get { self[GalleryHitLayerKey.self] }
+    set { self[GalleryHitLayerKey.self] = newValue }
+  }
+
   var galleryCardSurface: GalleryCardSurface? {
     get { self[GalleryCardSurfaceKey.self] }
     set { self[GalleryCardSurfaceKey.self] = newValue }
@@ -462,18 +513,34 @@ extension EnvironmentValues {
 
 private struct GalleryCardGate: ViewModifier {
   @State private var surface: GalleryCardSurface?
+  let picture: ArtworkCard
 
-  init(_ initial: GalleryCardSurface?) {
+  init(_ initial: GalleryCardSurface?, picture: ArtworkCard) {
     _surface = State(initialValue: initial)
+    self.picture = picture
   }
 
+  @ViewBuilder
   func body(content: Content) -> some View {
-    let pending = surface?.waiting == true
-    content
-      .environment(\.galleryCardSurface, surface)
-      .opacity(pending ? 0 : 1)
-      .allowsHitTesting(!pending)
-      .accessibilityHidden(pending)
+    if let surface {
+      // Menu(primaryAction:) has a UIKit accessibility bridge which may
+      // survive an outer accessibilityHidden(true). Do not create a menu,
+      // navigation link or heart at all until the visible cover has landed.
+      // The decoder stays mounted, with the same identity, on both sides.
+      picture
+        .environment(\.galleryCardSurface, surface)
+        .opacity(surface.waiting ? 0 : 1)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityHidden(true)
+        .overlay {
+          if !surface.waiting {
+            content.environment(\.galleryHitLayer, true)
+          }
+        }
+    } else {
+      content
+    }
   }
 }
 
@@ -586,6 +653,7 @@ private struct GalleryRelatedWorks: View {
 }
 
 private struct ArtworkCard: View {
+  @Environment(\.galleryHitLayer) private var hitLayer
   @Environment(\.galleryCardSurface) private var surface
   @Environment(\.relatedArtworkIDs) private var relatedIDs
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -596,6 +664,21 @@ private struct ArtworkCard: View {
   let showsCaption: Bool
 
   var body: some View {
+    Group {
+      if hitLayer {
+        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        picture
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel(artwork.title)
+    .accessibilityValue(artwork.pageCount > 1 ? "\(artwork.pageCount) 页" : "")
+  }
+
+  private var picture: some View {
     VStack(alignment: .leading, spacing: 6) {
       Color.clear
         .aspectRatio(ratio, contentMode: .fit)
@@ -622,10 +705,5 @@ private struct ArtworkCard: View {
         .opacity(surface?.captionVisible == false ? 0 : 1)
       }
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .contentShape(Rectangle())
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(artwork.title)
-    .accessibilityValue(artwork.pageCount > 1 ? "\(artwork.pageCount) 页" : "")
   }
 }

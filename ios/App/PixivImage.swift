@@ -324,13 +324,17 @@ private struct GalleryImagePlane: UIViewRepresentable {
     // nor cells and never mixes unrelated galleries, accounts or windows.
     private static let displayed = NSHashTable<Plane>.weakObjects()
     private var flyingHolder: CALayer?
+    private var preparingID: UUID?
+    private var flyingID: UUID?
     private var surface: GalleryCardSurface?
 
     private func finishArrival() {
       bitmap.layer.removeAnimation(forKey: animationKey)
-      if let holder = flyingHolder {
-        holder.removeFromSuperlayer()
+      if flyingHolder != nil || preparingID != nil {
+        flyingHolder?.removeFromSuperlayer()
         flyingHolder = nil
+        preparingID = nil
+        flyingID = nil
         surface?.settleAfterLayout()
       }
     }
@@ -344,9 +348,36 @@ private struct GalleryImagePlane: UIViewRepresentable {
       return nil
     }
 
+    private func prepareBloom(_ cue: ArtworkArrivalQueue.Cue, sourceID: Int64, id: Int64) {
+      // Exit the updating SwiftUI hierarchy before constructing any UIKit
+      // chrome. A cold decoder cannot consume another card's flight clock.
+      let token = UUID()
+      preparingID = token
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.032) { [weak self] in
+        guard let self, self.preparingID == token else { return }
+        self.preparingID = nil
+        guard self.artworkID == id, self.direction != 0, !self.reduceMotion else {
+          self.surface?.settle()
+          return
+        }
+        self.bloom(cue, sourceID: sourceID, id: id)
+      }
+    }
+
+    private func handOver(_ token: UUID) {
+      guard flyingID == token, let holder = flyingHolder else { return }
+      flyingID = nil
+      surface?.settle(animateCaption: !reduceMotion)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) { [weak self, weak holder] in
+        holder?.removeFromSuperlayer()
+        if self?.flyingHolder === holder { self?.flyingHolder = nil }
+      }
+    }
+
     private func bloom(_ cue: ArtworkArrivalQueue.Cue, sourceID: Int64, id: Int64) {
       guard cue.hasLiveOrigin, let window, let scroll = scrollingSurface,
-            let image = bitmap.image, let surface, surface.waiting,
+            let image = bitmap.image?.cgImage, let queue = arrivalQueue,
+            let surface, surface.waiting,
             let source = Self.displayed.allObjects.first(where: { plane in
               plane.artworkID == sourceID && plane.arrivalQueue === self.arrivalQueue
                 && plane.window === window && plane.direction != 0 && !plane.bitmap.isHidden
@@ -355,14 +386,11 @@ private struct GalleryImagePlane: UIViewRepresentable {
       let sourceFrame = source.convert(source.bounds, to: scroll).intersection(scroll.bounds)
       let target = convert(bounds, to: scroll)
       guard sourceFrame.height >= 18, target.intersects(scroll.bounds),
-            let route = RelatedArtworkPath(source: sourceFrame, target: target),
-            let face = surface.cover(image, size: target.size, scale: window.screen.scale)
+            let route = RelatedArtworkPath(source: sourceFrame, target: target)
       else { surface.settleAfterLayout(); return }
 
-      // One live artwork texture contains the exact rounded clipping, plate,
-      // badges and glyph used at rest. There is no second moving bitmap and no
-      // prepainted destination. The scroll-view layer follows ongoing scrolling.
-      let time = CACurrentMediaTime() + cue.delay
+      // The decoded bitmap is passed through directly. The small badges, heart,
+      // rounded clipping and plate are all children of this *one* moving face.
       let travel = CABasicAnimation(keyPath: "transform")
       let scale = route.initialScale
       let delta = route.translation
@@ -379,8 +407,9 @@ private struct GalleryImagePlane: UIViewRepresentable {
       holder.frame = target
       holder.masksToBounds = !route.crossesSeam
       leaf.frame = holder.bounds
-      leaf.contents = face
-      leaf.contentsGravity = .resize
+      leaf.contents = image
+      leaf.contentsGravity = .resizeAspectFill
+      surface.decorate(leaf, scale: window.screen.scale)
       holder.addSublayer(leaf)
       scroll.layer.addSublayer(holder)
       flyingHolder = holder
@@ -388,27 +417,28 @@ private struct GalleryImagePlane: UIViewRepresentable {
       opacity.fromValue = 0
       opacity.toValue = 1
       opacity.duration = cue.duration * 0.12
+      // A relative begin time is resolved at Core Animation commit, not
+      // against stale wall time from the previous layout or decoding pass.
+      let now = CACurrentMediaTime()
+      let delay = queue.presentationDelay(cue, now: now)
+      travel.beginTime = delay
+      travel.fillMode = .backwards
+      opacity.beginTime = delay
+      opacity.fillMode = .backwards
       let flight = CAAnimationGroup()
       flight.animations = [travel, opacity]
-      flight.beginTime = leaf.convertTime(time, from: nil)
-      flight.duration = cue.duration
-      flight.fillMode = .backwards
+      flight.duration = cue.duration + delay
+      let token = UUID()
+      flyingID = token
+      CATransaction.setCompletionBlock { [weak self] in
+        Task { @MainActor [weak self] in self?.handOver(token) }
+      }
       leaf.add(flight, forKey: animationKey)
       CATransaction.commit()
 
-      // The texture stays at its final transform through the SwiftUI handoff.
-      // A cancelled row or changed layout removes it without a delayed replay.
-      let handoff = max(0, time - CACurrentMediaTime()) + cue.duration
-      DispatchQueue.main.asyncAfter(deadline: .now() + handoff) { [weak self, weak holder] in
-        guard let self, let holder, self.flyingHolder === holder else { return }
-        self.surface?.settle(animateCaption: !self.reduceMotion)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) { [weak self, weak holder] in
-          holder?.removeFromSuperlayer()
-          if self?.flyingHolder === holder { self?.flyingHolder = nil }
-        }
-      }
       #if DEBUG && targetEnvironment(simulator)
       if GalleryMotionFixture.bookmark {
+        let time = now + delay
         GalleryMotionFixture.note("parent", id: id, x: Double(sourceID))
         GalleryMotionFixture.note("launch", id: id, x: time)
         GalleryMotionFixture.note("dx", id: id, x: delta.x)
@@ -435,7 +465,7 @@ private struct GalleryImagePlane: UIViewRepresentable {
       guard let id = artworkID, let queue = arrivalQueue, bitmap.image != nil else { return }
       guard queue.contains(id) else {
         bitmap.isHidden = false
-        if flyingHolder == nil { surface?.settleAfterLayout() }
+        if flyingHolder == nil && preparingID == nil { surface?.settleAfterLayout() }
         return
       }
       // Hide before the very first frame; never flash the destination image
@@ -454,7 +484,7 @@ private struct GalleryImagePlane: UIViewRepresentable {
       }
 
       if let source = cue.sourceID {
-        bloom(cue, sourceID: source, id: id)
+        prepareBloom(cue, sourceID: source, id: id)
         return
       }
       surface?.settleAfterLayout()

@@ -2,7 +2,7 @@ name: iOS preview targeted regression
 
 on:
   push:
-    branches: [fix/ios-parity-preview, fix/ios-related-origin-preview, fix/ios-whole-card-preview]
+    branches: [fix/ios-parity-preview, fix/ios-related-origin-preview, fix/ios-whole-card-preview, fix/ios-whole-card-handoff]
     paths:
       - .github/workflows/ios-preview-regression.yml
       - ios/App/GalleryBrowser.swift

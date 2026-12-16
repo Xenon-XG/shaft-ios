@@ -118,3 +118,16 @@ private func postcard(_ id: Int64, saved: Bool = false) -> Artwork {
   ledger.stage([25,26], existing: [25,26], batch: .refresh)
   #expect(!ledger.contains(25) && !ledger.contains(26))
 }
+
+@MainActor @Test func startWaveAfterColdPresentationAndKeepOutOfOrderSiblingsStaggered() throws {
+  let queue = ArtworkArrivalQueue()
+  queue.stage([25,26,27,28], existing: [1], batch: .related, sourceID: 1)
+  let third = try #require(queue.take(27, visible: true, reduceMotion: false))
+  let second = try #require(queue.take(26, visible: true, reduceMotion: false))
+  let first = try #require(queue.take(25, visible: true, reduceMotion: false))
+  let t3 = queue.presentationDelay(third, now: 101)
+  let t2 = 103.34 + queue.presentationDelay(second, now: 103.34)
+  let t1 = 103.36 + queue.presentationDelay(first, now: 103.36)
+  #expect(t3 > 0 && t3 < 0.4)
+  #expect(t1 > 103.36 && abs(t2 - t1 - 0.062) < 0.0001)
+}
