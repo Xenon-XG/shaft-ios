@@ -96,6 +96,164 @@ final class ArtworkImageCache {
   private struct DecodedImage: @unchecked Sendable { let image: CGImage }
 }
 
+/// A manual Home refresh is a change of pictures, not a change from pictures
+/// to empty frames. Prepare a bounded first wave while the old model is still
+/// on screen. The new cells adopt these exact reads, including late responses.
+@MainActor
+final class GalleryRefreshHandoff {
+  @Observable @MainActor
+  final class Tile {
+    let id: Int64
+    let url: URL
+    let size: Int
+    let route: PixivImageRoute
+    let index: Int
+    @ObservationIgnored private(set) var read: Task<UIImage?, Never>?
+    @ObservationIgnored private(set) var decoded: UIImage?
+    @ObservationIgnored private(set) var finished = false
+    private(set) var previous: UIImage?
+    private(set) var oldWork: Artwork?
+    private(set) var switchedLabel = false
+    private(set) var landed = false
+
+    init(id: Int64, url: URL, size: Int, route: PixivImageRoute, index: Int, client: PixivClient) {
+      self.id = id
+      self.url = url
+      self.size = size
+      self.route = route
+      self.index = index
+      read = Task { @MainActor [weak self] in
+        let image = try? await ArtworkImageCache.shared.image(
+          at: url, size: size, client: client, route: route, cacheThumbnail: true)
+        self?.decoded = image
+        self?.finished = true
+        #if DEBUG && targetEnvironment(simulator)
+        GalleryMotionFixture.note(image == nil ? "prepareFailed" : "prepared", id: id)
+        #endif
+        return image
+      }
+    }
+
+    func keep(_ image: UIImage?, work: Artwork?) {
+      previous = image
+      oldWork = image == nil ? nil : work
+    }
+
+    func captionArrives() {
+      guard !landed else { return }
+      withAnimation(.easeInOut(duration: 0.19)) { switchedLabel = true }
+    }
+
+    func settle() {
+      guard !landed else { return }
+      previous = nil
+      oldWork = nil
+      switchedLabel = true
+      landed = true
+      read = nil
+      decoded = nil
+    }
+
+    func invalidate() {
+      read?.cancel()
+      settle()
+    }
+  }
+
+  private weak var scope: ArtworkArrivalQueue?
+  private var tiles: [Int64: Tile] = [:]
+  private var wave = UUID()
+
+  func keepsTracks(in queue: ArtworkArrivalQueue?) -> Bool {
+    guard let queue else { return false }
+    return scope === queue
+  }
+
+  func tile(for id: Int64, queue: ArtworkArrivalQueue?) -> Tile? {
+    guard let queue, scope === queue, let entry = tiles[id], !entry.landed else { return nil }
+    return entry
+  }
+
+  func prepare(_ incoming: [Artwork], replacing old: [Artwork], in queue: ArtworkArrivalQueue,
+               square: Bool, downloaded: Set<Int64>, client: PixivClient,
+               route: PixivImageRoute) async throws {
+    guard !old.isEmpty, !incoming.isEmpty else { return }
+    let known = Set(old.map(\.id))
+    let retained = Set(incoming.map(\.id))
+    var fresh: [Int64: Tile] = [:]
+    var predecessors: [Int64: Int64] = [:]
+    for (index, work) in incoming.prefix(10).enumerated() {
+      guard fresh.count < 8, !known.contains(work.id), fresh[work.id] == nil,
+            !downloaded.contains(work.id),
+            let url = square ? work.thumbnail : (work.uncroppedThumbnail ?? work.thumbnail) else { continue }
+      fresh[work.id] = Tile(id: work.id, url: url, size: square ? 480 : 760,
+                            route: route, index: fresh.count, client: client)
+      if old.indices.contains(index), !retained.contains(old[index].id) {
+        predecessors[work.id] = old[index].id
+      }
+    }
+    guard !fresh.isEmpty else { return }
+    // A stalled server must never block the page. Do not put these reads
+    // in a structured group that waits for uncancellable stragglers on exit.
+    let deadline = CACurrentMediaTime() + 2.2
+    do {
+      while fresh.values.contains(where: { !$0.finished }) && CACurrentMediaTime() < deadline {
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      try Task.checkCancellation()
+    } catch {
+      for item in fresh.values { item.invalidate() }
+      throw error
+    }
+
+    // Take only already-visible, already-filtered covers from this exact
+    // gallery. No view snapshot, credentials, captions or on-disk copy.
+    let visible = GalleryImagePlane.Plane.visibleImages(in: queue)
+    for (new, previous) in predecessors {
+      fresh[new]?.keep(visible[previous], work: old.first { $0.id == previous })
+      #if DEBUG && targetEnvironment(simulator)
+      if visible[previous] != nil {
+        GalleryMotionFixture.note("retainedCover", id: new, x: Double(previous))
+      }
+      #endif
+    }
+    for prior in tiles.values where !prior.landed { prior.invalidate() }
+    let key = UUID()
+    wave = key
+    scope = queue
+    tiles = fresh
+    #if DEBUG && targetEnvironment(simulator)
+    GalleryMotionFixture.note("swapReady", id: Int64(fresh.count),
+                              x: Double(fresh.values.filter { $0.decoded != nil }.count))
+    #endif
+    // A very late cover relinquishes the old identity even if no cell
+    // claims its read. The normal image loader handles the failure state.
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(4))
+      guard let self, self.wave == key else { return }
+      for tile in self.tiles.values where !tile.landed { tile.settle() }
+      self.tiles.removeAll()
+    }
+  }
+}
+
+private struct GalleryRefreshKey: EnvironmentKey {
+  static let defaultValue: GalleryRefreshHandoff? = nil
+}
+private struct GalleryRefreshTileKey: EnvironmentKey {
+  static let defaultValue: GalleryRefreshHandoff.Tile? = nil
+}
+extension EnvironmentValues {
+  var galleryRefreshHandoff: GalleryRefreshHandoff? {
+    get { self[GalleryRefreshKey.self] }
+    set { self[GalleryRefreshKey.self] = newValue }
+  }
+  var galleryRefreshTile: GalleryRefreshHandoff.Tile? {
+    get { self[GalleryRefreshTileKey.self] }
+    set { self[GalleryRefreshTileKey.self] = newValue }
+  }
+}
+
 struct PixivImage: View {
   @Environment(SessionStore.self) private var session
   @Environment(AppPreferences.self) private var preferences
@@ -112,6 +270,7 @@ struct PixivImage: View {
   var galleryArtworkID: Int64? = nil
   @Environment(\.galleryArrivals) private var arrivals
   @Environment(\.galleryCardSurface) private var cardSurface
+  @Environment(\.galleryRefreshTile) private var handoff
   @State private var loadedKey: LoadKey?
 
   @State private var image: UIImage?
@@ -130,15 +289,26 @@ struct PixivImage: View {
   var body: some View {
     let key = LoadKey(url: url, localFile: localFile, downloadedCoverID: downloadedCoverID,
                       retry: retryCount, pixels: maxPixels, route: preferences.imageRoute)
+    let ticket = handoff.flatMap { tile in
+      tile.id == galleryArtworkID && tile.url == url && tile.size == maxPixels
+        && tile.route == key.route && downloadedCoverID == nil && key.retry == 0 ? tile : nil
+    }
     ZStack {
-      ShaftTheme.placeholder
-      if let image {
+      ShaftTheme.placeholder.overlay {
+        if let previous = ticket?.previous {
+          Image(uiImage: previous).resizable().scaledToFill().accessibilityHidden(true)
+        } else if let ticket, !ticket.landed {
+          // New slots without a predecessor use paper, never a pink flash.
+          ShaftTheme.background
+        }
+      }
+      if let image = image ?? ticket?.decoded {
         if allowsZoom {
           ZoomableArtwork(image: image, label: label)
         } else if let id = galleryArtworkID, let arrivals {
           // Ordinary page loads animate the bitmap. New related works keep
           // all arrival chrome together until their complete cover lands.
-          GalleryBitmap(image: image, id: id, queue: arrivals)
+          GalleryBitmap(image: image, id: id, queue: arrivals, transfer: ticket)
             .accessibilityLabel(label)
         } else {
           Image(uiImage: image)
@@ -171,6 +341,19 @@ struct PixivImage: View {
       failed = false
       loadedKey = nil
       image = nil
+      if let ticket, let read = ticket.read {
+        let copy = await read.value
+        guard !Task.isCancelled else { return }
+        if let copy {
+          loadedKey = key
+          image = copy
+        } else {
+          failed = true
+          ticket.settle()
+        }
+        return
+      }
+      if let handoff, !handoff.landed { handoff.settle() }
       var preferredFile = localFile
       if preferredFile == nil, let downloadedCoverID {
         preferredFile = try? await downloads.files(for: downloadedCoverID).first
@@ -221,6 +404,7 @@ private struct GalleryBitmap: View {
   let image: UIImage
   let id: Int64
   let queue: ArtworkArrivalQueue
+  let transfer: GalleryRefreshHandoff.Tile?
 
   var body: some View {
     #if DEBUG && targetEnvironment(simulator)
@@ -231,7 +415,7 @@ private struct GalleryBitmap: View {
     // Decode in parallel while the tracks open; consume neither the
     // entrance nor a temporary, still-changing destination rectangle.
     GalleryImagePlane(image: image, id: id, queue: queue, side: makingRoom ? 0 : side,
-                      reduced: reduced, surface: surface)
+                      reduced: reduced, surface: surface, transfer: transfer)
       .onGeometryChange(for: Int.self) { proxy in
         guard let viewport = proxy.bounds(of: .scrollView) else { return 1 }
         let frame = CGRect(origin: .zero, size: proxy.size)
@@ -255,11 +439,13 @@ private struct GalleryImagePlane: UIViewRepresentable {
   let side: Int
   let reduced: Bool
   let surface: GalleryCardSurface?
+  let transfer: GalleryRefreshHandoff.Tile?
 
   func makeUIView(context: Context) -> Plane { Plane(frame: .zero) }
 
   func updateUIView(_ view: Plane, context: Context) {
-    view.display(image: image, id: id, queue: queue, side: side, reduced: reduced, surface: surface)
+    view.display(image: image, id: id, queue: queue, side: side, reduced: reduced, surface: surface,
+                 transfer: transfer)
   }
 
   // Use the card proposal, never the intrinsic bitmap dimensions.
@@ -312,7 +498,7 @@ private struct GalleryImagePlane: UIViewRepresentable {
     }
 
     func display(image: UIImage, id: Int64, queue: ArtworkArrivalQueue, side: Int, reduced: Bool,
-                 surface: GalleryCardSurface?) {
+                 surface: GalleryCardSurface?, transfer: GalleryRefreshHandoff.Tile?) {
       if bitmap.image !== image || artworkID != id || arrivalQueue !== queue {
         finishArrival()
         bitmap.image = image
@@ -323,6 +509,7 @@ private struct GalleryImagePlane: UIViewRepresentable {
         #endif
       }
       self.surface = surface
+      self.transfer = transfer
       direction = side
       reduceMotion = reduced
       if reduced || side == 0 { finishArrival() }
@@ -332,6 +519,18 @@ private struct GalleryImagePlane: UIViewRepresentable {
     // Resolve the source *at decode time*. A weak table holds neither images
     // nor cells and never mixes unrelated galleries, accounts or windows.
     private static let displayed = NSHashTable<Plane>.weakObjects()
+    static func visibleImages(in queue: ArtworkArrivalQueue) -> [Int64: UIImage] {
+      var pictures: [Int64: UIImage] = [:]
+      for cell in displayed.allObjects {
+        guard cell.arrivalQueue === queue, let id = cell.artworkID,
+              cell.window != nil, cell.direction != 0, !cell.bitmap.isHidden,
+              cell.surface?.waiting != true,
+              let scroll = cell.scrollingSurface,
+              cell.convert(cell.bounds, to: scroll).intersects(scroll.bounds) else { continue }
+        pictures[id] = cell.bitmap.image
+      }
+      return pictures
+    }
     static func hasVisibleSource(_ id: Int64, in queue: ArtworkArrivalQueue) -> Bool {
       displayed.allObjects.contains { plane in
         plane.artworkID == id && plane.arrivalQueue === queue && plane.window != nil
@@ -343,6 +542,7 @@ private struct GalleryImagePlane: UIViewRepresentable {
     private var preparingID: UUID?
     private var flyingID: UUID?
     private var surface: GalleryCardSurface?
+    private var transfer: GalleryRefreshHandoff.Tile?
 
     private func finishArrival() {
       bitmap.layer.removeAnimation(forKey: animationKey)
@@ -477,11 +677,72 @@ private struct GalleryImagePlane: UIViewRepresentable {
       #endif
     }
 
+    /// The old decoded picture remains underneath. Starting overfilled by
+    /// exactly twice the horizontal travel keeps both edges covered as the
+    /// new texture glides inward and opens to its uncropped composition.
+    private func exchange(_ ticket: GalleryRefreshHandoff.Tile, id: Int64) {
+      let x = CGFloat(direction) * min(46, bounds.width * 0.21)
+      let scale = 1 + 2 * abs(x) / max(1, bounds.width)
+      var initial = CATransform3DMakeScale(scale, scale, 1)
+      initial.m41 = x
+      let delay = Double(min(6, ticket.index)) * 0.075 + 0.025
+      let span = 0.64
+      let travel = CABasicAnimation(keyPath: "transform")
+      travel.fromValue = NSValue(caTransform3D: initial)
+      travel.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+      travel.beginTime = delay
+      travel.fillMode = .backwards
+      travel.duration = span
+      travel.timingFunction = CAMediaTimingFunction(controlPoints: 0.21, 0.64, 0.23, 1.0)
+      let dissolve = CABasicAnimation(keyPath: "opacity")
+      dissolve.fromValue = 0
+      dissolve.toValue = 1
+      dissolve.duration = 0.46
+      dissolve.beginTime = delay
+      dissolve.fillMode = .backwards
+      dissolve.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      let movement = CAAnimationGroup()
+      movement.animations = [travel, dissolve]
+      movement.duration = span + delay
+      // Begin relative to the actual CA commit, never to the JSON response.
+      CATransaction.begin()
+      CATransaction.setCompletionBlock { [weak ticket] in
+        Task { @MainActor in
+          #if DEBUG && targetEnvironment(simulator)
+          GalleryMotionFixture.note("swapped", id: id)
+          #endif
+          ticket?.settle()
+        }
+      }
+      bitmap.layer.add(movement, forKey: animationKey)
+      CATransaction.commit()
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.18) { [weak ticket] in
+        ticket?.captionArrives()
+      }
+      #if DEBUG && targetEnvironment(simulator)
+      GalleryMotionFixture.note("exchange", id: id, x: Double(x))
+      if GalleryMotionFixture.enabled {
+        for t in [0.06, 0.15, 0.24, 0.33, 0.44, 0.57, 0.76] {
+          DispatchQueue.main.asyncAfter(deadline: .now() + delay + t) { [weak self] in
+            guard let self, self.artworkID == id, let layer = self.bitmap.layer.presentation(),
+                  layer.contents != nil, !self.bitmap.isHidden else { return }
+            GalleryMotionFixture.note("blend", id: id, x: Double(layer.opacity))
+            GalleryMotionFixture.note("pixels", id: id, x: Double(layer.transform.m41))
+            GalleryMotionFixture.note("hasPrior", id: id, x: self.transfer?.previous == nil ? 0 : 1)
+          }
+        }
+      }
+      #endif
+    }
+
     private func revealIfReady() {
       guard let id = artworkID, let queue = arrivalQueue, bitmap.image != nil else { return }
       guard queue.contains(id) else {
         bitmap.isHidden = false
         if flyingHolder == nil && preparingID == nil { surface?.settleAfterLayout() }
+        if let transfer, !transfer.landed, bitmap.layer.animation(forKey: animationKey) == nil {
+          DispatchQueue.main.async { [weak transfer] in transfer?.settle() }
+        }
         return
       }
       // Hide before the very first frame; never flash the destination image
@@ -496,6 +757,9 @@ private struct GalleryImagePlane: UIViewRepresentable {
         #if DEBUG && targetEnvironment(simulator)
         GalleryMotionFixture.note("still", id: id)
         #endif
+        if let transfer {
+          DispatchQueue.main.async { [weak transfer] in transfer?.settle() }
+        }
         return
       }
 
@@ -504,6 +768,13 @@ private struct GalleryImagePlane: UIViewRepresentable {
         return
       }
       surface?.settleAfterLayout()
+      if let transfer, !transfer.landed {
+        #if DEBUG && targetEnvironment(simulator)
+        GalleryMotionFixture.note("enter", id: id, x: Double(direction) * min(46, bounds.width * 0.21))
+        #endif
+        exchange(transfer, id: id)
+        return
+      }
       let x = Double(direction) * cue.travel(width: bounds.width)
       let shift = CABasicAnimation(keyPath: "transform.translation.x")
       shift.fromValue = x

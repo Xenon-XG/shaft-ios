@@ -254,10 +254,13 @@ private final class GalleryRails {
   private var openings: [Int64: GalleryOpening] = [:]
 
   func layout(_ works: [Artwork], columns: Int, width: Double, captionHeight: Double,
-              spacing: Double, queue: ArtworkArrivalQueue?, related: Set<Int64>, animate: Bool) -> Plan {
-    let sameFeed = self.queue === queue && count == columns && !related.isEmpty
+              spacing: Double, queue: ArtworkArrivalQueue?, related: Set<Int64>, animate: Bool,
+              keepHomeTracks: Bool) -> Plan {
+    // Shared works keep their tracks on a Home refresh. One taller new cover
+    // shouldn't cause all unchanged rows underneath it to swap columns.
+    let sameFeed = self.queue === queue && count == columns && (!related.isEmpty || keepHomeTracks)
     let prior = sameFeed ? tracks : [:]
-    if !sameFeed || !animate { openings.removeAll() }
+    if !sameFeed || related.isEmpty || !animate { openings.removeAll() }
     else { openings = openings.filter { !$0.value.ended } }
     var fixed: [Int: Int] = [:]
     var waves: [Int64: GalleryOpening] = [:]
@@ -300,6 +303,7 @@ struct ArtworkGrid: View {
     #endif
   }
   @Environment(\.galleryArrivals) private var arrivals
+  @Environment(\.galleryRefreshHandoff) private var refreshCovers
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.colorScheme) private var scheme
   @Environment(SessionStore.self) private var session
@@ -391,7 +395,8 @@ struct ArtworkGrid: View {
                               downloaded: Set<Int64>) -> some View {
     let plan = rails.layout(artworks, columns: count, width: cardWidth,
                             captionHeight: pureBrowsing ? 0 : captionHeight, spacing: spacing,
-                            queue: arrivals, related: related, animate: canOpenSlots)
+                            queue: arrivals, related: related, animate: canOpenSlots,
+                            keepHomeTracks: refreshCovers?.keepsTracks(in: arrivals) == true)
     return HStack(alignment: .top, spacing: spacing) {
       ForEach(plan.columns.indices, id: \.self) { column in
         LazyVStack(spacing: 0) {
@@ -458,7 +463,8 @@ struct ArtworkGrid: View {
           }
       }
     }
-    .modifier(GalleryCardGate(surface, picture: label))
+    .modifier(GalleryCardGate(surface, picture: label,
+                              transfer: refreshCovers?.tile(for: artwork.id, queue: arrivals)))
   }
 }
 
@@ -679,16 +685,29 @@ extension EnvironmentValues {
 private struct GalleryCardGate: ViewModifier {
   @Environment(\.galleryMakingRoom) private var makingRoom
   @State private var surface: GalleryCardSurface?
+  @State private var transfer: GalleryRefreshHandoff.Tile?
   let picture: ArtworkCard
 
-  init(_ initial: GalleryCardSurface?, picture: ArtworkCard) {
+  init(_ initial: GalleryCardSurface?, picture: ArtworkCard, transfer: GalleryRefreshHandoff.Tile?) {
+    _transfer = State(initialValue: transfer)
     _surface = State(initialValue: initial)
     self.picture = picture
   }
 
   @ViewBuilder
   func body(content: Content) -> some View {
-    if let surface {
+    if let transfer {
+      // The outgoing cover and its caption must never open, share or
+      // bookmark a different work while the visible identities overlap.
+      picture
+        .environment(\.galleryRefreshTile, transfer)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityHidden(true)
+        .overlay {
+          if transfer.landed { content.environment(\.galleryHitLayer, true) }
+        }
+    } else if let surface {
       // Menu(primaryAction:) has a UIKit accessibility bridge which may
       // survive an outer accessibilityHidden(true). Do not create a menu,
       // navigation link or heart at all until the visible cover has landed.
@@ -819,6 +838,7 @@ private struct GalleryRelatedWorks: View {
 }
 
 private struct ArtworkCard: View {
+  @Environment(\.galleryRefreshTile) private var transfer
   @Environment(\.galleryHitLayer) private var hitLayer
   @Environment(\.galleryCardSurface) private var surface
   @Environment(\.relatedArtworkIDs) private var relatedIDs
@@ -844,10 +864,24 @@ private struct ArtworkCard: View {
     .accessibilityValue(artwork.pageCount > 1 ? "\(artwork.pageCount) 页" : "")
   }
 
+  private func caption(_ item: Artwork) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(item.title).font(.subheadline.weight(.semibold))
+        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+      if !item.creator.isEmpty {
+        Text(item.creator).font(.caption).foregroundStyle(ShaftTheme.muted).lineLimit(1)
+      }
+    }
+    .padding(.horizontal, 2)
+    .padding(.bottom, 6)
+  }
+
   private var picture: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    let oldRatio: Double? = square ? 1 : transfer?.oldWork?.galleryRatio
+    let showingOld = transfer?.switchedLabel == false
+    return VStack(alignment: .leading, spacing: 6) {
       Color.clear
-        .aspectRatio(ratio, contentMode: .fit)
+        .aspectRatio(showingOld ? (oldRatio ?? ratio) : ratio, contentMode: .fit)
         .overlay {
           PixivImage(
             url: square ? artwork.thumbnail : artwork.uncroppedThumbnail ?? artwork.thumbnail,
@@ -856,19 +890,18 @@ private struct ArtworkCard: View {
             galleryArtworkID: artwork.id)
         }
         .modifier(GalleryCoverDecoration(
-          artwork: artwork, isNew: relatedIDs.contains(artwork.id), showsCaption: showsCaption))
+          artwork: artwork, isNew: relatedIDs.contains(artwork.id),
+          showsCaption: showsCaption && transfer?.switchedLabel != false))
         .accessibilityHidden(true)
       if showsCaption {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(artwork.title).font(.subheadline.weight(.semibold))
-            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-          if !artwork.creator.isEmpty {
-            Text(artwork.creator).font(.caption).foregroundStyle(ShaftTheme.muted).lineLimit(1)
+        caption(artwork)
+          .opacity(surface?.captionVisible == false || transfer?.switchedLabel == false ? 0 : 1)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .overlay(alignment: .topLeading) {
+            if let transfer, let old = transfer.oldWork {
+              caption(old).opacity(transfer.switchedLabel ? 0 : 1)
+            }
           }
-        }
-        .padding(.horizontal, 2)
-        .padding(.bottom, 6)
-        .opacity(surface?.captionVisible == false ? 0 : 1)
       }
     }
   }

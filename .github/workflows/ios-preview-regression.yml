@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press') && '["home"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab') && '["home","lifecycle","motion","card"]' || '["card","lifecycle","motion","navigation","shelf","home"]') }}
+        group: ${{ fromJSON(startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press-handoff') && '["home","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press') && '["home"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab') && '["home","lifecycle","motion","card"]' || '["card","lifecycle","motion","navigation","shelf","home"]') }}
     env:
       GROUP: ${{ matrix.group }}
     steps:
@@ -74,7 +74,7 @@ jobs:
           set -euo pipefail
           case "$GROUP" in
             home)
-              tests=(testHomeDoubleTapReturnsThenRefreshes testHomeTabReducedMotionKeepsAStaticSnail)
+              tests=(testHomeDoubleTapReturnsThenRefreshes testHomeTabReducedMotionKeepsAStaticSnail testHomeRefreshWithLateAndBrokenImages)
               export TEST_RUNNER_EXPECT_HOME_PAIRS=1
               ;;
             motion)
@@ -145,6 +145,34 @@ jobs:
           quiet = [line.split()[1] for line in quiet.splitlines()]
           assert quiet.count("homeRequest") == quiet.count("homeResponse") == 2
           assert quiet.count("topPair") == quiet.count("showRefresh") == quiet.count("showUpdated") == 1
+          assert not any(event in {"blend","exchange"} for event in quiet)
+          def read(path):
+              return [(float(t), event, int(i), float(v)) for t,event,i,v in (
+                  line.split() for line in Path(path).read_text().splitlines())]
+          def events(raw, key, work):
+              return [(t, value) for t, name, i, value in raw if name == key and i == work]
+          raw = read(sys.argv[1])
+          for new, prior in [(25,1),(26,2),(27,25),(28,26),(31,27),(32,28)]:
+              once = lambda event: events(raw,event,new)[0][0]
+              assert len(events(raw,'fetch',new)) == len(events(raw,'exchange',new)) == 1
+              assert once('bytes') - once('fetch') > .85
+              assert once('bytes') <= once('prepared') <= once('decoded') <= once('exchange')
+              if new <= 28:
+                  assert [v for t,v in events(raw,'retainedCover',new)] == [prior], (new, prior)
+              print('Handoff',prior,'->',new,'preload',round(once('prepared')-once('fetch'),3),
+                    'opacity', [round(v,3) for _,v in events(raw,'blend',new)])
+          for pair in [(25,26), (27,28), (31,32)]:
+              assert any(.01 < opacity < .995 and abs(x) > .4 and retained
+                         for work in pair
+                         for ((t,opacity),(_,x),(_,retained)) in zip(events(raw,'blend',work),
+                              events(raw,'pixels',work),events(raw,'hasPrior',work))), pair
+          assert all(i >= 25 for _,k,i,_ in raw if k == 'exchange')
+          late = read(Path(sys.argv[1]).with_name("gallery-lifecycle-latetab.tsv"))
+          first = events(late, 'exchange', 25)[0][0]
+          assert first < events(late, 'bytes', 26)[0][0] <= events(late,'exchange',26)[0][0]
+          assert events(late,'prepareFailed',27) and not events(late,'exchange',27)
+          assert len(events(late,'fetch',26)) == 1
+          print("Regular first cover landed independently of a delayed JPEG and invalid neighbor.")
           print("Return only: 0 requests. Top pair: 1. Moving pair: 1 at",
                 round(moving[0][1],1), "pt,", round(end[1][0]-requests[2][0],3),
                 "s before reaching top. Busy pair: 0. Failed + manual: 1 each.")

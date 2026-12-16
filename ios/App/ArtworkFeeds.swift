@@ -34,6 +34,7 @@ private final class HomeTabInteraction: NSObject {
   private(set) var feedback: Feedback?
   private(set) var started = Date()
   private(set) var finished: Date?
+  @ObservationIgnored let covers = GalleryRefreshHandoff()
   @ObservationIgnored private var request: UUID?
   @ObservationIgnored private weak var scroll: UIScrollView?
   @ObservationIgnored private var display: CADisplayLink?
@@ -133,7 +134,8 @@ private final class HomeTabInteraction: NSObject {
   }
 }
 
-// The white snail from AppIcon.appiconset, drawn in its 1024-unit grid.
+// A monochrome reading of the AppIcon snail. Center its silhouette, not
+// the transparent square from the app icon or the old leading label.
 // Its foot reaches forward, the shell catches up and the two feelers lift
 // in succession. A completed refresh lets the current stride settle back
 // into the original still icon instead of continuing to spin.
@@ -154,18 +156,15 @@ private struct PixShaftRefreshMark: View {
         }
       }
     }
-    .frame(width: 28, height: 28)
+    .frame(width: 28, height: 26)
     .accessibilityHidden(true)
   }
 
   private func face(_ phase: CGFloat) -> some View {
     Canvas { context, size in
-      let unit = size.width / 1024
+      let unit = min(size.width, size.height) / 875
+      context.translateBy(x: size.width * 0.5, y: size.height * 0.5)
       context.scaleBy(x: unit, y: unit)
-      let blue = Color(red: 16.0 / 255, green: 183.0 / 255, blue: 245.0 / 255)
-      let tile = Path(roundedRect: CGRect(x: 0, y: 0, width: 1024, height: 1024),
-                      cornerRadius: 228, style: .continuous)
-      context.fill(tile, with: .color(blue))
 
       func lift(_ peak: CGFloat, _ span: CGFloat) -> CGFloat {
         let x = max(0, 1 - abs(phase - peak) / span)
@@ -177,11 +176,20 @@ private struct PixShaftRefreshMark: View {
       let shell = CGPoint(x: 396 + 76 * push - 42 * lift(0.25, 0.25),
                           y: 578 - 60 * lift(0.50, 0.39))
 
+      func eye(_ index: Int) -> CGFloat {
+        287 - 148 * lift(index == 0 ? 0.27 : 0.43, 0.22) + 29 * lift(0.72, 0.15)
+      }
+      let left = min(shell.x - 235, 167 + 74 * push)
+      let right = head.x + 128
+      let high = min(eye(0), eye(1)) - 54
+      let low = max(816, shell.y + 235)
+      context.translateBy(x: -(left + right) / 2, y: -(high + low) / 2)
+
       var stem = Path()
       stem.move(to: CGPoint(x: 223 + 74 * push, y: 760))
       stem.addLine(to: CGPoint(x: 725 + 28 * push, y: 760))
       stem.addLine(to: head)
-      context.stroke(stem, with: .color(.white),
+      context.stroke(stem, with: .foreground,
                      style: StrokeStyle(lineWidth: 112, lineCap: .round, lineJoin: .round))
       // Opening and closing the shell makes rotation visible on a 28 pt tile.
       let gap = 52 * lift(0.5, 0.45)
@@ -189,14 +197,13 @@ private struct PixShaftRefreshMark: View {
       var ring = Path()
       ring.addArc(center: shell, radius: 179, startAngle: .degrees(turn + Double(gap)),
                   endAngle: .degrees(turn + 359.99 - Double(gap)), clockwise: false)
-      context.stroke(ring, with: .color(.white),
+      context.stroke(ring, with: .foreground,
                      style: StrokeStyle(lineWidth: 112, lineCap: .round))
       for index in 0...1 {
-        let raised = lift(index == 0 ? 0.27 : 0.43, 0.22)
         let x = head.x + (index == 0 ? -69 : 74)
-        let y = 287 - 148 * raised + 29 * lift(0.72, 0.15)
+        let y = eye(index)
         let dot = Path(ellipseIn: CGRect(x: x - 54, y: y - 54, width: 108, height: 108))
-        context.fill(dot, with: .color(.white))
+        context.fill(dot, with: .foreground)
       }
     }
   }
@@ -216,20 +223,23 @@ private struct HomeRefreshNotice: View {
   var body: some View {
     ZStack {
       if let status = interaction.feedback {
-        HStack(spacing: 7) {
+        VStack(spacing: 0) {
           PixShaftRefreshMark(
             started: interaction.started, finished: interaction.finished, reduced: reduced)
           Text(status.rawValue)
-            .font(.footnote.weight(.semibold))
+            .font(.caption2.weight(.semibold))
             .foregroundStyle(.primary)
             .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.vertical, 4)
-        .padding(.leading, 5)
-        .padding(.trailing, 11)
-        .background(.regularMaterial, in: Capsule())
-        .overlay { Capsule().stroke(.primary.opacity(0.08), lineWidth: 0.5) }
-        .shadow(color: .black.opacity(0.11), radius: 5, y: 2)
+        .padding(.vertical, 2)
+        .padding(.horizontal, 7)
+        .foregroundStyle(.primary)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .stroke(.primary.opacity(0.08), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.07), radius: 4, y: 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(status.rawValue)
         .accessibilityIdentifier(status == .refreshing ? "home.refresh.active" : "home.refresh.result")
@@ -460,9 +470,10 @@ struct DiscoverView: View {
             .overlay(alignment: .top) {
               if !pureBrowsing {
                 HomeRefreshNotice(interaction: tabInteraction)
+                  .frame(maxWidth: .infinity, alignment: .center)
                   .padding(.top, geometry.safeAreaInsets.top + (typeSize.isAccessibilitySize ? 106
-                    : geometry.size.width < 386 || typeSize > .large ? 60 : 16))
-                  .padding(.trailing, typeSize > .large || geometry.size.width < 386 ? 0 : 38)
+                    : geometry.size.width < 372 || typeSize > .large ? 60 : 12))
+                  .allowsHitTesting(false)
               } else {
                 LinearGradient(colors: [ShaftTheme.background.opacity(0.82), .clear],
                                startPoint: .top, endPoint: .bottom)
@@ -1108,6 +1119,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   @Environment(AppPreferences.self) private var preferences
   @Environment(\.homeRecommendations) private var home
   @AppStorage("discover.relatedAfterHeart.v1") private var offersRelated = true
+  @Environment(DownloadStore.self) private var downloads
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.homeTabActive) private var homeSelected
   @Environment(HomeTabInteraction.self) private var interaction: HomeTabInteraction?
   let feed: Source
@@ -1199,6 +1212,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
             content(model.items)
               .environment(\.galleryPureBrowsing, immersive)
               .environment(\.galleryArrivals, model.arrivals)
+              .environment(\.galleryRefreshHandoff, retainedModel == nil ? nil : interaction?.covers)
               .environment(\.relatedArtworkIDs, model.relatedIDs)
               .environment(\.galleryBookmarkConfirmation, afterBookmark)
           }
@@ -1267,6 +1281,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
       guard manual.feedback != .refreshing, !model.isLoading else { return }
     }
     let token = manual?.begin()
+    let revision = session.revision
+    let policy = preferences.filterRevision
     let original = loadPage
     await model.load(
       feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
@@ -1274,6 +1290,18 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     ) { source, cursor, access in
       do {
         let result = try await original(source, cursor, access)
+        if let manual, cursor == nil, session.revision == revision,
+           preferences.filterRevision == policy, !Task.isCancelled,
+           let next = result.items as? [Artwork], let prior = model.items as? [Artwork] {
+          let complete = Set(downloads.downloads.lazy.filter { $0.status == .complete }.map(\.id))
+          let square = preferences.galleryLayout == .grid && !typeSize.isAccessibilitySize && !immersive
+          // Pin the hand-off to the actual top cells, not to an old row in
+          // the middle of the return. The feed read has already completed.
+          try await manual.beforeApplyingResponse()
+          try await manual.covers.prepare(
+            next, replacing: prior, in: model.arrivals, square: square,
+            downloaded: complete, client: session.client, route: preferences.imageRoute)
+        }
         try await manual?.beforeApplyingResponse()
         return result
       } catch {

@@ -34,7 +34,7 @@ final class BrowsingUITests: XCTestCase {
 
     drag(0.23, 0.83)
     XCTAssertTrue(card(13).waitForExistence(timeout: 14), app.debugDescription)
-    XCTAssertTrue(card(14).exists)
+    XCTAssertTrue(card(14).waitForExistence(timeout: 6))
     XCTAssertFalse(card(1).exists)
     try await Task.sleep(for: .seconds(2))
     capture("20b-changed-refresh", app)
@@ -130,6 +130,7 @@ final class BrowsingUITests: XCTestCase {
 
     if home.exists && home.isHittable { home.doubleTap() } else { compact.doubleTap() }
     XCTAssertTrue(status.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertEqual(status.frame.midX, screen.midX, accuracy: 1.0)
     if home.exists && home.isHittable { home.doubleTap() } else { compact.doubleTap() }
     capture("28d-real-request-in-progress", app)
     XCTAssertTrue(card(25).waitForExistence(timeout: 18))
@@ -151,6 +152,7 @@ final class BrowsingUITests: XCTestCase {
     }
     XCTAssertTrue(status.waitForExistence(timeout: 10), app.debugDescription)
     XCTAssertEqual(status.label, "正在刷新")
+    XCTAssertEqual(status.frame.midX, screen.midX, accuracy: 1.0)
     capture("28g-refresh-while-returning", app)
     XCTAssertTrue(card(27).waitForExistence(timeout: 18))
     XCTAssertFalse(status.exists)
@@ -172,6 +174,24 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testHomeRefreshWithLateAndBrokenImages() async throws {
+    guard ProcessInfo.processInfo.environment["EXPECT_HOME_PAIRS"] == "1" else {
+      throw XCTSkip("Requires the deterministic Home-tab transport.")
+    }
+    let app = launch(homeLifecycleArgs("latetab", lock: false))
+    XCTAssertTrue(app.buttons["artwork-1"].waitForExistence(timeout: 18))
+    try await Task.sleep(for: .milliseconds(1800))
+    app.tabBars.buttons["首页"].doubleTap()
+    XCTAssertTrue(app.buttons["artwork-25"].waitForExistence(timeout: 16), app.debugDescription)
+    XCTAssertTrue(app.buttons["artwork-27"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["artwork-26"].waitForExistence(timeout: 12))
+    XCTAssertFalse(app.buttons["artwork-1"].exists)
+    XCTAssertFalse(app.descendants(matching: .any)["home.refresh.active"].exists)
+    capture("28n-independent-covers", app)
+    app.terminate()
+  }
+
+  @MainActor
   func testHomeTabReducedMotionKeepsAStaticSnail() async throws {
     guard ProcessInfo.processInfo.environment["EXPECT_HOME_PAIRS"] == "1" else {
       throw XCTSkip("Requires the deterministic Home-tab transport.")
@@ -184,6 +204,7 @@ final class BrowsingUITests: XCTestCase {
     home.doubleTap()
     XCTAssertTrue(status.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertEqual(status.label, "正在刷新")
+    XCTAssertEqual(status.frame.midX, app.frame.midX, accuracy: 1.0)
     capture("28k-reduced-motion-static-snail", app)
     try await Task.sleep(for: .milliseconds(500))
     XCTAssertTrue(status.exists)

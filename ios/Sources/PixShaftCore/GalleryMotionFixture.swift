@@ -11,7 +11,7 @@ public actor GalleryMotionFixture {
   public static let bookmark = ProcessInfo.processInfo.arguments.contains("--gallery-bookmark")
   private static let slowCover = bookmark && ProcessInfo.processInfo.arguments.contains("--delayed-related")
   private static let surface = bookmark && ProcessInfo.processInfo.arguments.contains("--gallery-surface")
-  public static let lifecycleScenario: String? = ["off", "lock", "inflight", "account", "tab", "quiettab"].first {
+  public static let lifecycleScenario: String? = ["off", "lock", "inflight", "account", "tab", "quiettab", "latetab"].first {
     ProcessInfo.processInfo.arguments.contains("--gallery-lifecycle-\($0)")
   }
   public static let enabled = normal || reduceMotion || bookmark || lifecycleScenario != nil
@@ -84,6 +84,15 @@ public actor GalleryMotionFixture {
           Self.note("invalid", id: id)
           return (Data([1, 2]), http)
         }
+      } else if Self.lifecycleScenario == "latetab" && id == 26 {
+        try await Task.sleep(for: .milliseconds(4600))
+      } else if Self.lifecycleScenario == "latetab" && id == 27 {
+        Self.note("invalid", id: id)
+        return (Data([0, 1, 2]), http)
+      } else if Self.lifecycleScenario == "tab" && id >= 25 {
+        // The JSON has been delivered. Hold the actual two JPEGs for
+        // different durations, including during the moving second pair.
+        try await Task.sleep(for: .milliseconds(id.isMultiple(of: 2) ? 1540 : 940))
       } else if Self.surface && id == 25 {
         try await Task.sleep(for: .milliseconds(850))
       } else if Self.slowCover && id == 26 {
@@ -137,7 +146,9 @@ public actor GalleryMotionFixture {
         throw PixivError.unexpectedResponse
       }
       Self.note("homeResponse", id: account, x: Double(request))
-      if scenario == "tab" || scenario == "quiettab" {
+      if scenario == "latetab" {
+        ids = request == 1 ? Array(1...12) : [25,26,27] + Array(4...12)
+      } else if scenario == "tab" || scenario == "quiettab" {
         let lead = request == 1 ? 1 : 25 + (request - 2) * 2
         ids = [lead, lead + 1] + Array(3...24)
       } else {
