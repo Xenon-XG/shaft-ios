@@ -11,7 +11,7 @@ public actor GalleryMotionFixture {
   public static let bookmark = ProcessInfo.processInfo.arguments.contains("--gallery-bookmark")
   private static let slowCover = bookmark && ProcessInfo.processInfo.arguments.contains("--delayed-related")
   private static let surface = bookmark && ProcessInfo.processInfo.arguments.contains("--gallery-surface")
-  public static let lifecycleScenario: String? = ["off", "lock", "inflight", "account"].first {
+  public static let lifecycleScenario: String? = ["off", "lock", "inflight", "account", "tab"].first {
     ProcessInfo.processInfo.arguments.contains("--gallery-lifecycle-\($0)")
   }
   public static let enabled = normal || reduceMotion || bookmark || lifecycleScenario != nil
@@ -119,14 +119,29 @@ public actor GalleryMotionFixture {
             try await Task.sleep(for: .milliseconds(100))
           }
         }
-        try await Task.sleep(for: .milliseconds(scenario == "lock" && request == 1 ? 2600 : 600))
+        if scenario == "tab" && request > 1 {
+          // Leave enough wall time to see the progress state on a busy
+          // simulator. A fourth request fails without removing retained art.
+          try await Task.sleep(for: .milliseconds(request == 2 ? 6200 : request == 3 ? 3500 : 1250))
+        } else {
+          try await Task.sleep(for: .milliseconds(scenario == "lock" && request == 1 ? 2600 : 600))
+        }
       } catch {
         Self.note("homeCancelled", id: account, x: Double(request))
         throw error
       }
+      if scenario == "tab" && request == 4 {
+        Self.note("tabFailure", id: account, x: Double(request))
+        throw PixivError.unexpectedResponse
+      }
       Self.note("homeResponse", id: account, x: Double(request))
-      ids = scenario == "account" && account == 0 ? Array(15...24)
-        : request == 1 ? Array(1...12) : [13, 14] + Array(3...12)
+      if scenario == "tab" {
+        let lead = request == 1 ? 1 : 25 + (request - 2) * 2
+        ids = [lead, lead + 1] + Array(3...24)
+      } else {
+        ids = scenario == "account" && account == 0 ? Array(15...24)
+          : request == 1 ? Array(1...12) : [13, 14] + Array(3...12)
+      }
     } else if Self.bookmark {
       switch url.path {
       case "/v1/illust/recommended":

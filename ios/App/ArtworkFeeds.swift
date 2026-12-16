@@ -1,5 +1,259 @@
+import Observation
 import PixShaftCore
 import SwiftUI
+import UIKit
+
+// Observe only the currently selected, visible Home tab. A native UITap
+// recognizer consumes a complete pair, never the first tap independently.
+// Keep UIKit in charge of selection, the glass bar and minimization.
+private struct HomeTabActiveKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
+extension EnvironmentValues {
+  var homeTabActive: Bool {
+    get { self[HomeTabActiveKey.self] }
+    set { self[HomeTabActiveKey.self] = newValue }
+  }
+}
+
+private func homeGestureNote(_ event: String, _ y: CGFloat = 0) {
+  #if DEBUG && targetEnvironment(simulator)
+  if GalleryMotionFixture.lifecycleScenario == "tab" {
+    GalleryMotionFixture.note(event, id: 0, x: Double(y))
+  }
+  #endif
+}
+
+@MainActor @Observable
+private final class HomeTabInteraction: NSObject {
+  enum Feedback: String {
+    case refreshing = "刷新中", updated = "已刷新", failed = "刷新失败"
+  }
+
+  private(set) var feedback: Feedback?
+  @ObservationIgnored private var request: UUID?
+  @ObservationIgnored private weak var scroll: UIScrollView?
+  @ObservationIgnored private var display: CADisplayLink?
+  @ObservationIgnored private var startTime = 0.0
+  @ObservationIgnored private var distance: CGFloat = 0
+  @ObservationIgnored private var duration = 0.0
+  @ObservationIgnored private var sampled = false
+
+  func doubleTap(in view: UIScrollView, reduced: Bool, refresh: () -> Void) {
+    let remaining = view.contentOffset.y + view.adjustedContentInset.top
+    guard feedback != .refreshing else {
+      homeGestureNote("busyPair", remaining)
+      return
+    }
+    // A second pair means refresh even while the first return is travelling.
+    // It doesn't start a second scroll or wait for the first one to settle.
+    if display != nil || remaining <= 1 {
+      homeGestureNote(display == nil ? "topPair" : "movingPair", remaining)
+      refresh()
+      return
+    }
+    request = nil
+    feedback = nil
+    homeGestureNote("returnPair", remaining)
+    scroll = view
+    distance = remaining
+    startTime = CACurrentMediaTime()
+    duration = min(1.12, 0.5 + Double(remaining / max(1, view.bounds.height)) * 0.30)
+    sampled = false
+    if reduced {
+      place(view, remaining: 0)
+      stop(completed: true)
+      return
+    }
+    let clock = CADisplayLink(target: self, selector: #selector(step(_:)))
+    display = clock
+    clock.add(to: .main, forMode: .common)
+  }
+
+  private func place(_ view: UIScrollView, remaining: CGFloat) {
+    view.setContentOffset(CGPoint(x: view.contentOffset.x,
+                                  y: remaining - view.adjustedContentInset.top), animated: false)
+  }
+
+  @objc private func step(_ clock: CADisplayLink) {
+    guard let view = scroll, view.window != nil, !view.isTracking, !view.isDragging else {
+      stop()
+      return
+    }
+    let t = min(1, max(0, (clock.timestamp - startTime) / duration))
+    let left = distance * CGFloat((1 - t) * (1 - t) * (1 + 2 * t))
+    place(view, remaining: left)
+    if !sampled && t >= 0.35 {
+      sampled = true
+      homeGestureNote("returnTravel", view.contentOffset.y + view.adjustedContentInset.top)
+    }
+    if t >= 1 { stop(completed: true) }
+  }
+
+  func stop(completed: Bool = false) {
+    if let view = scroll {
+      homeGestureNote(completed ? "returnDone" : "returnInterrupted",
+                      view.contentOffset.y + view.adjustedContentInset.top)
+    }
+    display?.invalidate()
+    display = nil
+    scroll = nil
+  }
+
+  func begin() -> UUID {
+    let token = UUID()
+    request = token
+    feedback = .refreshing
+    homeGestureNote("showRefresh")
+    return token
+  }
+
+  // Start the HTTP read immediately. Only applying a fast answer is deferred
+  // while old cards are on their way past the viewport.
+  func beforeApplyingResponse() async throws {
+    while display != nil { try await Task.sleep(for: .milliseconds(16)) }
+  }
+
+  func finish(_ token: UUID, success: Bool) {
+    guard token == request else { return }
+    feedback = success ? .updated : .failed
+    homeGestureNote(success ? "showUpdated" : "showFailure")
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(1050))
+      guard let self, self.request == token else { return }
+      self.feedback = nil
+      self.request = nil
+    }
+  }
+}
+
+private struct HomeRefreshNotice: View {
+  let interaction: HomeTabInteraction
+  @Environment(\.accessibilityReduceMotion) private var reduced
+
+  var body: some View {
+    ZStack {
+      if let status = interaction.feedback {
+        HStack(spacing: 5) {
+          if status == .refreshing {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(systemName: status == .updated ? "checkmark" : "exclamationmark.circle")
+          }
+          Text(status.rawValue)
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(.primary)
+        .padding(.vertical, 7)
+        .padding(.horizontal, 11)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(status.rawValue)
+        .accessibilityIdentifier(status == .refreshing ? "home.refresh.active" : "home.refresh.result")
+        .transition(.opacity)
+        .onAppear { homeGestureNote("noticeVisible") }
+      }
+    }
+    .animation(reduced ? nil : .easeOut(duration: 0.14), value: interaction.feedback)
+    .allowsHitTesting(false)
+  }
+}
+
+private struct HomeTabTouchReader: UIViewRepresentable {
+  let interaction: HomeTabInteraction
+  let reduced: Bool
+  let refresh: @MainActor () -> Void
+
+  func makeUIView(context: Context) -> Observer { Observer(frame: .zero) }
+
+  func updateUIView(_ view: Observer, context: Context) {
+    view.interaction = interaction
+    view.reduced = reduced
+    view.refresh = refresh
+  }
+
+  static func dismantleUIView(_ view: Observer, coordinator: ()) {
+    view.detach()
+    view.refresh = nil
+    view.interaction?.stop()
+  }
+
+  final class Observer: UIView, UIGestureRecognizerDelegate {
+    weak var interaction: HomeTabInteraction?
+    var reduced = false
+    var refresh: (@MainActor () -> Void)?
+    private weak var acceptedBar: UITabBar?
+    private lazy var pair: UITapGestureRecognizer = {
+      let recognizer = UITapGestureRecognizer(target: self, action: #selector(activate))
+      recognizer.numberOfTapsRequired = 2
+      recognizer.cancelsTouchesInView = true
+      recognizer.delaysTouchesBegan = false
+      recognizer.delaysTouchesEnded = true
+      recognizer.delegate = self
+      return recognizer
+    }()
+
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      isUserInteractionEnabled = false
+      isAccessibilityElement = false
+      accessibilityElementsHidden = true
+    }
+    required init?(coder: NSCoder) { return nil }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      detach()
+      window?.addGestureRecognizer(pair)
+    }
+
+    func detach() {
+      pair.view?.removeGestureRecognizer(pair)
+      acceptedBar = nil
+    }
+
+    private func ancestor<T: UIView>(_ type: T.Type, from child: UIView?) -> T? {
+      var next = child
+      while let view = next {
+        if let result = view as? T { return result }
+        next = view.superview
+      }
+      return nil
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      // No transparent hit overlay; touches outside the selected native tab
+      // never participate. Do not replace the tab controller's delegate.
+      guard let window, let bar = ancestor(UITabBar.self, from: touch.view),
+            !bar.isHidden, let items = bar.items, let first = items.first,
+            bar.selectedItem === first else { return false }
+      let point = touch.location(in: bar)
+      let frame = first.accessibilityFrame
+      let bounds = bar.bounds
+      let slot = bounds.width / CGFloat(items.count)
+      let leading = bar.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        ? bounds.maxX - point.x : point.x - bounds.minX
+      let exposed = frame.width >= 22 && frame.width < bounds.width * 0.5 && frame.height >= 22
+      let hit = exposed
+        ? frame.insetBy(dx: -3, dy: -3).contains(window.convert(touch.location(in: window), to: window.screen.coordinateSpace))
+        : leading >= 0 && leading <= max(68, slot + 12)
+      homeGestureNote(hit ? "homeTouch" : "otherTab", point.x)
+      if hit { acceptedBar = bar }
+      return hit
+    }
+
+    @objc private func activate() {
+      guard window != nil, let bar = acceptedBar, let first = bar.items?.first,
+            bar.selectedItem === first, let refresh,
+            let view = ancestor(UIScrollView.self, from: superview)
+      else { homeGestureNote("detachedTab"); return }
+      interaction?.doubleTap(in: view, reduced: reduced, refresh: refresh)
+    }
+  }
+}
+
 
 enum DiscoverSection: String, CaseIterable {
   case recommendations = "推荐"
@@ -19,6 +273,8 @@ struct DiscoverView: View {
   @Environment(SessionStore.self) private var session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.homeTabActive) private var homeSelected
+  @State private var tabInteraction = HomeTabInteraction()
   let openRankings: () -> Void
   @State private var destination: DiscoveryDestination?
   @Binding var pureBrowsing: Bool
@@ -45,9 +301,15 @@ struct DiscoverView: View {
             }
           }
             .modifier(DiscoverTopEdge(hidden: !pureBrowsing))
+            .environment(tabInteraction)
+            .environment(\.homeTabActive, homeSelected && destination == nil)
             .environment(\.homeRecommendations, section == .recommendations && destination == nil)
             .overlay(alignment: .top) {
-              if pureBrowsing {
+              if !pureBrowsing {
+                HomeRefreshNotice(interaction: tabInteraction)
+                  .padding(.top, geometry.safeAreaInsets.top + (typeSize.isAccessibilitySize ? 106 : 18))
+                  .padding(.trailing, typeSize.isAccessibilitySize ? 0 : 40)
+              } else {
                 LinearGradient(colors: [ShaftTheme.background.opacity(0.82), .clear],
                                startPoint: .top, endPoint: .bottom)
                   .frame(height: geometry.safeAreaInsets.top + 10)
@@ -692,7 +954,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   @Environment(AppPreferences.self) private var preferences
   @Environment(\.homeRecommendations) private var home
   @AppStorage("discover.relatedAfterHeart.v1") private var offersRelated = true
-  @State private var showsBackToTop = false
+  @Environment(\.homeTabActive) private var homeSelected
+  @Environment(HomeTabInteraction.self) private var interaction: HomeTabInteraction?
   let feed: Source
   let emptyMessage: String
   var contentRevision: Int = 0
@@ -806,20 +1069,20 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
         .id("feed-start")
-        .onGeometryChange(for: Bool.self) { geometry in
-          geometry.frame(in: .scrollView).minY < -(geometry.bounds(of: .scrollView)?.height ?? 700)
-        } action: { showsBackToTop = $0 }
-      }
-      .overlay(alignment: .bottomTrailing) {
-        if showsBackToTop && !immersive {
-          Button {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { proxy.scrollTo("feed-start", anchor: .top) }
-          } label: {
-            Image(systemName: "arrow.up").font(.headline)
-              .frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
+        .background {
+          if retainedModel != nil, !immersive, homeSelected, let interaction {
+            HomeTabTouchReader(interaction: interaction, reduced: reduceMotion) {
+              Task { await refresh() }
+            }
           }
-          .accessibilityLabel("回到顶部")
-          .padding(16)
+        }
+      }
+      .accessibilityActions {
+        Button("回到顶部") {
+          withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) { proxy.scrollTo("feed-start", anchor: .top) }
+        }
+        if retainedModel != nil && homeSelected {
+          Button("刷新首页") { Task { await refresh() } }
         }
       }
       .onChange(of: feed) { _, _ in proxy.scrollTo("feed-start", anchor: .top) }
@@ -845,9 +1108,26 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   }
 
   private func refresh(automatic: Bool = false) async {
+    let manual = !automatic && retainedModel != nil ? interaction : nil
+    if let manual {
+      guard manual.feedback != .refreshing, !model.isLoading else { return }
+    }
+    let token = manual?.begin()
+    let original = loadPage
     await model.load(
       feed, session: session, contentRevision: contentRevision, snapshot: snapshot,
-      usesAccount: usesAccount, automatic: automatic, keepOnRemount: retainedModel != nil, using: loadPage)
+      usesAccount: usesAccount, automatic: automatic, keepOnRemount: retainedModel != nil
+    ) { source, cursor, access in
+      do {
+        let result = try await original(source, cursor, access)
+        try await manual?.beforeApplyingResponse()
+        return result
+      } catch {
+        try await manual?.beforeApplyingResponse()
+        throw error
+      }
+    }
+    if let token, let manual { manual.finish(token, success: model.error == nil) }
   }
 }
 

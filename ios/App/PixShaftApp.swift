@@ -38,6 +38,8 @@ struct PixShaftApp: App {
               DiscoverView(
                 openRankings: { discoveryPath.append(DiscoveryPage.rankings) },
                 pureBrowsing: $discoverPureBrowsing, section: $discoverySection, feedModel: discoveryFeed)
+                .environment(\.homeTabActive, selectedTab == .discover && discoveryPath.isEmpty
+                               && !discoverPureBrowsing && link == nil)
                 .toolbar(discoverPureBrowsing && discoveryPath.isEmpty ? .hidden : .automatic, for: .tabBar)
             }
             .tag(AppTab.discover)

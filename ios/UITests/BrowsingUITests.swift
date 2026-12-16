@@ -72,6 +72,103 @@ final class BrowsingUITests: XCTestCase {
     capture("20f-reduced-motion", reduced)
   }
 
+  // Checks native tab hits, including its real iOS 26 minimized position.
+  // Network counting and the timing of the second pair are checked separately
+  // against the transport's log, rather than a simulated view-model call.
+  @MainActor
+  func testHomeDoubleTapReturnsThenRefreshes() async throws {
+    guard ProcessInfo.processInfo.environment["EXPECT_HOME_PAIRS"] == "1" else {
+      throw XCTSkip("The native Home-tab run collects a local HTTP trace and a movie.")
+    }
+    let app = launch(homeLifecycleArgs("tab", lock: false))
+    let screen = app.frame
+    let home = app.tabBars.buttons["首页"]
+    let source = app.buttons["discover.section"]
+    let status = app.descendants(matching: .any)["home.refresh.active"]
+    func card(_ id: Int) -> XCUIElement { app.buttons["artwork-\(id)"] }
+    func drag(_ a: CGFloat, _ b: CGFloat) {
+      let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: a))
+      let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: b))
+      from.press(forDuration: 0.07, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.23)
+    }
+    func descend() {
+      drag(0.78, 0.19)
+      drag(0.78, 0.19)
+      drag(0.78, 0.19)
+      XCTAssertFalse(source.exists && source.isHittable)
+      XCTAssertFalse(app.buttons["回到顶部"].exists)
+      XCTAssertFalse(status.exists)
+    }
+
+    XCTAssertTrue(card(1).waitForExistence(timeout: 22))
+    let y = card(1).frame.minY
+    app.tabBars.buttons["搜索"].tap()
+    XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+    home.tap()
+    XCTAssertTrue(card(1).waitForExistence(timeout: 10))
+    XCTAssertFalse(status.exists)
+    drag(0.67, 0.35)
+    drag(0.33, 0.68)
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertEqual(card(1).frame.minY, y, accuracy: 2)
+    XCTAssertFalse(status.exists)
+    capture("28a-manual-top-no-request", app)
+
+    descend()
+    capture("28b-minimized-no-arrow", app)
+    // The first physical pair must be a return only, even from the collapsed
+    // button. Use the recorded bar's position if XCTest omits the compact AX item.
+    let compact = app.coordinate(withNormalizedOffset: CGVector(
+      dx: 52 / screen.width, dy: 1 - 52 / screen.height))
+    if home.exists && home.isHittable { home.doubleTap() } else { compact.doubleTap() }
+    XCTAssertTrue(source.waitForExistence(timeout: 10), app.debugDescription)
+    try await Task.sleep(for: .milliseconds(700))
+    XCTAssertTrue(card(1).isHittable)
+    XCTAssertEqual(card(1).frame.minY, y, accuracy: 2)
+    XCTAssertFalse(status.exists)
+    capture("28c-returned-without-reloading", app)
+
+    if home.exists && home.isHittable { home.doubleTap() } else { compact.doubleTap() }
+    XCTAssertTrue(status.waitForExistence(timeout: 10), app.debugDescription)
+    if home.exists && home.isHittable { home.doubleTap() } else { compact.doubleTap() }
+    capture("28d-real-request-in-progress", app)
+    XCTAssertTrue(card(25).waitForExistence(timeout: 18))
+    XCTAssertFalse(status.exists)
+    XCTAssertFalse(card(1).exists)
+    try await Task.sleep(for: .milliseconds(1550))
+    capture("28e-after-top-refresh", app)
+
+    descend()
+    capture("28f-before-two-distinct-pairs", app)
+    // A single synthesized four-touch sequence avoids XCTest's idle wait
+    // between the two disjoint pairs; the app sees four real touch events.
+    if home.exists && home.isHittable {
+      home.tap(withNumberOfTaps: 4, numberOfTouches: 1)
+    } else {
+      compact.doubleTap()
+      compact.doubleTap()
+    }
+    XCTAssertTrue(status.waitForExistence(timeout: 10), app.debugDescription)
+    capture("28g-refresh-while-returning", app)
+    XCTAssertTrue(card(27).waitForExistence(timeout: 18))
+    XCTAssertFalse(status.exists)
+    XCTAssertEqual(card(27).frame.minY, y, accuracy: 2)
+    try await Task.sleep(for: .milliseconds(1600))
+    capture("28h-moving-pair-complete", app)
+    if home.exists && home.isHittable { home.doubleTap() } else { compact.doubleTap() }
+    XCTAssertTrue(app.staticTexts["刷新失败"].firstMatch.waitForExistence(timeout: 14))
+    XCTAssertFalse(status.exists)
+    XCTAssertTrue(card(27).exists)
+    capture("28i-failure-keeps-art", app)
+    pullHomeRefresh(app)
+    XCTAssertTrue(card(31).waitForExistence(timeout: 16), app.debugDescription)
+    XCTAssertFalse(status.exists)
+    XCTAssertFalse(app.staticTexts["刷新失败"].exists)
+    try await Task.sleep(for: .milliseconds(1500))
+    capture("28j-pull-refresh", app)
+    app.terminate()
+  }
+
   @MainActor
   func testHomeRefreshDoesNotRepeatOnUnlock() async throws {
     try requireHomeLifecycle()
@@ -424,10 +521,15 @@ final class BrowsingUITests: XCTestCase {
     }
     XCTAssertTrue(card(20).waitForExistence(timeout: 15))
     capture("20j-more", app)
-    let top = app.buttons["回到顶部"]
-    XCTAssertTrue(top.waitForExistence(timeout: 10))
-    top.tap()
-    try await Task.sleep(for: .milliseconds(850))
+    XCTAssertFalse(app.buttons["回到顶部"].exists)
+    let home = app.tabBars.buttons["首页"]
+    if home.exists && home.isHittable {
+      home.doubleTap()
+    } else {
+      app.coordinate(withNormalizedOffset: CGVector(
+        dx: 52 / app.frame.width, dy: 1 - 52 / app.frame.height)).doubleTap()
+    }
+    try await Task.sleep(for: .milliseconds(1550))
     XCTAssertTrue(heart.waitForExistence(timeout: 12))
     XCTAssertTrue(card(25).isHittable)
     // A controlled server error on the first pull must preserve everything.
