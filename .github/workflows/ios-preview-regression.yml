@@ -2,7 +2,7 @@ name: iOS preview targeted regression
 
 on:
   push:
-    branches: [fix/ios-parity-preview, fix/ios-related-origin-preview, fix/ios-whole-card-preview, fix/ios-whole-card-handoff]
+    branches: [fix/ios-parity-preview, fix/ios-related-origin-preview, fix/ios-whole-card-preview, fix/ios-whole-card-handoff, fix/ios-flowing-gallery-space]
     paths:
       - .github/workflows/ios-preview-regression.yml
       - ios/App/GalleryBrowser.swift
@@ -16,6 +16,7 @@ on:
       - ios/UITests/verify-gallery-motion.py
       - ios/UITests/verify-home-lifecycle.py
       - ios/Sources/PixShaftCore/ArtworkArrivalQueue.swift
+      - ios/Sources/PixShaftCore/GalleryLayout.swift
       - ios/Sources/PixShaftCore/BookmarkPreviewCue.swift
       - ios/Sources/PixShaftCore/GalleryMotionFixture.swift
   workflow_dispatch:
@@ -217,6 +218,31 @@ jobs:
           quiet = trace("quiet")
           assert moment(quiet,"decoded",25) > moment(quiet,"inserted",1)
           assert not any(s in {"parent","leafScale","enter","page","bridge"} for t,s,i,x in quiet)
+          # Real SwiftUI frames, not timer values. Inserting a whole wave
+          # must push the existing art down on its own rail before flight.
+          def room(log, source, child, neighbors):
+              inserted = moment(log, "inserted", source)
+              opening = moment(log, "opening", source)
+              opened = moment(log, "opened", source)
+              launch = values(log, "launch", child)[0]
+              assert inserted <= opening < opened < launch, (source, opening, opened, launch)
+              def points(card, field):
+                  samples = [(float(t),float(v)) for t,k,i,v in log if k == field and int(i)==card]
+                  old = [v for t,v in samples if t < inserted][-1]
+                  return [old] + [v for t,v in samples if inserted <= t <= launch]
+              anchor = points(source, "rowY")
+              assert max(anchor)-min(anchor) <= 1.1, (source, "anchor moved", anchor)
+              for neighbor in neighbors:
+                  x = points(neighbor, "rowX")
+                  y = points(neighbor, "rowY")
+                  print("Make room", source, "stationary", anchor, "old work", neighbor, "x", x[0], "real y", y)
+                  assert max(x)-min(x) <= 1.1, (neighbor, "swapped columns", x)
+                  assert y[-1]-y[0] > 60 and any(y[0]+4 < v < y[-1]-4 for v in y), (neighbor,"snapped",y)
+                  assert all(b >= a-1 for a,b in zip(y,y[1:])), (neighbor,"moved backward",y)
+          room(rows, 1, 25, [2,4])
+          room(rows, 25, 31, [26,27])
+          room(slow, 6, 25, [7])
+          assert not any(s in {"opening","opened"} for t,s,i,x in quiet)
           history = trace("history")
           assert moment(history,"inserted",1) < moment(history,"append",2)
           assert moment(history,"append",2) < moment(history,"refreshFailed",2) < moment(history,"batch",3)

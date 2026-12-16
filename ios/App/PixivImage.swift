@@ -216,6 +216,7 @@ struct PixivImage: View {
 private struct GalleryBitmap: View {
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.galleryCardSurface) private var surface
+  @Environment(\.galleryMakingRoom) private var makingRoom
   @State private var side = 0
   let image: UIImage
   let id: Int64
@@ -227,7 +228,10 @@ private struct GalleryBitmap: View {
     #else
     let reduced = systemReduceMotion
     #endif
-    GalleryImagePlane(image: image, id: id, queue: queue, side: side, reduced: reduced, surface: surface)
+    // Decode in parallel while the tracks open; consume neither the
+    // entrance nor a temporary, still-changing destination rectangle.
+    GalleryImagePlane(image: image, id: id, queue: queue, side: makingRoom ? 0 : side,
+                      reduced: reduced, surface: surface)
       .onGeometryChange(for: Int.self) { proxy in
         guard let viewport = proxy.bounds(of: .scrollView) else { return 1 }
         let frame = CGRect(origin: .zero, size: proxy.size)
@@ -237,6 +241,11 @@ private struct GalleryBitmap: View {
       } action: { side = $0 }
       .onDisappear { side = 0 }
   }
+}
+
+@MainActor
+func galleryHasVisibleSource(_ id: Int64, in queue: ArtworkArrivalQueue) -> Bool {
+  GalleryImagePlane.Plane.hasVisibleSource(id, in: queue)
 }
 
 private struct GalleryImagePlane: UIViewRepresentable {
@@ -323,6 +332,13 @@ private struct GalleryImagePlane: UIViewRepresentable {
     // Resolve the source *at decode time*. A weak table holds neither images
     // nor cells and never mixes unrelated galleries, accounts or windows.
     private static let displayed = NSHashTable<Plane>.weakObjects()
+    static func hasVisibleSource(_ id: Int64, in queue: ArtworkArrivalQueue) -> Bool {
+      displayed.allObjects.contains { plane in
+        plane.artworkID == id && plane.arrivalQueue === queue && plane.window != nil
+          && plane.direction != 0 && !plane.bitmap.isHidden && plane.surface?.waiting != true
+      }
+    }
+
     private var flyingHolder: CALayer?
     private var preparingID: UUID?
     private var flyingID: UUID?

@@ -139,7 +139,166 @@ private struct GalleryLayoutSample: View {
   }
 }
 
+// One short clock per insertion, not per thumbnail. It changes the space
+// the new rows occupy, so the *existing real cards* (image, title, heart
+// and their hit targets) travel down the column together. No snapshots.
+@Observable @MainActor
+private final class GalleryOpening: NSObject {
+  private(set) var fraction: CGFloat = 0
+  @ObservationIgnored private var began: CFTimeInterval?
+  @ObservationIgnored private var previous: CFTimeInterval?
+  @ObservationIgnored private var elapsed: CFTimeInterval = 0
+  @ObservationIgnored private var clock: CADisplayLink?
+  @ObservationIgnored private(set) var ended = false
+  private let source: Int64
+
+  init(source: Int64) {
+    self.source = source
+    super.init()
+  }
+
+  func begin() {
+    guard clock == nil, !ended else { return }
+    let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+    clock = link
+    link.add(to: .main, forMode: .common)
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.bookmark { GalleryMotionFixture.note("opening", id: source) }
+    #endif
+  }
+
+  @objc private func step(_ link: CADisplayLink) {
+    let now = link.timestamp
+    if began == nil { began = now }
+    // A busy first layout should not steal the entire transition. On a
+    // long interruption, however, settle rather than replay on resume.
+    let dt = max(0, now - (previous ?? now))
+    elapsed += min(dt, 1.0 / 15)
+    previous = now
+    let t = now - (began ?? now) > 0.94 ? 1 : min(1, elapsed / 0.42)
+    fraction = CGFloat(t * t * (3 - 2 * t))
+    if t >= 1 {
+      ended = true
+      link.invalidate()
+      clock = nil
+      #if DEBUG && targetEnvironment(simulator)
+      if GalleryMotionFixture.bookmark { GalleryMotionFixture.note("opened", id: source) }
+      #endif
+    }
+  }
+}
+
+private struct GallerySpaceKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
+extension EnvironmentValues {
+  var galleryMakingRoom: Bool {
+    get { self[GallerySpaceKey.self] }
+    set { self[GallerySpaceKey.self] = newValue }
+  }
+}
+
+// The cover and caption are always measured at their real width and full
+// natural height. Only the slot's contribution to the parent stack changes.
+// The gap is part of the same calculation: no instant 8pt jump per insertion.
+private struct GallerySlotLayout: Layout {
+  let fraction: CGFloat
+  let spacing: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard let card = subviews.first else { return .zero }
+    let size = card.sizeThatFits(.init(width: proposal.width, height: nil))
+    return CGSize(width: size.width, height: max(0.34, (size.height + spacing) * fraction))
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                          proposal: .init(width: bounds.width, height: nil))
+  }
+}
+
+private struct GallerySlot<Content: View>: View {
+  let id: Int64
+  let spacing: CGFloat
+  let opening: GalleryOpening?
+  let content: Content
+
+  var body: some View {
+    let fraction = opening?.fraction ?? 1
+    GallerySlotLayout(fraction: fraction, spacing: spacing) {
+      content.environment(\.galleryMakingRoom, fraction < 1)
+    }
+    #if DEBUG && targetEnvironment(simulator)
+    .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { point in
+      if GalleryMotionFixture.bookmark, [1,2,4,6,7,25,26,27].contains(id) {
+        GalleryMotionFixture.note("rowX", id: id, x: Double(point.x))
+        GalleryMotionFixture.note("rowY", id: id, x: Double(point.y))
+      }
+    }
+    #endif
+  }
+}
+
+@MainActor
+private final class GalleryRails {
+  struct Plan {
+    let columns: [[Int]]
+    let openings: [Int64: GalleryOpening]
+  }
+
+  private weak var queue: ArtworkArrivalQueue?
+  private var count = 0
+  private var tracks: [Int64: Int] = [:]
+  private var openings: [Int64: GalleryOpening] = [:]
+
+  func layout(_ works: [Artwork], columns: Int, width: Double, captionHeight: Double,
+              spacing: Double, queue: ArtworkArrivalQueue?, related: Set<Int64>, animate: Bool) -> Plan {
+    let sameFeed = self.queue === queue && count == columns && !related.isEmpty
+    let prior = sameFeed ? tracks : [:]
+    if !sameFeed || !animate { openings.removeAll() }
+    else { openings = openings.filter { !$0.value.ended } }
+    var fixed: [Int: Int] = [:]
+    var waves: [Int64: GalleryOpening] = [:]
+    for (index, work) in works.enumerated() {
+      if let old = prior[work.id] {
+        fixed[index] = old
+      } else if animate, related.contains(work.id), let queue,
+                let source = queue.freshRelatedSource(for: work.id),
+                prior[source] != nil, galleryHasVisibleSource(source, in: queue) {
+        let wave = waves[source] ?? GalleryOpening(source: source)
+        waves[source] = wave
+        openings[work.id] = wave
+      }
+    }
+    for wave in waves.values {
+      DispatchQueue.main.async { [weak wave] in wave?.begin() }
+    }
+    let next = GalleryLayout.masonryColumns(
+      ratios: works.map(\.galleryRatio), columns: columns, cardWidth: width,
+      captionHeight: captionHeight, spacing: spacing, keepingColumn: fixed)
+    tracks.removeAll(keepingCapacity: true)
+    for (column, group) in next.enumerated() {
+      for index in group { tracks[works[index].id] = column }
+    }
+    self.queue = queue
+    self.count = columns
+    return Plan(columns: next, openings: openings)
+  }
+}
+
 struct ArtworkGrid: View {
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.relatedArtworkIDs) private var related
+  @State private var rails = GalleryRails()
+  private var canOpenSlots: Bool {
+    #if DEBUG && targetEnvironment(simulator)
+    !systemReduceMotion && !pureBrowsing && !GalleryMotionFixture.reduceMotion
+    #else
+    !systemReduceMotion && !pureBrowsing
+    #endif
+  }
   @Environment(\.galleryArrivals) private var arrivals
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.colorScheme) private var scheme
@@ -204,28 +363,14 @@ struct ArtworkGrid: View {
     let cardWidth = (width - Double(count - 1) * spacing) / Double(count)
     switch layout {
     case .single:
-      LazyVStack(spacing: 16) {
-        ForEach(artworks) { artwork in card(artwork, ratio: artwork.galleryRatio, square: false, downloaded: downloaded) }
-      }
+      flowingColumns(1, cardWidth: width, spacing: 16, downloaded: downloaded)
     case .grid:
       let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: spacing, alignment: .top), count: count)
       LazyVGrid(columns: columns, spacing: spacing) {
         ForEach(artworks) { artwork in card(artwork, ratio: 1, square: true, downloaded: downloaded) }
       }
     case .masonry:
-      let columns = GalleryLayout.masonryColumns(
-        ratios: artworks.map(\.galleryRatio), columns: count, cardWidth: cardWidth,
-        captionHeight: pureBrowsing ? 0 : captionHeight, spacing: spacing)
-      HStack(alignment: .top, spacing: spacing) {
-        ForEach(columns.indices, id: \.self) { column in
-          LazyVStack(spacing: spacing) {
-            ForEach(columns[column].map { artworks[$0] }) { artwork in
-              card(artwork, ratio: artwork.galleryRatio, square: false, downloaded: downloaded)
-            }
-          }
-          .frame(width: cardWidth)
-        }
-      }
+      flowingColumns(count, cardWidth: cardWidth, spacing: spacing, downloaded: downloaded)
     case .justified:
       let rows = GalleryLayout.justifiedRows(
         ratios: artworks.map(\.galleryRatio), width: width, idealHeight: cardWidth, spacing: spacing)
@@ -240,6 +385,26 @@ struct ArtworkGrid: View {
         }
       }
     }
+  }
+
+  private func flowingColumns(_ count: Int, cardWidth: Double, spacing: Double,
+                              downloaded: Set<Int64>) -> some View {
+    let plan = rails.layout(artworks, columns: count, width: cardWidth,
+                            captionHeight: pureBrowsing ? 0 : captionHeight, spacing: spacing,
+                            queue: arrivals, related: related, animate: canOpenSlots)
+    return HStack(alignment: .top, spacing: spacing) {
+      ForEach(plan.columns.indices, id: \.self) { column in
+        LazyVStack(spacing: 0) {
+          ForEach(plan.columns[column].map { artworks[$0] }) { artwork in
+            GallerySlot(
+              id: artwork.id, spacing: spacing, opening: plan.openings[artwork.id],
+              content: card(artwork, ratio: artwork.galleryRatio, square: false, downloaded: downloaded))
+          }
+        }
+        .frame(width: cardWidth)
+      }
+    }
+    .padding(.bottom, artworks.isEmpty ? 0 : -spacing)
   }
 
   private func card(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>) -> some View {
@@ -512,6 +677,7 @@ extension EnvironmentValues {
 }
 
 private struct GalleryCardGate: ViewModifier {
+  @Environment(\.galleryMakingRoom) private var makingRoom
   @State private var surface: GalleryCardSurface?
   let picture: ArtworkCard
 
@@ -529,12 +695,12 @@ private struct GalleryCardGate: ViewModifier {
       // The decoder stays mounted, with the same identity, on both sides.
       picture
         .environment(\.galleryCardSurface, surface)
-        .opacity(surface.waiting ? 0 : 1)
+        .opacity(surface.waiting || makingRoom ? 0 : 1)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityHidden(true)
         .overlay {
-          if !surface.waiting {
+          if !surface.waiting && !makingRoom {
             content.environment(\.galleryHitLayer, true)
           }
         }

@@ -59,6 +59,13 @@ public final class ArtworkArrivalQueue {
   /// their original placeholders and ordinary tap behaviour.
   public func awaitsSurface(_ id: Int64) -> Bool { pending[id]?.sourceID != nil }
 
+  /// A layout may only make room for a new response, never a returning
+  /// offscreen row. Reading this doesn't consume the decoded-cover ticket.
+  public func freshRelatedSource(for id: Int64) -> Int64? {
+    guard let cue = pending[id], cue.hasLiveOrigin else { return nil }
+    return cue.sourceID
+  }
+
   /// An unavailable thumbnail has landed in its failure state. Retrying or
   /// recycling the cell should not resurrect an origin whose time has passed.
   public func settleUnavailableSurface(_ id: Int64) {

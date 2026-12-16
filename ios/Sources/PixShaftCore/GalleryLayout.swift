@@ -18,13 +18,18 @@ public enum GalleryLayout: String, Codable, CaseIterable, Sendable {
   }
 
   public static func masonryColumns(
-    ratios: [Double], columns: Int, cardWidth: Double, captionHeight: Double, spacing: Double
+    ratios: [Double], columns: Int, cardWidth: Double, captionHeight: Double, spacing: Double,
+    keepingColumn: [Int: Int] = [:]
   ) -> [[Int]] {
     let count = max(1, columns)
     var heights = Array(repeating: 0.0, count: count)
     var indices = Array(repeating: [Int](), count: count)
     for (index, ratio) in ratios.enumerated() {
-      let column = heights.indices.min { heights[$0] < heights[$1] } ?? 0
+      // A mid-feed insertion is not a fresh layout. Keep each old work
+      // on its own rail so its actual card can descend without swapping
+      // columns. Only new cards choose the shortest available rail.
+      let fixed: Int? = keepingColumn[index].flatMap { heights.indices.contains($0) ? $0 : nil }
+      let column = fixed ?? heights.indices.min { heights[$0] < heights[$1] } ?? 0
       indices[column].append(index)
       heights[column] += cardWidth / ratio + captionHeight + spacing
     }
