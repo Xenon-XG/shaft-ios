@@ -215,7 +215,7 @@ struct ArtworkDetailView: View {
     .accessibilityIdentifier("artwork.later")
     if session.user != nil {
       let change = session.pendingChange(.artworkBookmark, targetID: id)
-      if let selected = change?.enabled ?? isBookmarked {
+      if let selected = change?.enabled ?? session.committedHeart(for: id) ?? isBookmarked {
         Button {
           Task { await setBookmark(!selected) }
         } label: {
@@ -406,9 +406,11 @@ struct ArtworkDetailView: View {
       if session.user == nil, let initial, !initial.pages.isEmpty {
         item = initial
       } else {
+        let version = session.bookmarkRevision
         item = try await session.request { access in
           try await session.client.artwork(id: id, access: access)
         }
+        if session.user != nil { session.reconcileHearts([item], requestedAt: version, session: revision) }
       }
       try Task.checkCancellation()
       guard session.revision == revision else { return }

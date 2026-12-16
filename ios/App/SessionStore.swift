@@ -23,6 +23,9 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
   private(set) var revision = UUID()
   private(set) var bookmarkRevision = 0
   private(set) var lastSyncedArtworkBookmark: UUID?
+  // Cards, including their @State, disappear in pure browsing and can return
+  // in a different column. Keep successful writes on the account, not a cell.
+  private var committedArtworkHearts: [Int64: (enabled: Bool, version: Int)] = [:]
   private(set) var novelMarkerRevision = 0
   private(set) var seriesRevision = 0
   private(set) var followRevision = 0
@@ -288,6 +291,7 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     expiration = .distantPast
     revision = UUID()
     lastSyncedArtworkBookmark = nil
+    committedArtworkHearts.removeAll()
     syncTask?.cancel()
     syncTask = nil
     rescanChanges = false
@@ -370,6 +374,19 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
       PendingChange(kind: .artistFollow, targetID: id, enabled: enabled, privately: privately))
   }
 
+  func committedHeart(for id: Int64) -> Bool? { committedArtworkHearts[id]?.enabled }
+
+  func reconcileHearts(_ works: [Artwork], requestedAt version: Int, session: UUID) {
+    // Ignore snapshots read from disk, superseded sessions and requests that
+    // were already in flight when a newer write completed on this device.
+    guard revision == session, !Task.isCancelled, !committedArtworkHearts.isEmpty else { return }
+    for work in works {
+      guard let cached = committedArtworkHearts[work.id],
+            cached.version < version, cached.enabled != work.isBookmarked else { continue }
+      committedArtworkHearts[work.id] = (work.isBookmarked, cached.version)
+    }
+  }
+
   func pendingChange(_ kind: PendingChange.Kind, targetID: Int64) -> PendingChange? {
     pendingChanges.first { $0.kind == kind && $0.targetID == targetID }
   }
@@ -449,6 +466,11 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
         guard revision == scope, !Task.isCancelled else { return }
         networkFailures = 0
         if next.kind == .artworkBookmark {
+          committedArtworkHearts[next.targetID] = (next.enabled, bookmarkRevision)
+          if committedArtworkHearts.count > 1024,
+             let oldest = committedArtworkHearts.min(by: { $0.value.version < $1.value.version }) {
+            committedArtworkHearts.removeValue(forKey: oldest.key)
+          }
           lastSyncedArtworkBookmark = next.enabled ? next.id : nil
         }
         switch next.kind {

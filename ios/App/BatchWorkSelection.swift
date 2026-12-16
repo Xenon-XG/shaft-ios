@@ -247,6 +247,7 @@ struct BatchWorkSelectionView: View {
 
   private func bookmarkState(_ work: BatchWorkList.Work) -> Bool {
     session.pendingChange(bookmarkKind, targetID: work.id)?.enabled
+      ?? (bookmarkKind == .artworkBookmark ? session.committedHeart(for: work.id) : nil)
       ?? (list.ownBookmarks || work.isBookmarked)
   }
 

@@ -74,9 +74,11 @@ public actor GalleryMotionFixture {
       ids = paged ? [12] + Array(15...24)
         : firstPages == 1 ? Array(1...12) : [13, 14] + Array(3...12)
     }
+    let firstBookmarked = saved
     let works: [[String: Any]] = ids.map { id in
       let image = "https://i.pximg.net/fixture/\(namespace)/\(id).jpg"
       return ["id": id, "type": "illust", "title": Self.titles[(id - 1) % Self.titles.count],
+              "is_bookmarked": id == 1 && firstBookmarked,
               "user": ["id": 700, "name": "风景练习"], "x_restrict": 0,
               "image_urls": ["medium": image], "width": 600, "height": Self.height(id)]
     }

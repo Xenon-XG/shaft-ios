@@ -281,7 +281,6 @@ private struct GalleryQuickBookmark: View {
   @Environment(\.galleryBookmarkIntent) private var previewIntent
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(SessionStore.self) private var session
-  @State private var localBookmark: Bool?
   @State private var busy = false
   @State private var error: String?
   let artwork: Artwork
@@ -289,7 +288,7 @@ private struct GalleryQuickBookmark: View {
 
   var body: some View {
     let change = session.pendingChange(.artworkBookmark, targetID: artwork.id)
-    let bookmarked = session.user != nil && (change?.enabled ?? localBookmark ?? artwork.isBookmarked)
+    let bookmarked = session.user != nil && (change?.enabled ?? session.committedHeart(for: artwork.id) ?? artwork.isBookmarked)
     Button {
       if session.user == nil { signIn() }
       else { toggleBookmark(to: !bookmarked) }
@@ -323,7 +322,7 @@ private struct GalleryQuickBookmark: View {
     .accessibilityValue(change?.failure != nil ? "同步失败" : change != nil ? "待同步" : "")
     .accessibilityAddTraits(bookmarked ? .isSelected : [])
     .accessibilityIdentifier("artwork.quickBookmark.\(artwork.id)")
-    .onChange(of: session.revision) { _, _ in localBookmark = nil; busy = false; error = nil }
+    .onChange(of: session.revision) { _, _ in busy = false; error = nil }
     .alert("收藏未保存", isPresented: Binding(
       get: { error != nil }, set: { if !$0 { error = nil } }
     )) {
@@ -338,7 +337,6 @@ private struct GalleryQuickBookmark: View {
       defer { if session.revision == revision { busy = false } }
       do {
         try await session.setBookmark(enabled, artworkID: artwork.id, onIntent: previewIntent)
-        if session.revision == revision { localBookmark = enabled }
       } catch {
         if session.revision == revision { self.error = error.localizedDescription }
       }

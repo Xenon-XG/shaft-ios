@@ -552,7 +552,9 @@ struct ArtworkFeedView<Header: View>: View {
       },
       header: header,
       loadPage: { feed, cursor, access in
+        let version = session.bookmarkRevision
         let page = try await session.client.feed(feed, cursor: cursor, access: access)
+        if access != nil { session.reconcileHearts(page.items, requestedAt: version, session: revision) }
         if cursor == nil, let key, session.revision == revision, !Task.isCancelled {
           await session.snapshots.save(page.items, for: key)
         }

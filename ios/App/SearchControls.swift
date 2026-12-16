@@ -154,6 +154,7 @@ private struct SearchFiltersSheet: View {
   @State private var hasStart: Bool
   @State private var hasEnd: Bool
   @State private var facets: SearchFacets?
+  @State private var choosingPeriod = false
 
   init(options: Binding<SearchOptions>, keyword: String, novel: Bool) {
     _options = options
@@ -195,14 +196,7 @@ private struct SearchFiltersSheet: View {
           }
         }
         Section("投稿期间") {
-          Menu("快捷期间", systemImage: "calendar") {
-            Button("不限") { hasStart = false; hasEnd = false }
-            Button("最近 7 天") { setRecentDays(7) }
-            Button("最近 30 天") { setRecentDays(30) }
-            Button("最近 180 天") { setRecentDays(180) }
-            Button("最近 365 天") { setRecentDays(365) }
-          }
-          .accessibilityIdentifier("search.filters.datePresets")
+          quickPeriodButton
           Toggle("指定起始日期", isOn: $hasStart)
           if hasStart {
             DatePicker(
@@ -310,6 +304,50 @@ private struct SearchFiltersSheet: View {
     }
     .padding(.horizontal, 20).padding(.vertical, 8)
     .background(.bar)
+  }
+
+  private var quickPeriodTitle: String {
+    guard hasStart || hasEnd else { return "不限" }
+    let calendar = Calendar.current
+    guard hasStart && hasEnd, calendar.isDateInToday(endDate),
+          let span = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: startDate), to: calendar.startOfDay(for: endDate)
+          ).day, [7, 30, 180, 365].contains(span + 1)
+    else { return "自定义" }
+    return "最近 \(span + 1) 天"
+  }
+
+  // A Menu(title:) nested in Form advertised the entire cell to VoiceOver
+  // but on iOS 26 only the 100 pt-wide glyph/label opened it. Use one native
+  // button whose label, tappable rectangle and accessible frame coincide.
+  private var quickPeriodButton: some View {
+    Button { choosingPeriod = true } label: {
+      HStack(spacing: 10) {
+        Label("快捷期间", systemImage: "calendar")
+        Spacer(minLength: 0)
+        Text(quickPeriodTitle).foregroundStyle(.secondary)
+        Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 10)
+      .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .listRowInsets(EdgeInsets())
+    .accessibilityLabel("快捷期间")
+    .accessibilityValue(quickPeriodTitle)
+    .accessibilityIdentifier("search.filters.datePresets")
+    .confirmationDialog("快捷期间", isPresented: $choosingPeriod, titleVisibility: .visible) {
+      Button("不限") { hasStart = false; hasEnd = false }
+      Button("最近 7 天") { setRecentDays(7) }
+        .accessibilityIdentifier("search.filters.recentWeek")
+      Button("最近 30 天") { setRecentDays(30) }
+      Button("最近 180 天") { setRecentDays(180) }
+      Button("最近 365 天") { setRecentDays(365) }
+      Button("取消", role: .cancel) {}
+    }
   }
 
   private func setRecentDays(_ days: Int) {

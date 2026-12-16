@@ -93,6 +93,18 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(shelf.waitForNonExistence(timeout: 6))
     XCTAssertTrue(heart.isSelected)
     XCTAssertEqual(frame.minY, app.buttons["artwork-1"].frame.minY, accuracy: 1)
+    // The successful write has now left the pending queue. Remove the
+    // actual overlay and recreate it over the same immutable feed item.
+    app.buttons["discover.pureBrowsing"].tap()
+    let exit = app.buttons["discover.exitPureBrowsing"]
+    XCTAssertTrue(exit.waitForExistence(timeout: 8))
+    XCTAssertFalse(heart.exists)
+    exit.tap()
+    XCTAssertTrue(heart.waitForExistence(timeout: 8))
+    XCTAssertTrue(heart.isSelected)
+    XCTAssertEqual(heart.label, "取消 Pixiv 收藏")
+    XCTAssertFalse(shelf.exists)
+    capture("20h-heart-survives-immersive", app)
     heart.tap()
     try await Task.sleep(for: .seconds(1))
     XCTAssertFalse(heart.isSelected)
@@ -151,8 +163,13 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
-  func testPureBrowsingHidesChromeAndCanAlwaysBeExited() {
-    let app = launch()
+  func testPureBrowsingHidesChromeAndCanAlwaysBeExited() async throws {
+    // A live guest feed can be empty, delayed or unavailable. Exercise the
+    // real grid with local delayed images, not a screenshot of a spinner.
+    let app = launch(["--gallery-motion", "-discoverPureBrowsing.v1", "NO",
+                      "-galleryLayout.v1", "masonry", "-galleryColumns.v1", "2"])
+    let first = app.buttons["artwork-1"]
+    XCTAssertTrue(first.waitForExistence(timeout: 18))
     let exit = app.buttons["discover.exitPureBrowsing"]
     if exit.exists { exit.tap() }
     let enter = app.buttons["discover.pureBrowsing"]
@@ -171,6 +188,8 @@ final class BrowsingUITests: XCTestCase {
     for prefix in ["artwork.quickBookmark.", "artwork.related."] {
       XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch.exists)
     }
+    try await Task.sleep(for: .seconds(2))
+    XCTAssertTrue(first.isHittable)
     capture("17-discover-immersive", app)
     exit.tap()
     XCTAssertTrue(enter.waitForExistence(timeout: 8))
@@ -203,12 +222,16 @@ final class BrowsingUITests: XCTestCase {
 
     // The card itself remains a normal navigation link. A long press, not
     // a second persistent overlay or a bookmark, reveals the related feed.
-    artwork.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.3)).press(forDuration: 1.1)
+    // Give the native iOS context-menu recognizer enough hold time even
+    // on a saturated simulator. A detail push must still fail this test.
+    XCTAssertTrue(artwork.isHittable)
+    artwork.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.3)).press(forDuration: 2.0)
     let related = app.descendants(matching: .any)
       .matching(NSPredicate(format: "identifier == %@ OR label == %@", relatedID, "找相似作品"))
       .firstMatch
     XCTAssertTrue(related.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertTrue(related.isHittable)
+    XCTAssertFalse(app.navigationBars["作品"].exists)
     capture("14b-related-menu", app)
     related.tap()
     XCTAssertTrue(app.navigationBars["找相似"].waitForExistence(timeout: 12))
@@ -368,10 +391,16 @@ final class BrowsingUITests: XCTestCase {
     filters.tap()
     let dateMenu = app.buttons["search.filters.datePresets"]
     XCTAssertTrue(dateMenu.waitForExistence(timeout: 5))
+    XCTAssertGreaterThanOrEqual(dateMenu.frame.width, app.frame.width * 0.8)
+    XCTAssertGreaterThanOrEqual(dateMenu.frame.height, 44)
+    // Keep tapping the center of the entire advertised row, not its text.
     dateMenu.tap()
-    let week = app.buttons["最近 7 天"].firstMatch
-    XCTAssertTrue(week.waitForExistence(timeout: 5))
+    let week = app.buttons.matching(NSPredicate(
+      format: "identifier == %@ OR label == %@", "search.filters.recentWeek", "最近 7 天")).firstMatch
+    XCTAssertTrue(week.waitForExistence(timeout: 8), app.debugDescription)
     week.tap()
+    XCTAssertTrue(dateMenu.waitForExistence(timeout: 8))
+    XCTAssertEqual(dateMenu.value as? String, "最近 7 天")
     app.buttons["search.filters.apply"].tap()
     XCTAssertTrue(pin.waitForExistence(timeout: 8))
     XCTAssertTrue(filters.label.contains("筛选已启用"))
@@ -389,6 +418,11 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(filters.label.contains("筛选已启用"))
     XCTAssertEqual(app.searchFields.firstMatch.value as? String, "sunset harbor")
     capture("26-restored-search-filters", app)
+    filters.tap()
+    XCTAssertTrue(dateMenu.waitForExistence(timeout: 8))
+    XCTAssertEqual(dateMenu.value as? String, "最近 7 天")
+    capture("26b-restored-week", app)
+    app.buttons["search.filters.cancel"].tap()
     pin.tap()
     XCTAssertFalse(pin.isSelected)
   }
