@@ -96,12 +96,13 @@ public actor GalleryMotionFixture {
         Self.note("detailResponse", id: id)
         return (bytes, http)
       }
-      if Self.ratedMotion, [49, 50].contains(id) {
-        for _ in 0..<80 {
+      if Self.ratedMotion, [51, 52].contains(id) {
+        // Ninth and tenth covers are outside the one-shot first wave.
+        for _ in 0..<450 {
           if Self.lock.withLock({ Self.blankInViewport.contains(id) }) { break }
           try await Task.sleep(for: .milliseconds(100))
         }
-        try await Task.sleep(for: .milliseconds(id == 49 ? 600 : 900))
+        try await Task.sleep(for: .milliseconds(id == 51 ? 820 : 1200))
       } else if Self.traceReading && id >= 37 && !Self.ratedMotion {
         return (await Self.postcard(Int(id)), http)
       }
@@ -252,7 +253,12 @@ public actor GalleryMotionFixture {
         ids = request == 1 ? Array(1...12) : [25,26,27] + Array(4...12)
       } else if scenario == "tab" || scenario == "quiettab" {
         let lead = request == 1 ? 1 : 25 + (request - 2) * 2
-        ids = [lead, lead + 1] + Array(3...24)
+        // The first pair changes only the two lead works. A second
+        // physical pair during return changes a full visible wave,
+        // including differently proportioned lower covers. Pull replaces
+        // the leading pair again; the middle four must not replay.
+        let middle = scenario == "tab" && request >= 3 ? Array(37...40) : Array(3...6)
+        ids = [lead, lead + 1] + middle + Array(7...24)
       } else {
         ids = scenario == "account" && account == 0 ? Array(15...24)
           : request == 1 ? Array(1...12) : [13, 14] + Array(3...12)

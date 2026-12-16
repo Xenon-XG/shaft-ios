@@ -113,6 +113,10 @@ final class GalleryRefreshHandoff {
     @ObservationIgnored private(set) var finished = false
     private(set) var previous: UIImage?
     private(set) var oldWork: Artwork?
+    private(set) var oldWasNew = false
+    private(set) var exitsOutward = false
+    private(set) var retreat: CGFloat = 0
+    var holdsOutgoingCard: Bool { exitsOutward && previous != nil && oldWork != nil }
     private(set) var switchedLabel = false
     private(set) var landed = false
 
@@ -134,9 +138,23 @@ final class GalleryRefreshHandoff {
       }
     }
 
-    func keep(_ image: UIImage?, work: Artwork?) {
+    func keep(_ image: UIImage?, work: Artwork?, manual: Bool, wasNew: Bool) {
       previous = image
       oldWork = image == nil ? nil : work
+      exitsOutward = manual
+      oldWasNew = wasNew
+    }
+
+    // Recede only after the incoming, visible bitmap has claimed the
+    // regular handoff. This is not a timer started by a tap or a JSON reply.
+    func recede(to edge: Int, after stagger: Double) {
+      guard holdsOutgoingCard, !landed, retreat == 0 else { return }
+      #if DEBUG && targetEnvironment(simulator)
+      GalleryMotionFixture.note("departure", id: id, x: Double(edge))
+      #endif
+      withAnimation(.timingCurve(0.32, 0.05, 0.25, 1, duration: 0.39).delay(stagger)) {
+        retreat = CGFloat(edge)
+      }
     }
 
     func captionArrives() {
@@ -181,9 +199,20 @@ final class GalleryRefreshHandoff {
     return entry
   }
 
+  // Newly decoded replacements inherit a visible predecessor's masonry
+  // rail. A new portrait ratio must not make an old card jump across lanes.
+  func priorTracks(in queue: ArtworkArrivalQueue?) -> [Int64: Int64] {
+    guard keepsTracks(in: queue) else { return [:] }
+    var tracks: [Int64: Int64] = [:]
+    for tile in tiles.values where tile.holdsOutgoingCard {
+      tracks[tile.id] = tile.oldWork?.id
+    }
+    return tracks
+  }
+
   func prepare(_ incoming: [Artwork], replacing old: [Artwork], in queue: ArtworkArrivalQueue,
                square: Bool, downloaded: Set<Int64>, client: PixivClient,
-               route: PixivImageRoute) async throws {
+               route: PixivImageRoute, manual: Bool, oldRelated: Set<Int64>) async throws {
     guard !old.isEmpty, !incoming.isEmpty else { return }
     let known = Set(old.map(\.id))
     let retained = Set(incoming.map(\.id))
@@ -217,7 +246,8 @@ final class GalleryRefreshHandoff {
     // gallery. No view snapshot, credentials, captions or on-disk copy.
     let visible = GalleryImagePlane.Plane.visibleImages(in: queue)
     for (new, previous) in predecessors {
-      fresh[new]?.keep(visible[previous], work: old.first { $0.id == previous })
+      fresh[new]?.keep(visible[previous], work: old.first { $0.id == previous },
+                       manual: manual, wasNew: oldRelated.contains(previous))
       #if DEBUG && targetEnvironment(simulator)
       if visible[previous] != nil {
         GalleryMotionFixture.note("retainedCover", id: new, x: Double(previous))
@@ -308,12 +338,17 @@ struct PixivImage: View {
     // title for the frame before SwiftUI starts its replacement .task.
     let current = (loadedKey == key ? image : nil) ?? ticket?.decoded
     ZStack {
-      ShaftTheme.placeholder.overlay {
-        if let previous = ticket?.previous {
+      Color.clear.overlay {
+        if ticket?.holdsOutgoingCard == true {
+          // The outgoing image, caption, heart and badges are one retained
+          // surface behind this layer, not a stationary second bitmap.
+          Color.clear
+        } else if let previous = ticket?.previous {
           Image(uiImage: previous).resizable().scaledToFill().accessibilityHidden(true)
-        } else if let ticket, !ticket.landed {
-          // New slots without a predecessor use paper, never a pink flash.
+        } else if let ticket, !ticket.landed || failed {
           ShaftTheme.background
+        } else {
+          ShaftTheme.placeholder
         }
       }
       if let id = galleryArtworkID, let arrivals {
@@ -431,6 +466,29 @@ struct PixivImage: View {
     guard let id = galleryArtworkID, let cardSurface, cardSurface.waiting else { return }
     arrivals?.settleUnavailableSurface(id)
     cardSurface.settle()
+  }
+}
+
+/// The publisher decides whether a picture is eligible and how it is
+/// decoded. This path has no URL, client, cache, credential or disk key.
+/// It can draw a guarded thumbnail without entering the normal loader.
+struct GalleryReadingBitmap: View {
+  let image: UIImage?
+  let id: Int64
+  @Environment(\.galleryArrivals) private var queue
+  @Environment(\.galleryLaunch) private var launch
+
+  var body: some View {
+    Group {
+      if let queue {
+        GalleryBitmap(image: image, id: id, queue: queue, transfer: nil)
+      } else if let image {
+        Image(uiImage: image).resizable().scaledToFill()
+      }
+    }
+    .onChange(of: image, initial: true) { _, decoded in
+      if let launch, launch.id == id { launch.cover = decoded }
+    }
   }
 }
 
@@ -760,7 +818,21 @@ private struct GalleryImagePlane: UIViewRepresentable {
       let scale = 1 + 2 * abs(x) / max(1, bounds.width)
       var initial = CATransform3DMakeScale(scale, scale, 1)
       initial.m41 = x
-      let delay = Double(min(6, ticket.index)) * 0.075 + 0.025
+      let stagger = Double(min(6, ticket.index)) * 0.075
+      let retiring = ticket.holdsOutgoingCard
+      let delay = stagger + (retiring ? 0.315 : 0.025)
+      if retiring {
+        // The predecessor recedes under the arriving art. Since the
+        // incoming CA group is held at alpha zero until its lead-in,
+        // there is no empty frame and no second draw of the old picture.
+        let side = direction
+        DispatchQueue.main.async { [weak self, weak ticket] in
+          guard let self, let ticket, self.transfer === ticket,
+                self.artworkID == id, self.direction != 0, !self.reduceMotion,
+                self.window != nil else { return }
+          ticket.recede(to: side, after: stagger)
+        }
+      }
       let span = 0.64
       let travel = CABasicAnimation(keyPath: "transform")
       travel.fromValue = NSValue(caTransform3D: initial)

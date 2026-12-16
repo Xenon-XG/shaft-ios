@@ -255,7 +255,7 @@ private final class GalleryRails {
 
   func layout(_ works: [Artwork], columns: Int, width: Double, captionHeight: Double,
               spacing: Double, queue: ArtworkArrivalQueue?, related: Set<Int64>, animate: Bool,
-              keepHomeTracks: Bool) -> Plan {
+              keepHomeTracks: Bool, replacements: [Int64: Int64]) -> Plan {
     // Shared works keep their tracks on a Home refresh. One taller new cover
     // shouldn't cause all unchanged rows underneath it to swap columns.
     let sameFeed = self.queue === queue && count == columns && (!related.isEmpty || keepHomeTracks)
@@ -267,6 +267,8 @@ private final class GalleryRails {
     for (index, work) in works.enumerated() {
       if let old = prior[work.id] {
         fixed[index] = old
+      } else if let predecessor = replacements[work.id], let track = prior[predecessor] {
+        fixed[index] = track
       } else if animate, related.contains(work.id), let queue,
                 let source = queue.freshRelatedSource(for: work.id),
                 prior[source] != nil, galleryHasVisibleSource(source, in: queue) {
@@ -457,7 +459,7 @@ struct ArtworkGrid: View {
   var managesReadLater = false
   // A gated provider may reuse our masonry mathematics, never the normal
   // card, local cover, history, quick actions or navigation destinations.
-  var restrictedCard: ((Artwork, Double) -> AnyView)? = nil
+  var restrictedCard: ((Artwork, Double, GalleryLaunch, Namespace.ID) -> AnyView)? = nil
   @State private var width = 0.0
   @State private var slideshow: ArtworkSlideshow.Playlist?
   @State private var batch: BatchWorkList?
@@ -487,7 +489,7 @@ struct ArtworkGrid: View {
       #endif
     }
     .background {
-      if restrictedCard == nil { GalleryScrollMeter(queue: arrivals ?? localQueue) }
+      GalleryScrollMeter(queue: arrivals ?? localQueue)
     }
     .fullScreenCover(item: $slideshow) { playlist in ArtworkSlideshow(playlist: playlist) }
     .sheet(item: $batch) { list in
@@ -541,7 +543,8 @@ struct ArtworkGrid: View {
     let plan = rails.layout(artworks, columns: count, width: cardWidth,
                             captionHeight: pureBrowsing ? 0 : captionHeight, spacing: spacing,
                             queue: arrivals, related: related, animate: canOpenSlots,
-                            keepHomeTracks: refreshCovers?.keepsTracks(in: arrivals) == true)
+                            keepHomeTracks: refreshCovers?.keepsTracks(in: arrivals) == true,
+                            replacements: refreshCovers?.priorTracks(in: arrivals) ?? [:])
     return HStack(alignment: .top, spacing: spacing) {
       ForEach(plan.columns.indices, id: \.self) { column in
         LazyVStack(spacing: 0) {
@@ -560,7 +563,14 @@ struct ArtworkGrid: View {
   @ViewBuilder
   private func card(_ artwork: Artwork, ratio: Double, square: Bool, downloaded: Set<Int64>) -> some View {
     if let restrictedCard {
-      restrictedCard(artwork, ratio)
+      // Protected cards share only the viewport meter and transition geometry.
+      // The callback owns the account gate and the short-lived decoded image.
+      GalleryTile(id: artwork.id) { launch in
+        restrictedCard(artwork, ratio, launch, zoomNamespace)
+          .environment(\.galleryArrivals, arrivals ?? localQueue)
+          .modifier(GalleryZoomSource(id: artwork.id, namespace: zoomNamespace))
+      }
+      .id(artwork.id)
     } else {
       GalleryTile(id: artwork.id) { launch in
         ordinaryCard(artwork, ratio: ratio, square: square, downloaded: downloaded,
@@ -1002,6 +1012,44 @@ private struct GalleryRelatedWorks: View {
   }
 }
 
+/// One fixed-layout projection for the *whole* outgoing face. The outer
+/// edge drifts a few points and its center moves about 14% of a column.
+/// The card never becomes a hit target and the scroll content does not resize.
+private struct GalleryRetreat: GeometryEffect {
+  let incomingID: Int64
+  var animatableData: CGFloat
+
+  func effectValue(size: CGSize) -> ProjectionTransform {
+    let amount = min(1, abs(animatableData))
+    let scale = 1 - 0.23 * amount
+    let outward: CGFloat = animatableData < 0 ? -1 : 1
+    let shift = size.width * 0.135 * amount * outward
+    let tx = size.width * (1 - scale) / 2 + shift
+    let ty = size.height * (1 - scale) * 0.46
+    #if DEBUG && targetEnvironment(simulator)
+    // Measure the actual per-frame projection, not the model's end value.
+    if amount > 0, size.width > 24, GalleryMotionFixture.enabled {
+      GalleryMotionFixture.note("outgoingScale", id: incomingID, x: Double(scale * outward))
+    }
+    #endif
+    return ProjectionTransform(CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: tx, ty: ty))
+  }
+}
+
+/// No Button here: only the already-visible mark travels with the old work.
+private struct RetiringHeart: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(\.colorSchemeContrast) private var contrast
+  let artwork: Artwork
+
+  var body: some View {
+    let change = session.pendingChange(.artworkBookmark, targetID: artwork.id)
+    let saved = session.user != nil
+      && (change?.enabled ?? session.committedHeart(for: artwork.id) ?? artwork.isBookmarked)
+    GalleryHeartGlyph(bookmarked: saved, change: change, contrast: contrast)
+  }
+}
+
 private struct ArtworkCard: View {
   @Environment(\.galleryRefreshTile) private var transfer
   @Environment(\.galleryHitLayer) private var hitLayer
@@ -1063,11 +1111,38 @@ private struct ArtworkCard: View {
           .opacity(surface?.captionVisible == false || transfer?.switchedLabel == false ? 0 : 1)
           .frame(maxWidth: .infinity, alignment: .leading)
           .overlay(alignment: .topLeading) {
-            if let transfer, let old = transfer.oldWork {
+            if let transfer, !transfer.holdsOutgoingCard, let old = transfer.oldWork {
               caption(old).opacity(transfer.switchedLabel ? 0 : 1)
             }
           }
       }
     }
+    .background(alignment: .topLeading) {
+      if let transfer, transfer.holdsOutgoingCard,
+         let predecessor = transfer.oldWork, let previous = transfer.previous {
+        outgoing(predecessor, image: previous, transfer: transfer)
+      }
+    }
+  }
+
+  private func outgoing(_ old: Artwork, image: UIImage, transfer: GalleryRefreshHandoff.Tile) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Color.clear
+        .aspectRatio(square ? 1 : old.galleryRatio, contentMode: .fit)
+        .overlay { Image(uiImage: image).resizable().scaledToFill() }
+        .modifier(GalleryCoverDecoration(
+          artwork: old, isNew: transfer.oldWasNew, showsCaption: showsCaption))
+        .overlay(alignment: .bottomTrailing) {
+          if showsCaption { RetiringHeart(artwork: old) }
+        }
+      if showsCaption {
+        caption(old).frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+    .fixedSize(horizontal: false, vertical: true)
+    .modifier(GalleryRetreat(incomingID: artwork.id, animatableData: transfer.retreat))
+    .opacity(transfer.switchedLabel ? 0 : 1)
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
   }
 }

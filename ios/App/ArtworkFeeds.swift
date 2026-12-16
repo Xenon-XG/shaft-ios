@@ -520,7 +520,7 @@ struct DiscoverView: View {
             .overlay(alignment: .bottomLeading) {
               ZStack {
                 if pureBrowsing {
-                  Button { setPureBrowsing(false) } label: {
+                  Button { leaveLegacyPureBrowsing() } label: {
                     Label("退出纯看图", systemImage: "rectangle.compress.vertical")
                       .labelStyle(.iconOnly)
                       .frame(width: 44, height: 44)
@@ -603,13 +603,6 @@ struct DiscoverView: View {
         exploreMenu
         if session.user != nil || section == .recommendations {
           GalleryOptionsButton()
-          Button { setPureBrowsing(true) } label: {
-            Label("纯看图", systemImage: "rectangle.expand.vertical")
-              .labelStyle(.iconOnly)
-              .frame(minWidth: 44, minHeight: 44)
-              .contentShape(Rectangle())
-          }
-          .accessibilityIdentifier("discover.pureBrowsing")
         }
       }
       .font(.body)
@@ -618,16 +611,16 @@ struct DiscoverView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  // One transaction for the content row, tab bar and floating exit control.
-  // Never replace the underlying feed.
-  private func setPureBrowsing(_ enabled: Bool) {
+  // An upgrade may still have the previous immersive preference saved.
+  // Keep its one-way exit, but there is no longer a control to enter it.
+  private func leaveLegacyPureBrowsing() {
     #if DEBUG && targetEnvironment(simulator)
     if GalleryMotionFixture.bookmark {
-      GalleryMotionFixture.note(enabled ? "pure" : "return", id: 0)
+      GalleryMotionFixture.note("return", id: 0)
     }
     #endif
     withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
-      pureBrowsing = enabled
+      pureBrowsing = false
     }
   }
 
@@ -1365,7 +1358,8 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
           try await notice.beforeApplyingResponse()
           try await notice.covers.prepare(
             next, replacing: prior, in: model.arrivals, square: square,
-            downloaded: complete, client: session.client, route: preferences.imageRoute)
+            downloaded: complete, client: session.client, route: preferences.imageRoute,
+            manual: !automatic, oldRelated: model.relatedIDs)
         }
         try await notice?.beforeApplyingResponse()
         return result

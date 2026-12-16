@@ -251,7 +251,8 @@ struct EligibleArtworkFeed<Header: View>: View {
               launch.capture()
               selection = EligibleArtworkRoute(id: item.id, owner: owner, revision: revision,
                                                namespace: namespace, launch: launch,
-                                               ratio: ratio, policy: preferences.filterRevision)
+                                               ratio: ratio, policy: preferences.filterRevision,
+                                               fromVisibleImage: launch.selected != nil)
             } label: {
               VStack(alignment: .leading, spacing: 4) {
                 EligibleArtworkImage(url: item.uncroppedThumbnail ?? item.thumbnail,
@@ -272,7 +273,7 @@ struct EligibleArtworkFeed<Header: View>: View {
       .id(revision)
       .navigationDestination(item: $selection) { route in
         let detail = EligibleArtworkDetail(route: route)
-        if #available(iOS 18, *), !reduceMotion, route.launch.selected != nil {
+        if #available(iOS 18, *), !reduceMotion, route.fromVisibleImage {
           detail.navigationTransition(.zoom(sourceID: route.id, in: route.namespace))
             .onAppear { note("nativeZoom", route: route) }
         } else {
@@ -304,6 +305,7 @@ private struct EligibleArtworkRoute: Hashable {
   let launch: GalleryLaunch
   let ratio: Double
   let policy: Int
+  let fromVisibleImage: Bool
 }
 
 private struct EligibleArtworkDetail: View {
@@ -336,7 +338,9 @@ private struct EligibleArtworkDetail: View {
             if work.pages.indices.contains(pageIndex) {
               let page = work.pages[pageIndex]
               EligibleArtworkImage(
-                url: page.image, ratio: route.ratio, owner: route.owner, revision: route.revision,
+                url: page.image, ratio: pageIndex == 0 ? route.ratio
+                  : GalleryLayout.imageRatio(width: page.width, height: page.height),
+                owner: route.owner, revision: route.revision,
                 fitsImage: true, openingCover: pageIndex == 0 ? preview : nil
               )
               .id(pageIndex)
@@ -412,6 +416,8 @@ private struct EligibleArtworkImage: View {
   var fitsImage = false
   var galleryArtworkID: Int64?
   var openingCover: UIImage?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var loadedURL: URL?
   @State private var image: UIImage?
 
   private var allowed: Bool {
@@ -419,13 +425,22 @@ private struct EligibleArtworkImage: View {
   }
 
   var body: some View {
-    ShaftTheme.placeholder
+    let current = allowed && loadedURL == url ? image : nil
+    return ShaftTheme.placeholder
       .aspectRatio(ratio, contentMode: .fit)
       .overlay {
         if allowed, let galleryArtworkID {
-          GalleryReadingBitmap(image: image, id: galleryArtworkID)
-        } else if allowed, let displayed = image ?? openingCover {
-          Image(uiImage: displayed).resizable().aspectRatio(contentMode: fitsImage ? .fit : .fill)
+          GalleryReadingBitmap(image: current, id: galleryArtworkID)
+        } else if allowed, current != nil || openingCover != nil {
+          ZStack {
+            if let openingCover {
+              Image(uiImage: openingCover).resizable().scaledToFit()
+            }
+            if let current {
+              Image(uiImage: current).resizable().aspectRatio(contentMode: fitsImage ? .fit : .fill)
+                .transition(.opacity)
+            }
+          }
         } else {
           Image(systemName: "photo").foregroundStyle(.secondary)
         }
@@ -433,6 +448,11 @@ private struct EligibleArtworkImage: View {
       .clipShape(.rect(cornerRadius: 8))
       .accessibilityHidden(true)
       .task(id: allowed ? url : nil) {
+        // A round trip can restart .task in the same gated, still-visible
+        // cell. Its own decoded image is sufficient; don't clear it and
+        // briefly paint a placeholder or request a duplicate.
+        if allowed, loadedURL == url, image != nil { return }
+        loadedURL = nil
         image = nil
         guard allowed, let url, let bytes = try? await session.client.image(at: url, route: .official),
               allowed, !Task.isCancelled else { return }
@@ -440,7 +460,10 @@ private struct EligibleArtworkImage: View {
         let decoder = Task.detached(priority: .userInitiated) { Self.decode(bytes, size: size) }
         let bitmap = await withTaskCancellationHandler { await decoder.value } onCancel: { decoder.cancel() }
         guard allowed, !Task.isCancelled, let bitmap else { return }
-        image = UIImage(cgImage: bitmap.image)
+        withAnimation(fitsImage && !reduceMotion ? .easeOut(duration: 0.22) : nil) {
+          loadedURL = url
+          image = UIImage(cgImage: bitmap.image)
+        }
       }
   }
 

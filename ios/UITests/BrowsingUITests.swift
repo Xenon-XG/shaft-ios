@@ -264,6 +264,10 @@ final class BrowsingUITests: XCTestCase {
     }
 
     XCTAssertTrue(card(1).waitForExistence(timeout: 22))
+    XCTAssertFalse(app.buttons["discover.pureBrowsing"].exists)
+    XCTAssertFalse(app.buttons["纯看图"].exists)
+    XCTAssertTrue(app.buttons["gallery.options"].exists)
+    XCTAssertTrue(app.buttons["discover.explore"].exists)
     let y = card(1).frame.minY
     app.tabBars.buttons["搜索"].tap()
     XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
@@ -289,6 +293,8 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(card(1).isHittable)
     XCTAssertEqual(card(1).frame.minY, y, accuracy: 2)
     XCTAssertFalse(status.exists)
+    XCTAssertFalse(app.buttons["discover.pureBrowsing"].exists)
+    XCTAssertTrue(app.buttons["gallery.options"].isHittable)
     capture("28c-returned-without-reloading", app)
 
     if home.exists && home.isHittable { home.doubleTap() } else { compact.doubleTap() }
@@ -351,6 +357,13 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertFalse(app.buttons["artwork-1"].exists)
     XCTAssertFalse(app.descendants(matching: .any)["home.refresh.active"].exists)
     capture("28n-independent-covers", app)
+    // The next real HTTP response repeats the exact ordered IDs. The
+    // successfully installed covers must not disappear and re-enter.
+    app.tabBars.buttons["首页"].doubleTap()
+    try await Task.sleep(for: .milliseconds(1950))
+    XCTAssertTrue(app.buttons["artwork-25"].exists)
+    XCTAssertTrue(app.buttons["artwork-26"].exists)
+    capture("28o-unchanged-covers", app)
     app.terminate()
   }
 
@@ -549,11 +562,8 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertEqual(card(25).frame.minY, before.minY, accuracy: 1)
     capture("20g3-detail-return", app)
 
-    app.buttons["discover.pureBrowsing"].tap()
-    XCTAssertTrue(exit.waitForExistence(timeout: 10))
-    XCTAssertTrue(card(25).exists && card(31).exists)
-    XCTAssertFalse(heart(1).exists)
-    exit.tap()
+    XCTAssertFalse(app.buttons["discover.pureBrowsing"].exists)
+    XCTAssertFalse(exit.exists)
     XCTAssertTrue(heart(1).waitForExistence(timeout: 10))
     try await Task.sleep(for: .milliseconds(600))
     XCTAssertTrue(heart(1).isSelected && heart(25).isSelected)
@@ -562,7 +572,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertEqual(card(1).frame.width, first.width, accuracy: 1)
     XCTAssertEqual(heart(1).frame.maxX, control.maxX, accuracy: 1)
     XCTAssertEqual(heart(1).frame.maxY, control.maxY, accuracy: 1)
-    capture("20h-after-immersive", app)
+    capture("20h-retained-hearts", app)
     heart(1).press(forDuration: 0.14)
     let sourceHeart = heart(1)
     let removed = XCTNSPredicateExpectation(
@@ -763,8 +773,8 @@ final class BrowsingUITests: XCTestCase {
     let exit = app.buttons["discover.exitPureBrowsing"]
     if exit.exists { exit.tap() }
     let category = app.buttons["discover.section"]
-    let controls = [category, app.buttons["discover.explore"], app.buttons["gallery.options"],
-                    app.buttons["discover.pureBrowsing"]]
+    let controls = [category, app.buttons["discover.explore"], app.buttons["gallery.options"]]
+    XCTAssertFalse(app.buttons["discover.pureBrowsing"].exists)
     let first = app.buttons["artwork-1"]
     XCTAssertTrue(first.waitForExistence(timeout: 24), app.debugDescription)
     XCTAssertTrue(controls.allSatisfy { $0.isHittable })
@@ -845,7 +855,8 @@ final class BrowsingUITests: XCTestCase {
     let latest = app.buttons["最新插画"]
     XCTAssertTrue(latest.waitForExistence(timeout: 8))
     latest.tap()
-    XCTAssertTrue(app.buttons["discover.pureBrowsing"].waitForNonExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["gallery.options"].waitForNonExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["discover.pureBrowsing"].exists)
     XCTAssertTrue(category.waitForExistence(timeout: 8))
     XCTAssertTrue(category.isHittable)
     XCTAssertEqual(category.label, "最新插画")
@@ -853,7 +864,8 @@ final class BrowsingUITests: XCTestCase {
     let recommendations = app.buttons["推荐"]
     XCTAssertTrue(recommendations.waitForExistence(timeout: 8))
     recommendations.tap()
-    XCTAssertTrue(app.buttons["discover.pureBrowsing"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["gallery.options"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["discover.pureBrowsing"].exists)
     XCTAssertTrue(controls.allSatisfy { $0.isHittable })
   }
 
@@ -960,37 +972,22 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
-  func testPureBrowsingHidesChromeAndCanAlwaysBeExited() async throws {
-    // A live guest feed can be empty, delayed or unavailable. Exercise the
-    // real grid with local delayed images, not a screenshot of a spinner.
+  func testHomeHasNoManualFullscreenButton() async throws {
     let app = launch(["--gallery-motion", "-galleryLayout.v1", "masonry", "-galleryColumns.v1", "2"])
+    let exit = app.buttons["discover.exitPureBrowsing"]
+    if exit.exists { exit.tap() } // Upgrade from a previously saved mode.
     let first = app.buttons["artwork-1"]
     XCTAssertTrue(first.waitForExistence(timeout: 18))
-    let exit = app.buttons["discover.exitPureBrowsing"]
-    if exit.exists { exit.tap() }
-    let enter = app.buttons["discover.pureBrowsing"]
-    XCTAssertTrue(enter.waitForExistence(timeout: 12))
-    enter.tap()
-    XCTAssertTrue(exit.waitForExistence(timeout: 8))
-    XCTAssertTrue(exit.isHittable)
-    XCTAssertFalse(app.navigationBars["推荐"].isHittable)
-    XCTAssertFalse(app.buttons["discover.explore"].exists)
-    XCTAssertFalse(app.buttons["gallery.options"].exists)
-    XCTAssertFalse(enter.exists)
-    XCTAssertGreaterThanOrEqual(exit.frame.width, 44)
-    XCTAssertGreaterThanOrEqual(exit.frame.height, 44)
-    XCTAssertFalse(app.buttons["discover.rankings"].exists)
-    XCTAssertFalse(app.tabBars.buttons["首页"].isHittable)
-    for prefix in ["artwork.quickBookmark.", "artwork.related."] {
-      XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch.exists)
-    }
-    try await Task.sleep(for: .seconds(2))
-    XCTAssertTrue(first.isHittable)
-    capture("17-discover-immersive", app)
-    exit.tap()
-    XCTAssertTrue(enter.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["discover.pureBrowsing"].exists)
+    XCTAssertFalse(app.buttons["纯看图"].exists)
+    XCTAssertFalse(exit.exists)
     XCTAssertTrue(app.tabBars.buttons["首页"].exists)
-    XCTAssertTrue(app.buttons["discover.explore"].exists)
+    XCTAssertTrue(app.buttons["discover.explore"].isHittable)
+    let options = app.buttons["gallery.options"]
+    XCTAssertTrue(options.isHittable)
+    XCTAssertLessThan(app.frame.maxX - options.frame.maxX, 42)
+    try await Task.sleep(for: .seconds(2))
+    capture("17-discover-natural", app)
   }
 
   @MainActor
@@ -1738,23 +1735,31 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(first.waitForExistence(timeout: 10))
     XCTAssertTrue(second.waitForExistence(timeout: 10))
     XCTAssertNotEqual(first.frame.minX.rounded(), second.frame.minX.rounded())
-    try await Task.sleep(for: .milliseconds(850))
+    try await Task.sleep(for: .milliseconds(1750))
+    capture("rated-motion-origin", app)
     first.tap()
     XCTAssertTrue(app.staticTexts["eligible.detail.title"].waitForExistence(timeout: 10))
+    try await Task.sleep(for: .milliseconds(600))
     capture("rated-motion-detail", app)
     app.navigationBars.buttons.element(boundBy: 0).tap()
     XCTAssertTrue(first.waitForExistence(timeout: 10))
-    let scroll = app.scrollViews.firstMatch
-    let low = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.82))
-    let high = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.29))
-    for _ in 0..<5 {
-      low.press(forDuration: 0.05, thenDragTo: high)
-      try await Task.sleep(for: .milliseconds(500))
+    try await Task.sleep(for: .milliseconds(650))
+    XCTAssertTrue(first.isHittable)
+    capture("rated-motion-restored", app)
+    glide(app, 0.83, 0.20)
+    try await Task.sleep(for: .milliseconds(2650))
+    capture("rated-motion-edge", app)
+    for _ in 0..<2 {
+      glide(app, 0.81, 0.21)
+      try await Task.sleep(for: .milliseconds(540))
     }
-    for _ in 0..<5 {
-      high.press(forDuration: 0.05, thenDragTo: low)
-      try await Task.sleep(for: .milliseconds(500))
+    for _ in 0..<3 {
+      glide(app, 0.20, 0.79)
+      try await Task.sleep(for: .milliseconds(440))
     }
+    if !first.exists || !first.isHittable { glide(app, 0.26, 0.54) }
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    XCTAssertTrue(first.isHittable)
     capture("rated-motion-return", app)
   }
 
