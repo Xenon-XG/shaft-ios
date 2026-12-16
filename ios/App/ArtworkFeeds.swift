@@ -921,8 +921,12 @@ struct SearchView: View {
     .navigationTitle("搜索")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
-        SearchHistoryButton(scope: .artwork, select: restore)
-        if !keyword.isEmpty { GalleryOptionsButton() }
+        if keyword.isEmpty {
+          SearchHistoryButton(scope: .artwork, select: restore)
+        } else {
+          SearchPinButton(keyword: keyword, scope: .artwork, options: options)
+          GalleryOptionsButton()
+        }
       }
     }
     .modifier(
@@ -931,9 +935,6 @@ struct SearchView: View {
         prompt: "标签、关键词、作品 ID 或 Pixiv 链接", submit: submit, openID: open,
         recentQueries: actualQueries.filter { !$0.pinned }.map(\.text), selectRecent: restore)
     )
-    .onChange(of: text) { _, value in
-      if value.isEmpty, searchPresented { keyword = "" }
-    }
     .onAppear {
       if let query = initialQuery {
         initialQuery = nil
@@ -950,10 +951,27 @@ struct SearchView: View {
   }
 
   private var searchResultHeader: some View {
-    VStack(spacing: 8) {
-      searchDestinations
-      SearchQuickFilters(options: $options, keyword: keyword)
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top) {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("搜索结果").font(.caption).foregroundStyle(.secondary)
+          Text(keyword).font(.headline).textSelection(.enabled)
+            .accessibilityIdentifier("search.committedQuery")
+        }
+        Spacer(minLength: 12)
+        Button("重新搜索", systemImage: "pencil") {
+          keyword = ""
+          searchPresented = true
+        }
+        .font(.subheadline)
+        .labelStyle(.titleAndIcon)
+        .accessibilityIdentifier("search.editQuery")
+      }
+      SearchFiltersButton(options: $options, keyword: keyword, showsTitle: true, plainTitle: "筛选")
+        .buttonStyle(.plain)
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.vertical, 4)
   }
 
   private var safeOptions: SearchOptions {

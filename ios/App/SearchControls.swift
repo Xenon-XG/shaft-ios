@@ -51,6 +51,7 @@ struct SearchFiltersButton: View {
   let keyword: String
   var novel = false
   var showsTitle = false
+  var plainTitle: String?
   @State private var showFilters = false
 
   var body: some View {
@@ -59,7 +60,7 @@ struct SearchFiltersButton: View {
       showFilters = true
     } label: {
       Label(
-        active && showsTitle ? "筛选已启用" : "搜索筛选",
+        plainTitle ?? (active && showsTitle ? "筛选已启用" : "搜索筛选"),
         systemImage: active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         .modifier(SearchFilterLabelStyle(showsTitle: showsTitle))
         .frame(minWidth: 44, minHeight: 44)

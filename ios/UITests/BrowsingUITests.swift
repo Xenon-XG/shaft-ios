@@ -1688,6 +1688,10 @@ final class BrowsingUITests: XCTestCase {
     field.tap()
     field.typeText("harbor clouds\n")
     XCTAssertTrue(app.buttons["artwork-17"].waitForExistence(timeout: 12))
+    let committed = app.staticTexts["search.committedQuery"]
+    XCTAssertTrue(committed.exists)
+    XCTAssertEqual(committed.label, "harbor clouds")
+    XCTAssertFalse(app.buttons["search.entry.harbor clouds"].exists)
     field.tap()
     field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "harbor clouds".count))
     field.typeText("new draft")
@@ -1696,6 +1700,8 @@ final class BrowsingUITests: XCTestCase {
     recent.tap()
     XCTAssertTrue(app.buttons["artwork-17"].waitForExistence(timeout: 10))
     XCTAssertEqual(field.value as? String, "harbor clouds")
+    XCTAssertEqual(committed.label, "harbor clouds")
+    XCTAssertFalse(app.buttons["search.focusedRecent.harbor clouds"].exists)
 
     func replace(_ current: String, with next: String) {
       field.tap()
