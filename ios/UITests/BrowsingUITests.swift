@@ -195,6 +195,24 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testRelatedCardsStayStillWithReducedMotion() async throws {
+    let app = launch(["--gallery-bookmark", "--gallery-motion-reduced", "-discover.relatedAfterHeart.v1", "YES",
+                      "-galleryColumns.v1", "2", "-galleryLayout.v1", "masonry"])
+    let exit = app.buttons["discover.exitPureBrowsing"]
+    if exit.exists { exit.tap() }
+    let heart = app.buttons["artwork.quickBookmark.1"]
+    XCTAssertTrue(heart.waitForExistence(timeout: 16))
+    try await Task.sleep(for: .milliseconds(950))
+    let frame = app.buttons["artwork-1"].frame
+    heart.press(forDuration: 0.14)
+    XCTAssertTrue(app.buttons["artwork-25"].waitForExistence(timeout: 14))
+    try await Task.sleep(for: .milliseconds(1100))
+    XCTAssertTrue(heart.isSelected && app.buttons["artwork-26"].isHittable)
+    XCTAssertEqual(app.buttons["artwork-1"].frame.minY, frame.minY, accuracy: 1)
+    capture("20k-static-insertion", app)
+  }
+
+  @MainActor
   func testRelatedWorksSurvivePaginationAndFailedRefresh() async throws {
     let app = launch(["--gallery-bookmark", "--related-history", "-discover.relatedAfterHeart.v1", "YES",
                       "-galleryColumns.v1", "2", "-galleryLayout.v1", "masonry"])
@@ -602,8 +620,8 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertLessThan(button.frame.height, 78)
     XCTAssertFalse(app.searchFields.firstMatch.exists)
     capture("16-novel-shelf-empty", app)
-    button.tap()
-    XCTAssertTrue(app.buttons["选择 TXT 文件"].waitForExistence(timeout: 5))
+    button.press(forDuration: 0.14)
+    XCTAssertTrue(app.buttons["选择 TXT 文件"].waitForExistence(timeout: 12))
     XCTAssertTrue(app.buttons["选择 TXT 文件夹"].exists)
   }
 

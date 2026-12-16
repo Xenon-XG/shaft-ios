@@ -63,3 +63,41 @@ private func postcard(_ id: Int64, saved: Bool = false) -> Artwork {
   #expect(ledger.take(25, visible: true, reduceMotion: true) == nil)
   #expect(!ledger.contains(25))
 }
+
+@Test func artworkLaunchFollowsActualParentFramesInsteadOfTheScreenSide() throws {
+  let left = CGRect(x: 20, y: 130, width: 177, height: 212)
+  let right = left.offsetBy(dx: 185, dy: 0)
+  let next = left.offsetBy(dx: 0, dy: 275)
+  let a = try #require(RelatedArtworkPath(source: left, target: right))
+  let b = try #require(RelatedArtworkPath(source: left, target: next))
+  let c = try #require(RelatedArtworkPath(source: right, target: next))
+  #expect(a.crossesSeam && left.contains(a.origin))
+  #expect(a.translation.x < -90 && a.translation.y == 0)
+  #expect(b.crossesSeam && b.translation.x == 0 && b.translation.y < -90)
+  #expect(c.crossesSeam && right.contains(c.origin))
+  #expect(c.translation.x > 90 && c.translation.y < -90)
+  let scrolled = try #require(RelatedArtworkPath(
+    source: right.offsetBy(dx: 0, dy: -75), target: next.offsetBy(dx: 0, dy: -75)))
+  #expect(scrolled.translation == c.translation)
+  let distant = try #require(RelatedArtworkPath(source: left, target: next.offsetBy(dx: 0, dy: 600)))
+  #expect(!distant.crossesSeam && abs(distant.translation.y) <= next.height / 2)
+  #expect(RelatedArtworkPath(source: left, target: left) == nil)
+}
+
+@MainActor @Test func relatedSourcesRemainIndependentAcrossInterleavedDecodes() throws {
+  let ledger = ArtworkArrivalQueue()
+  ledger.stage([25,26,27,28], existing: [1], batch: .related, sourceID: 1)
+  ledger.stage([31,32], existing: [1,25], batch: .related, sourceID: 25)
+  #expect(ledger.take(26, visible: false, reduceMotion: false) == nil)
+  let later = try #require(ledger.take(26, visible: true, reduceMotion: false))
+  let other = try #require(ledger.take(31, visible: true, reduceMotion: false))
+  let first = try #require(ledger.take(25, visible: true, reduceMotion: false))
+  #expect(later.sourceID == 1 && later.sequence == 1)
+  #expect(first.sourceID == 1 && first.sequence == 0)
+  #expect(other.sourceID == 25 && other.sequence == 0)
+  #expect(ledger.take(25, visible: true, reduceMotion: false) == nil)
+  #expect(ledger.take(32, visible: true, reduceMotion: true) == nil)
+  #expect(ledger.take(32, visible: true, reduceMotion: false) == nil)
+  ledger.stage([13,14], existing: [1,25,26,27,28], batch: .refresh)
+  #expect(!ledger.contains(27) && !ledger.contains(28))
+}

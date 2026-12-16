@@ -144,7 +144,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
                   generation: self.generation, session: session.revision),
                 let additions = insertion.items as? [Item] else { return }
           let ids = insertion.items.map(\.id)
-          self.arrivals.stage(ids, existing: Set(list.map(\.id)), batch: .related)
+          self.arrivals.stage(ids, existing: Set(list.map(\.id)), batch: .related, sourceID: ticket.sourceID)
           self.relatedIDs.formUnion(ids)
           self.items.insert(contentsOf: additions, at: insertion.index)
           #if DEBUG && targetEnvironment(simulator)

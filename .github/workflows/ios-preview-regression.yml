@@ -2,7 +2,7 @@ name: iOS preview targeted regression
 
 on:
   push:
-    branches: [fix/ios-parity-preview]
+    branches: [fix/ios-parity-preview, fix/ios-related-origin-preview]
     paths:
       - .github/workflows/ios-preview-regression.yml
       - ios/App/GalleryBrowser.swift
@@ -76,7 +76,7 @@ jobs:
               export TEST_RUNNER_EXPECT_GALLERY_MOTION=1
               ;;
             navigation) tests=(testDiscoverControlsScrollAwayAndReturn testDiscoverRankingsAndRememberedGalleryLayout testWidgetLinksOpenTheRequestedFeed testPinnedSearchRestoresFiltersAfterRelaunch) ;;
-            card) tests=(testBookmarkInsertsRegularWorksThatSurviveOtherActions testConfirmedHeartSurvivesAStalledSecondThumbnail testRelatedWorksSurvivePaginationAndFailedRefresh testGalleryCardHasIndependentBookmarkAndRelatedActions testOfflineArtworkDetailAndViewer testPureBrowsingHidesChromeAndCanAlwaysBeExited) ;;
+            card) tests=(testBookmarkInsertsRegularWorksThatSurviveOtherActions testConfirmedHeartSurvivesAStalledSecondThumbnail testRelatedCardsStayStillWithReducedMotion testRelatedWorksSurvivePaginationAndFailedRefresh testGalleryCardHasIndependentBookmarkAndRelatedActions testOfflineArtworkDetailAndViewer testPureBrowsingHidesChromeAndCanAlwaysBeExited) ;;
             shelf) tests=(testEmptyNovelShelfUsesOneCompactLabeledImportEntry testSettingsExposeMigrationAndOptInRankingTab) ;;
           esac
           if [[ "$GROUP" == motion || "$GROUP" == card || "$GROUP" == navigation ]]; then
@@ -113,6 +113,7 @@ jobs:
           cp "$container/Library/Caches/gallery-bookmark.tsv" "$RUNNER_TEMP/"
           cp "$container/Library/Caches/gallery-slow.tsv" "$RUNNER_TEMP/"
           cp "$container/Library/Caches/gallery-history.tsv" "$RUNNER_TEMP/"
+          cp "$container/Library/Caches/gallery-quiet.tsv" "$RUNNER_TEMP/"
           python3 - "$RUNNER_TEMP" <<'PY'
           import sys
           from pathlib import Path
@@ -143,7 +144,7 @@ jobs:
           tap = moment(rows, "heart", 1)
           assert moment(rows,"decoded",1) < tap
           assert moment(rows,"decoded",25) > moment(rows,"inserted",1)
-          assert moment(rows,"decoded",31) > moment(rows,"inserted",2)
+          assert moment(rows,"decoded",31) > moment(rows,"inserted",25)
           ordinary = snapshots(rows)
           tail = list(range(2,13))
           assert ordinary[-2] == (17,5,[1,25,26,27,28,29]+tail), ordinary
@@ -159,7 +160,40 @@ jobs:
           assert moment(slow,"bytes",25) - moment(slow,"fetch",25) >= 0.85
           assert first < later and first < moment(slow,"bytes",26)
           print(f"Independent first card {first-start:.3f}s, slow second card {later-start:.3f}s")
+          # These are actual Core Animation presentation layers with image
+          # contents, not list-update events or a composited mock-up.
+          def values(log, key, child):
+              return [float(x) for t,s,i,x in log if s == key and int(i) == child]
+          def path(log, child, parent):
+              assert values(log, "parent", child) == [parent], (child, "source or replay")
+              assert values(log, "bridge", child) == [1], (child, "missed source edge")
+              assert moment(log, "parent", child) >= moment(log, "decoded", child)
+              dx, dy = [values(log, field, child)[0] for field in ("dx", "dy")]
+              x, y, scale = [values(log, key, child) for key in ("leafX", "leafY", "leafScale")]
+              print(f"child={child} parent={parent} from={dx:.1f},{dy:.1f} frames={list(zip(x,y,scale))}")
+              assert len(scale) >= 2 and min(scale) < .91 and max(scale) > min(scale)+.08, child
+              assert any(u*dx+v*dy > 50 for u,v in zip(x,y)), child
+              assert not values(log,"page",child) and not values(log,"enter",child)
+              return dx,dy
+          ax, ay = path(rows,25,1)
+          bx, by = path(rows,26,1)
+          cx, cy = path(rows,31,25)
+          dx, dy = path(rows,32,25)
+          assert ax < -50 and abs(ay) < 50
+          assert abs(bx) < 40 and by < -50
+          assert cx > 50 and cy < -50
+          assert abs(dx) < 40 and dy < -50
+          for first, second in ((25,26),(31,32)):
+              lag = values(rows,"launch",second)[0]-values(rows,"launch",first)[0]
+              print("Stagger", first, second, lag)
+              assert lag > .015
+          assert values(slow,"parent",25) == [6]
+          assert not values(slow,"parent",26), "late off-screen wave should not replay"
+          quiet = trace("quiet")
+          assert moment(quiet,"decoded",25) > moment(quiet,"inserted",1)
+          assert not any(s in {"parent","leafScale","enter","page","bridge"} for t,s,i,x in quiet)
           history = trace("history")
+          assert moment(history,"inserted",1) < moment(history,"append",2)
           assert moment(history,"append",2) < moment(history,"refreshFailed",2) < moment(history,"batch",3)
           lists = snapshots(history)
           retained = [1,25,26,27,28,29,2,3,4,5,6] + list(range(15,25))

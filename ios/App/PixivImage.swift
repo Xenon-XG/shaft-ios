@@ -268,13 +268,18 @@ private struct GalleryImagePlane: UIViewRepresentable {
 
     override func didMoveToWindow() {
       super.didMoveToWindow()
-      if window == nil { bitmap.layer.removeAnimation(forKey: animationKey) }
-      else { revealIfReady() }
+      if window == nil {
+        Self.displayed.remove(self)
+        finishArrival()
+      } else {
+        Self.displayed.add(self)
+        revealIfReady()
+      }
     }
 
     func display(image: UIImage, id: Int64, queue: ArtworkArrivalQueue, side: Int, reduced: Bool) {
       if bitmap.image !== image || artworkID != id || arrivalQueue !== queue {
-        bitmap.layer.removeAnimation(forKey: animationKey)
+        finishArrival()
         bitmap.image = image
         artworkID = id
         arrivalQueue = queue
@@ -284,8 +289,124 @@ private struct GalleryImagePlane: UIViewRepresentable {
       }
       direction = side
       reduceMotion = reduced
-      if reduced || side == 0 { bitmap.layer.removeAnimation(forKey: animationKey) }
+      if reduced || side == 0 { finishArrival() }
       revealIfReady()
+    }
+
+    // Resolve the source *at decode time*. A weak table holds neither images
+    // nor cells and never mixes unrelated galleries, accounts or windows.
+    private static let displayed = NSHashTable<Plane>.weakObjects()
+    private var seamLayer: CALayer?
+
+    private func finishArrival() {
+      bitmap.layer.removeAnimation(forKey: animationKey)
+      seamLayer?.removeFromSuperlayer()
+      seamLayer = nil
+    }
+
+    private var scrollingSurface: UIScrollView? {
+      var ancestor = superview
+      while let node = ancestor {
+        if let scroll = node as? UIScrollView { return scroll }
+        ancestor = node.superview
+      }
+      return nil
+    }
+
+    private func bloom(_ cue: ArtworkArrivalQueue.Cue, sourceID: Int64, id: Int64) {
+      guard cue.hasLiveOrigin, let window, let scroll = scrollingSurface,
+            let source = Self.displayed.allObjects.first(where: { plane in
+              plane.artworkID == sourceID && plane.arrivalQueue === self.arrivalQueue
+                && plane.window === window && plane.direction != 0 && !plane.bitmap.isHidden
+                && plane.scrollingSurface === scroll
+            }) else { return }
+      let sourceFrame = source.convert(source.bounds, to: scroll).intersection(scroll.bounds)
+      let target = convert(bounds, to: scroll)
+      guard sourceFrame.height >= 18, target.intersects(scroll.bounds),
+            let route = RelatedArtworkPath(source: sourceFrame, target: target) else { return }
+
+      let time = CACurrentMediaTime() + cue.delay
+      let travel = CABasicAnimation(keyPath: "transform")
+      let scale = route.initialScale
+      let delta = route.translation
+      let initial = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: delta.x, ty: delta.y)
+      travel.fromValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(initial))
+      travel.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+      travel.timingFunction = CAMediaTimingFunction(controlPoints: 0.31, 0.12, 0.19, 1)
+      travel.duration = cue.duration
+
+      // A live, decoded thumbnail grows through the shared seam. The short
+      // bridge uses the same CGImage, geometry and animation clock as the
+      // permanently clipped destination. It is a layer, never a hit target.
+      // Distant rows continue inside their own bounds, not over other cards.
+      let bridge = route.crossesSeam ? bitmap.image?.cgImage : nil
+      if let bridge {
+        let leaf = CALayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        leaf.contents = bridge
+        leaf.contentsGravity = .resizeAspectFill
+        leaf.frame = target
+        leaf.cornerRadius = 12
+        leaf.masksToBounds = true
+        leaf.borderColor = UIColor.white.withAlphaComponent(0.88).cgColor
+        leaf.opacity = 0
+        scroll.layer.addSublayer(leaf)
+        let rim = CABasicAnimation(keyPath: "borderWidth")
+        rim.fromValue = 4.5
+        rim.toValue = 0
+        rim.duration = cue.duration * 0.52
+        let alpha = CAKeyframeAnimation(keyPath: "opacity")
+        alpha.values = [0, 1, 1, 0, 0]
+        alpha.keyTimes = [0, 0.11, 0.46, 0.64, 1]
+        alpha.duration = cue.duration
+        let lift = CAAnimationGroup()
+        lift.animations = [travel, rim, alpha]
+        lift.beginTime = leaf.convertTime(time, from: nil)
+        lift.duration = cue.duration
+        lift.fillMode = .backwards
+        leaf.add(lift, forKey: animationKey)
+        CATransaction.commit()
+        seamLayer = leaf
+        DispatchQueue.main.asyncAfter(deadline: .now() + cue.duration + 0.38) { [weak self, weak leaf] in
+          leaf?.removeFromSuperlayer()
+          if self?.seamLayer === leaf { self?.seamLayer = nil }
+        }
+      }
+
+      let opacity = CAKeyframeAnimation(keyPath: "opacity")
+      opacity.values = [0, 0, 1, 1]
+      opacity.keyTimes = bridge != nil ? [0, 0.22, 0.45, 1] : [0, 0.01, 0.24, 1]
+      opacity.duration = cue.duration
+      let animation = CAAnimationGroup()
+      animation.animations = [travel, opacity]
+      animation.beginTime = bitmap.layer.convertTime(time, from: nil)
+      animation.duration = cue.duration
+      animation.fillMode = .backwards
+      bitmap.layer.add(animation, forKey: animationKey)
+      #if DEBUG && targetEnvironment(simulator)
+      if GalleryMotionFixture.bookmark {
+        GalleryMotionFixture.note("parent", id: id, x: Double(sourceID))
+        GalleryMotionFixture.note("launch", id: id, x: time)
+        GalleryMotionFixture.note("dx", id: id, x: delta.x)
+        GalleryMotionFixture.note("dy", id: id, x: delta.y)
+        if bridge != nil {
+          GalleryMotionFixture.note("bridge", id: id, x: sourceFrame.contains(route.origin) ? 1 : 0)
+        }
+        for t in [0.105, 0.235, 0.425, 0.57] {
+          let pause = max(0, time - CACurrentMediaTime() + t)
+          DispatchQueue.main.asyncAfter(deadline: .now() + pause) { [weak self] in
+            guard let self, self.artworkID == id, !self.bitmap.isHidden else { return }
+            let plane = self.seamLayer?.presentation()
+            guard let layer = ((plane?.opacity ?? 0) > 0.6 ? plane : self.bitmap.layer.presentation()),
+                  layer.contents != nil, layer.opacity > 0 else { return }
+            GalleryMotionFixture.note("leafX", id: id, x: layer.transform.m41)
+            GalleryMotionFixture.note("leafY", id: id, x: layer.transform.m42)
+            GalleryMotionFixture.note("leafScale", id: id, x: layer.transform.m11)
+          }
+        }
+      }
+      #endif
     }
 
     private func revealIfReady() {
@@ -308,6 +429,10 @@ private struct GalleryImagePlane: UIViewRepresentable {
         return
       }
 
+      if let source = cue.sourceID {
+        bloom(cue, sourceID: source, id: id)
+        return
+      }
       let x = Double(direction) * cue.travel(width: bounds.width)
       let shift = CABasicAnimation(keyPath: "transform.translation.x")
       shift.fromValue = x

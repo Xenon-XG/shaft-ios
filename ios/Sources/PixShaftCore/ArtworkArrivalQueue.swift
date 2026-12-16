@@ -10,8 +10,21 @@ public final class ArtworkArrivalQueue {
     public let sequence: Int
     public let isPage: Bool
 
-    public var delay: Double { Double(sequence) * (isPage ? 0.025 : 0.032) }
-    public var duration: Double { isPage ? 0.38 : 0.48 }
+    public let sourceID: Int64?
+    fileprivate let stagedAt: TimeInterval
+    fileprivate var firstDecodedAt: TimeInterval?
+    /// Stale off-screen prefetches show normally, never animate from a long-
+    /// gone parent. This only limits the *effect*, not the inserted records.
+    public var hasLiveOrigin: Bool {
+      sourceID != nil && ProcessInfo.processInfo.systemUptime - stagedAt < 2.8
+    }
+    public var delay: Double {
+      if let start = firstDecodedAt {
+        return max(0, start + 0.055 + Double(sequence) * 0.062 - ProcessInfo.processInfo.systemUptime)
+      }
+      return Double(sequence) * (isPage ? 0.025 : 0.032)
+    }
+    public var duration: Double { sourceID != nil ? 0.68 : isPage ? 0.38 : 0.48 }
     public func travel(width: Double) -> Double {
       min(isPage ? 64 : 116, width * (isPage ? 0.37 : 0.64))
     }
@@ -22,7 +35,7 @@ public final class ArtworkArrivalQueue {
 
   public init() {}
 
-  public func stage(_ ids: [Int64], existing: Set<Int64>, batch: Batch) {
+  public func stage(_ ids: [Int64], existing: Set<Int64>, batch: Batch, sourceID: Int64? = nil) {
     if batch == .initial || batch == .refresh {
       let retained = Set(ids)
       order.removeAll { !retained.contains($0) }
@@ -30,9 +43,11 @@ public final class ArtworkArrivalQueue {
     }
     // Staging a cached snapshot and then an identical response retains the
     // outstanding tickets for slow images, but doesn't reissue consumed ones.
+    let timestamp = batch == .related ? ProcessInfo.processInfo.systemUptime : 0
     var ordinal = 0
     for id in ids where !existing.contains(id) && pending[id] == nil {
-      pending[id] = Cue(sequence: ordinal, isPage: batch == .nextPage || batch == .related)
+      pending[id] = Cue(sequence: ordinal, isPage: batch == .nextPage,
+                        sourceID: batch == .related ? sourceID : nil, stagedAt: timestamp)
       order.append(id)
       ordinal += 1
       if ordinal == (batch == .related ? 5 : batch == .nextPage ? 4 : 8) { break }
@@ -46,8 +61,51 @@ public final class ArtworkArrivalQueue {
   /// Called by the decoded image layer when it intersects the viewport.
   /// Reduced motion consumes the ticket too, so toggling it later can't replay.
   public func take(_ id: Int64, visible: Bool, reduceMotion: Bool) -> Cue? {
-    guard visible, let cue = pending.removeValue(forKey: id) else { return nil }
+    guard visible, var cue = pending.removeValue(forKey: id) else { return nil }
     order.removeAll { $0 == id }
-    return reduceMotion ? nil : cue
+    guard !reduceMotion else { return nil }
+    if let sourceID = cue.sourceID, cue.firstDecodedAt == nil {
+      // Synchronize a fan of up to five by list order, not HTTP completion
+      // order. Never wait for an earlier download that may be stalled.
+      let start = ProcessInfo.processInfo.systemUptime
+      cue.firstDecodedAt = start
+      for next in order where pending[next]?.sourceID == sourceID
+        && pending[next]?.stagedAt == cue.stagedAt {
+        pending[next]?.firstDecodedAt = start
+      }
+    }
+    return cue
+  }
+}
+
+/// Source and target are the live artwork planes in one scrolling coordinate
+/// space. No device-width assumptions: handles swapped columns, squares,
+/// large-type single columns and partially visible cards.
+public struct RelatedArtworkPath: Sendable, Equatable {
+  public let origin: CGPoint
+  public let translation: CGPoint
+  public let crossesSeam: Bool
+  public let initialScale: CGFloat
+
+  public init?(source: CGRect, target: CGRect) {
+    guard !source.isEmpty, !target.isEmpty, !source.isInfinite, !target.isInfinite,
+          !source.intersects(target) else { return nil }
+    let pad = min(14, min(source.width, source.height) * 0.11)
+    let inside = source.insetBy(dx: pad, dy: pad)
+    let edge = CGPoint(x: min(inside.maxX, max(inside.minX, target.midX)),
+                       y: min(inside.maxY, max(inside.minY, target.midY)))
+    let dx = edge.x - target.midX
+    let dy = edge.y - target.midY
+    let gapX = max(0, abs(dx) - target.width / 2)
+    let gapY = max(0, abs(dy) - target.height / 2)
+    let near = gapX * gapX + gapY * gapY <= 104 * 104
+    crossesSeam = near
+    // In a deep row, continue the wave at the closest edge of the new card.
+    // A tile must not travel across another work or across several screens.
+    let radius = max(abs(dx) / target.width, abs(dy) / target.height)
+    let amount = near ? 1 : min(1, 0.46 / max(0.01, radius))
+    translation = CGPoint(x: dx * amount, y: dy * amount)
+    origin = CGPoint(x: target.midX + dx * amount, y: target.midY + dy * amount)
+    initialScale = near ? min(0.28, 56 / max(target.width, target.height)) : 0.36
   }
 }

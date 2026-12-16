@@ -25,7 +25,8 @@ public actor GalleryMotionFixture {
   public static func note(_ stage: String, id: Int64, x: Double = 0) {
     guard enabled else { return }
     lock.withLock {
-      let mode = history ? "history" : slowCover ? "slow" : bookmark ? "bookmark" : reduceMotion ? "reduced" : "normal"
+      let mode = history ? "history" : slowCover ? "slow" : bookmark && reduceMotion ? "quiet"
+        : bookmark ? "bookmark" : reduceMotion ? "reduced" : "normal"
       let file = URL.cachesDirectory.appending(path: "gallery-\(mode).tsv")
       let line = "\(ProcessInfo.processInfo.systemUptime)\t\(stage)\t\(id)\t\(x)\n"
       if let output = try? FileHandle(forWritingTo: file) {
@@ -68,8 +69,16 @@ public actor GalleryMotionFixture {
       case "/v1/illust/recommended":
         if Self.history {
           if paged {
+            // The lazy footer may prefetch before the user touches the heart.
+            // Return page 2 only after that insertion, including one of its
+            // IDs to exercise real-time deduplication of concurrent responses.
+            for _ in 0..<300 {
+              if saved.contains(1) { break }
+              try await Task.sleep(for: .milliseconds(100))
+            }
+            try await Task.sleep(for: .milliseconds(900))
             Self.note("append", id: 2)
-            ids = [6] + Array(15...24)
+            ids = [6, 25] + Array(15...24)
           } else {
             firstPages += 1
             if firstPages == 2 {
