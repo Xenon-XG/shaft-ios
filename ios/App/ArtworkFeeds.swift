@@ -39,7 +39,8 @@ struct DiscoverView: View {
             feed: section.feed, emptyMessage: "暂时没有作品。", immersive: pureBrowsing
           ) {
             if !pureBrowsing {
-              discoveryControls.padding(.top, geometry.safeAreaInsets.top)
+              discoveryControls(safeTop: geometry.safeAreaInsets.top)
+                .padding(.top, geometry.safeAreaInsets.top)
             }
           }
             .modifier(DiscoverTopEdge(hidden: !pureBrowsing))
@@ -78,7 +79,7 @@ struct DiscoverView: View {
         ScrollView {
           VStack(alignment: .leading, spacing: 16) {
             // A guest who changes category still needs a route back to 推荐.
-            discoveryControls
+            discoveryControls(safeTop: 0)
             ShaftStatus(title: "登录后浏览最新投稿", icon: "person.crop.circle")
             PixivSignInAction().frame(maxWidth: .infinity)
           }
@@ -104,7 +105,7 @@ struct DiscoverView: View {
     }
   }
 
-  private var discoveryControls: some View {
+  private func discoveryControls(safeTop: CGFloat) -> some View {
     let layout = typeSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
       : AnyLayout(HStackLayout(spacing: 4))
@@ -135,6 +136,7 @@ struct DiscoverView: View {
       .accessibilityLabel(section.rawValue)
       .accessibilityHint("切换推荐、最新插画或最新漫画")
       .accessibilityIdentifier("discover.section")
+      .modifier(DiscoverControlFade(safeTop: safeTop))
       if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
       HStack(spacing: 0) {
         exploreMenu
@@ -150,6 +152,7 @@ struct DiscoverView: View {
         }
       }
       .font(.body)
+      .modifier(DiscoverControlFade(safeTop: safeTop))
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -195,6 +198,34 @@ struct DiscoverView: View {
     .menuIndicator(.hidden)
     .accessibilityIdentifier("discover.explore")
     .accessibilityHint("作品排行榜、热门与特辑、关注动态和 Shaft 发现")
+  }
+}
+
+// A partial scroll can stop with the controls right behind the system clock.
+// Fade just the controls, never the pictures or the scroll view. Observe each
+// group separately so the second line at accessibility sizes stays usable.
+private struct DiscoverControlFade: ViewModifier {
+  let safeTop: CGFloat
+  @State private var obscured = false
+
+  func body(content: Content) -> some View {
+    if safeTop > 0 {
+      let inset = safeTop
+      content
+        .visualEffect { effect, geometry in
+          let y = geometry.frame(in: .scrollView).minY
+          // At rest: safe area + 12 pt of feed padding. Fully gone before
+          // the middle of even a 44 pt control can enter the status region.
+          return effect.opacity(Double(min(1, max(0, (y - inset + 8) / 20))))
+        }
+        .onGeometryChange(for: Bool.self) { geometry in
+          geometry.frame(in: .scrollView).minY <= inset - 8
+        } action: { obscured = $0 }
+        .allowsHitTesting(!obscured)
+        .accessibilityHidden(obscured)
+    } else {
+      content
+    }
   }
 }
 

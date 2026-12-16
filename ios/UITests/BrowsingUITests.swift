@@ -226,7 +226,10 @@ final class BrowsingUITests: XCTestCase {
       if postcardBand(in: app.screenshot(), y: sample, screenWidth: width) { break }
       try await Task.sleep(for: .milliseconds(500))
     }
-    XCTAssertTrue(postcardBand(in: app.screenshot(), y: sample, screenWidth: width))
+    let baseline = app.screenshot()
+    XCTAssertTrue(postcardBand(in: baseline, y: sample, screenWidth: width))
+    let firstY = first.frame.minY
+    XCTAssertGreaterThan(controlTint(in: baseline, through: firstY - 4, screenWidth: width), 4)
     capture("21a-top-controls", app)
 
     func drag(_ points: CGFloat) {
@@ -235,9 +238,25 @@ final class BrowsingUITests: XCTestCase {
       origin.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.30)
     }
 
-    // A short, controlled scroll moves the first image across both the
-    // status area and the former title strip without paging it offscreen.
-    drag(-222)
+    // Stop where the old icons would overlap the clock and battery. A
+    // hidden tap target is also a failure, not just a visible pink glyph.
+    let statusMidY = max(8, (top.minY - 12) / 2)
+    drag(statusMidY - top.midY - 10)
+    try await Task.sleep(for: .milliseconds(550))
+    let pausedY = first.frame.minY
+    let travel = firstY - pausedY
+    let paused = app.screenshot()
+    let partial = XCTAttachment(screenshot: paused)
+    partial.name = "21d-status-bar-stop"
+    partial.lifetime = .keepAlways
+    add(partial)
+    XCTAssertEqual(top.midY - travel, statusMidY, accuracy: 16)
+    XCTAssertTrue(controls.allSatisfy { !$0.exists || !$0.isHittable })
+    XCTAssertEqual(controlTint(in: paused, through: pausedY - 4, screenWidth: width), 0)
+
+    // Continue to the same 212 pt offset, accounting for touch slop on the
+    // second drag. Artwork should now fill both the old strip and status area.
+    drag(-222 + travel)
     try await Task.sleep(for: .milliseconds(650))
     let scrolled = app.screenshot()
     let proof = XCTAttachment(screenshot: scrolled)
@@ -273,6 +292,33 @@ final class BrowsingUITests: XCTestCase {
     recommendations.tap()
     XCTAssertTrue(app.buttons["discover.pureBrowsing"].waitForExistence(timeout: 8))
     XCTAssertTrue(controls.allSatisfy { $0.isHittable })
+  }
+
+  // The iPhone fixture has a neutral background and rose controls. Calibrate
+  // on the visible controls first; a crop or decode error is not a zero count.
+  @MainActor
+  private func controlTint(in shot: XCUIScreenshot, through y: CGFloat, screenWidth: CGFloat) -> Int {
+    guard let image = shot.image.cgImage, screenWidth > 0, y > 0 else { return -1 }
+    let height = y * CGFloat(image.width) / screenWidth
+    let region = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: height)
+    guard let crop = image.cropping(to: region) else { return -1 }
+    let width = 201
+    let rows = max(1, Int(y / 2))
+    let format = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    var pixels = [UInt8](repeating: 0, count: width * rows * 4)
+    let rendered = pixels.withUnsafeMutableBytes { data -> Bool in
+      guard let canvas = CGContext(data: data.baseAddress, width: width, height: rows,
+                                   bitsPerComponent: 8, bytesPerRow: width * 4,
+                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format)
+      else { return false }
+      canvas.draw(crop, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(rows)))
+      return true
+    }
+    guard rendered else { return -1 }
+    return stride(from: 0, to: pixels.count, by: 4).filter { i in
+      let red = Int(pixels[i]), green = Int(pixels[i + 1]), blue = Int(pixels[i + 2])
+      return red > 100 && red - green > 48 && blue - green > 14 && red > blue
+    }.count
   }
 
   // Only sample the left image, away from the inter-column gap. A toolbar,
