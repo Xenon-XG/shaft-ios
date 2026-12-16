@@ -14,7 +14,8 @@ public actor GalleryMotionFixture {
   public static let lifecycleScenario: String? = ["off", "lock", "inflight", "account", "tab", "quiettab", "latetab"].first {
     ProcessInfo.processInfo.arguments.contains("--gallery-lifecycle-\($0)")
   }
-  public static let enabled = normal || reduceMotion || bookmark || lifecycleScenario != nil
+  public static let rated = ProcessInfo.processInfo.arguments.contains("--gallery-rated")
+  public static let enabled = normal || reduceMotion || bookmark || rated || lifecycleScenario != nil
   private static let history = bookmark && ProcessInfo.processInfo.arguments.contains("--related-history")
   private var saved = Set<Int>()
   private static let lock = NSLock()
@@ -110,6 +111,35 @@ public actor GalleryMotionFixture {
       let bytes = await Self.postcard(Int(id))
       Self.note("bytes", id: id)
       return (bytes, http)
+    }
+    if Self.rated {
+      guard url.host == "app-api.pixiv.net",
+            request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-only"
+      else { throw PixivError.authenticationRequired }
+      let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+      let ids: [Int]
+      switch url.path {
+      case "/v1/illust/recommended": ids = [16, 17]
+      case "/v1/search/illust": ids = [17, 18, 26, 27]
+      case "/v1/illust/ranking":
+        guard query.first(where: { $0.name == "mode" })?.value == "day_r18"
+        else { throw PixivError.invalidURL }
+        ids = [18, 26]
+      case "/v1/illust/detail":
+        guard let raw = query.first(where: { $0.name == "illust_id" })?.value,
+              let id = Int(raw), [17, 18, 26].contains(id) else { throw PixivError.invalidURL }
+        ids = [id]
+      default: throw PixivError.invalidURL
+      }
+      let works = zip(ids, Self.works(ids, namespace: namespace, favorites: [])).map { pair in
+        var work = pair.1
+        work["x_restrict"] = [18, 26].contains(pair.0) ? 1 : pair.0 == 27 ? 2 : 0
+        return work
+      }
+      if url.path == "/v1/illust/detail", let work = works.first {
+        return (try JSONSerialization.data(withJSONObject: ["illust": work]), http)
+      }
+      return (try JSONSerialization.data(withJSONObject: ["illusts": works]), http)
     }
     let ids: [Int]
     let paged = url.query == "page=2"

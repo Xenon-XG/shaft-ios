@@ -85,8 +85,8 @@ final class SessionStore: NSObject, ASWebAuthenticationPresentationContextProvid
     #if DEBUG && targetEnvironment(simulator)
     if GalleryMotionFixture.enabled {
       // No reads or writes to the simulator's saved profiles or accounts.
-      // Only the dedicated heart test uses a synthetic, in-memory identity.
-      if (GalleryMotionFixture.bookmark || GalleryMotionFixture.lifecycleScenario == "account"),
+      // Signed-in fixture scenarios use a synthetic, in-memory identity.
+      if (GalleryMotionFixture.bookmark || GalleryMotionFixture.rated || GalleryMotionFixture.lifecycleScenario == "account"),
         let fixture = try? JSONDecoder().decode(PixivTokens.User.self, from:
           Data(#"{"id":700000000047,"name":"测试访客"}"#.utf8))
       {

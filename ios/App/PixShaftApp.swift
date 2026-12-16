@@ -303,7 +303,7 @@ private struct EligibleArtworkDetail: View {
               }
               .buttonStyle(.borderless)
             }
-            Text(work.title).font(.headline)
+            Text(work.title).font(.headline).accessibilityIdentifier("eligible.detail.title")
             Text(work.creator).foregroundStyle(.secondary)
             if work.pages.count < work.pageCount {
               Text("Pixiv 未返回所有图片；可在官方页面查看账号有权访问的内容。").font(.footnote)

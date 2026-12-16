@@ -979,6 +979,68 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testEligibleSearchRatingAndRankingWaterfallOpenNativeDetail() {
+    let app = launch(["--gallery-rated", "-showRestrictedRanking.v1", "NO"])
+    let rank = app.tabBars.buttons["R-18"]
+    XCTAssertFalse(rank.exists)
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["library.settings"].tap()
+    let setting = app.switches["settings.restrictedRanking"]
+    if !setting.isHittable { app.swipeUp() }
+    XCTAssertTrue(setting.waitForExistence(timeout: 8))
+    setting.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
+    XCTAssertTrue(rank.waitForExistence(timeout: 8))
+    rank.tap()
+    let first = app.buttons["eligible.artwork.18"]
+    let second = app.buttons["eligible.artwork.26"]
+    XCTAssertTrue(first.waitForExistence(timeout: 12))
+    XCTAssertTrue(second.waitForExistence(timeout: 10))
+    XCTAssertNotEqual(first.frame.minX.rounded(), second.frame.minX.rounded(), "Ranking should have waterfall columns")
+    capture("rated-waterfall-fixture", app)
+    first.tap()
+    XCTAssertTrue(app.staticTexts["eligible.detail.title"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.links["在 Pixiv 打开"].exists || app.buttons["在 Pixiv 打开"].exists)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+
+    app.tabBars.buttons["搜索"].tap()
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    field.tap()
+    field.typeText("scenery\n")
+    XCTAssertTrue(app.buttons["artwork-17"].waitForExistence(timeout: 10))
+    XCTAssertFalse(first.exists)
+
+    func apply(_ mode: String) {
+      app.buttons["search.filters"].tap()
+      let rating = app.descendants(matching: .any).matching(identifier: "search.filters.rating").firstMatch
+      for _ in 0..<7 where !rating.isHittable { app.swipeUp() }
+      XCTAssertTrue(rating.isHittable)
+      rating.tap()
+      let option = app.buttons[mode]
+      XCTAssertTrue(option.waitForExistence(timeout: 8))
+      option.tap()
+      app.buttons["search.filters.apply"].tap()
+    }
+    apply("包含 R-18")
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["eligible.artwork.17"].exists)
+    XCTAssertFalse(app.buttons["eligible.artwork.27"].exists)
+    apply("仅 R-18")
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["eligible.artwork.17"].exists)
+    XCTAssertFalse(app.buttons["eligible.artwork.27"].exists)
+
+    app.tabBars.buttons["我的"].tap()
+    if !setting.exists { app.buttons["library.settings"].tap() }
+    if !setting.isHittable { app.swipeUp() }
+    setting.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
+    XCTAssertFalse(rank.exists)
+    app.tabBars.buttons["搜索"].tap()
+    XCTAssertTrue(app.buttons["artwork-17"].waitForExistence(timeout: 10))
+    XCTAssertFalse(first.exists)
+  }
+
+  @MainActor
   func testSettingsExposeMigrationAndOptInRankingTab() {
     let app = launch()
     let tab = app.tabBars.buttons["R-18"]
