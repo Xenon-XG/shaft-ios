@@ -852,6 +852,7 @@ func rankingDay(_ date: Date) -> String {
 
 struct SearchView: View {
   @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
   @Environment(SearchLibrary.self) private var history
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var text = ""
@@ -871,10 +872,14 @@ struct SearchView: View {
     Group {
       if keyword.isEmpty {
         searchLanding
+      } else if preferences.showsRestrictedRanking, session.user != nil,
+                let rating = options.rating, rating != .safeOnly {
+        EligibleArtworkFeed(
+          source: .search(keyword, options), emptyMessage: "没有匹配且可显示的作品。"
+        ) { searchResultHeader }
       } else {
-        ArtworkFeedView(feed: .search(keyword, options: options), emptyMessage: "没有匹配的作品。") {
-          searchDestinations
-          SearchQuickFilters(options: $options, keyword: keyword)
+        ArtworkFeedView(feed: .search(keyword, options: safeOptions), emptyMessage: "没有匹配的作品。") {
+          searchResultHeader
         }
       }
     }
@@ -907,6 +912,19 @@ struct SearchView: View {
     } message: {
       Text("请粘贴一条 Pixiv 作品、画师或小说链接。")
     }
+  }
+
+  private var searchResultHeader: some View {
+    VStack(spacing: 8) {
+      searchDestinations
+      SearchQuickFilters(options: $options, keyword: keyword)
+    }
+  }
+
+  private var safeOptions: SearchOptions {
+    var safe = options
+    safe.rating = nil
+    return safe
   }
 
   private var searchLanding: some View {

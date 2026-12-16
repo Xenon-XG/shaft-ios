@@ -166,41 +166,15 @@ struct PixShaftApp: App {
 
 private struct RestrictedRankingView: View {
   @Environment(SessionStore.self) private var session
-  @Environment(AppPreferences.self) private var preferences
   @State private var ranking = RestrictedRanking.daily
 
   var body: some View {
     Group {
-      if let user = session.user {
-        PagedFeedView(
-          feed: ranking, emptyMessage: "没有可显示的作品。内容范围由 Pixiv 账号设定。",
-          contentRevision: preferences.filterRevision,
-          header: { rankings },
-          loadPage: { mode, cursor, access in
-            let feed = try await session.client.restrictedRanking(mode, cursor: cursor, access: access)
-            return feed.filtering { preferences.filter.allows($0) }
-          }
-        ) { items in
-          ForEach(items) { artwork in
-            Link(destination: artwork.pixivURL) {
-              HStack(spacing: 12) {
-                RestrictedRankingThumbnail(url: artwork.thumbnail)
-                  .frame(width: 60, height: 60)
-                  .clipShape(.rect(cornerRadius: 8))
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(artwork.title).font(.headline).lineLimit(2)
-                  Text(artwork.creator).font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.up.right").font(.caption).accessibilityHidden(true)
-              }
-              .padding(10)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .background(ShaftTheme.surface, in: .rect(cornerRadius: 12))
-            }
-          }
-        }
-        .id(user.id)
+      if session.user != nil {
+        EligibleArtworkFeed(
+          source: .ranking(ranking),
+          emptyMessage: "没有可显示的作品。内容范围由 Pixiv 账号设定。"
+        ) { rankings }
       } else {
         ContentUnavailableView {
           Label("请先登录 Pixiv", systemImage: "18.circle")
@@ -227,28 +201,174 @@ private struct RestrictedRankingView: View {
   }
 }
 
-private struct RestrictedRankingThumbnail: View {
+enum EligibleArtworkSource: Hashable {
+  case ranking(RestrictedRanking)
+  case search(String, SearchOptions)
+}
+
+struct EligibleArtworkFeed<Header: View>: View {
   @Environment(SessionStore.self) private var session
-  let url: URL?
-  @State private var image: UIImage?
+  @Environment(AppPreferences.self) private var preferences
+  let source: EligibleArtworkSource
+  let emptyMessage: String
+  @ViewBuilder var header: () -> Header
 
   var body: some View {
-    ZStack {
-      ShaftTheme.placeholder
-      if let image {
-        Image(uiImage: image).resizable().scaledToFill()
+    if preferences.showsRestrictedRanking, let owner = session.user?.id {
+      let revision = session.revision
+      let filter: ContentFilter = {
+        var filter = preferences.filter
+        if case .search(_, let options) = source, let visibility = options.aiVisibility {
+          filter.aiVisibility = visibility
+        }
+        return filter
+      }()
+      PagedFeedView(
+        feed: source, emptyMessage: emptyMessage, contentRevision: preferences.filterRevision,
+        header: header,
+        loadPage: { source, cursor, access in
+          guard preferences.showsRestrictedRanking, session.revision == revision,
+                let access, !access.token.isEmpty else { throw PixivError.authenticationRequired }
+          let batch: ArtworkBatch
+          switch source {
+          case .ranking(let mode):
+            batch = try await session.client.restrictedRanking(mode, cursor: cursor, access: access)
+          case .search(let keyword, let options):
+            batch = try await session.client.feed(.search(keyword, options: options), cursor: cursor, access: access)
+          }
+          guard preferences.showsRestrictedRanking, session.revision == revision else { throw CancellationError() }
+          return batch.filtering { filter.allows($0) }
+        }
+      ) { items in
+        ArtworkGrid(artworks: items, restrictedCard: { item, ratio in
+          AnyView(
+            NavigationLink {
+              EligibleArtworkDetail(id: item.id, owner: owner, revision: revision)
+            } label: {
+              VStack(alignment: .leading, spacing: 4) {
+                EligibleArtworkImage(url: item.uncroppedThumbnail ?? item.thumbnail,
+                                     ratio: ratio, owner: owner, revision: revision)
+                Text(item.title).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(item.creator).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.bottom, 8)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("eligible.artwork.\(item.id)")
+          )
+        })
+      }
+      .id(revision)
+    }
+  }
+}
+
+private struct EligibleArtworkDetail: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
+  let id: Int64
+  let owner: Int64
+  let revision: UUID
+  @State private var work: Artwork?
+  @State private var failure: String?
+  @State private var retry = 0
+  @State private var pageIndex = 0
+
+  private var allowed: Bool {
+    preferences.showsRestrictedRanking && session.user?.id == owner && session.revision == revision
+  }
+
+  var body: some View {
+    Group {
+      if !allowed {
+        ContentUnavailableView("无法显示作品", systemImage: "lock")
+      } else if let work {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 12) {
+            if work.pages.indices.contains(pageIndex) {
+              let page = work.pages[pageIndex]
+              EligibleArtworkImage(url: page.image, ratio: GalleryLayout.imageRatio(width: page.width, height: page.height),
+                                   owner: owner, revision: revision, fitsImage: true)
+            }
+            if work.pages.count > 1 {
+              HStack {
+                Button("上一页", systemImage: "chevron.left") { pageIndex -= 1 }.disabled(pageIndex == 0)
+                Spacer()
+                Text("\(pageIndex + 1) / \(work.pages.count)").monospacedDigit()
+                Spacer()
+                Button("下一页", systemImage: "chevron.right") { pageIndex += 1 }
+                  .disabled(pageIndex + 1 == work.pages.count)
+              }
+              .buttonStyle(.borderless)
+            }
+            Text(work.title).font(.headline)
+            Text(work.creator).foregroundStyle(.secondary)
+            if work.pages.count < work.pageCount {
+              Text("Pixiv 未返回所有图片；可在官方页面查看账号有权访问的内容。").font(.footnote)
+            }
+            Link("在 Pixiv 打开", destination: work.pixivURL)
+          }
+          .padding(16).frame(maxWidth: 720)
+        }
+      } else if let failure {
+        ShaftStatus(title: "无法加载作品", icon: "photo.badge.exclamationmark", message: failure) { retry += 1 }
       } else {
-        Image(systemName: "photo").foregroundStyle(.secondary)
+        ProgressView("加载作品…")
       }
     }
-    .clipped()
-    .accessibilityHidden(true)
-    .task(id: url) {
-      image = nil
-      guard let url, let bytes = try? await session.client.image(at: url, route: .official),
-        !Task.isCancelled else { return }
-      image = UIImage(data: bytes)
+    .navigationTitle("作品")
+    .navigationBarTitleDisplayMode(.inline)
+    .task(id: retry) {
+      guard allowed else { return }
+      failure = nil
+      do {
+        let item = try await session.request { access in
+          try await session.client.eligibleArtwork(id: id, access: access)
+        }
+        guard allowed, !Task.isCancelled else { return }
+        work = item
+      } catch {
+        if allowed, !Task.isCancelled { failure = error.localizedDescription }
+      }
     }
+    .onChange(of: allowed) { _, visible in if !visible { work = nil } }
+  }
+}
+
+private struct EligibleArtworkImage: View {
+  @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
+  let url: URL?
+  let ratio: Double
+  let owner: Int64
+  let revision: UUID
+  var fitsImage = false
+  @State private var image: UIImage?
+
+  private var allowed: Bool {
+    preferences.showsRestrictedRanking && session.user?.id == owner && session.revision == revision
+  }
+
+  var body: some View {
+    ShaftTheme.placeholder
+      .aspectRatio(ratio, contentMode: .fit)
+      .overlay {
+        if allowed, let image {
+          Image(uiImage: image).resizable().aspectRatio(contentMode: fitsImage ? .fit : .fill)
+        } else {
+          Image(systemName: "photo").foregroundStyle(.secondary)
+        }
+      }
+      .clipShape(.rect(cornerRadius: 8))
+      .accessibilityHidden(true)
+      .task(id: allowed ? url : nil) {
+        image = nil
+        guard allowed, let url, let bytes = try? await session.client.image(at: url, route: .official),
+              allowed, !Task.isCancelled else { return }
+        image = UIImage(data: bytes)
+      }
   }
 }
 

@@ -53,6 +53,10 @@ public struct SearchOptions: Hashable, Codable, Sendable {
     100, 300, 500, 1_000, 2_000, 5_000, 7_500, 10_000, 20_000, 30_000, 50_000, 100_000,
   ]
 
+  public enum Rating: String, CaseIterable, Codable, Sendable {
+    case safeOnly, includeR18, r18Only
+  }
+
   public enum Sort: String, CaseIterable, Codable, Sendable {
     case newest = "date_desc"
     case oldest = "date_asc"
@@ -130,6 +134,8 @@ public struct SearchOptions: Hashable, Codable, Sendable {
     }
   }
 
+  // Optional for decoding existing saved searches; nil is the all-ages default.
+  public var rating: Rating?
   public var sort: Sort = .newest
   public var match: Match = .partialTag
   public var startDate: String?

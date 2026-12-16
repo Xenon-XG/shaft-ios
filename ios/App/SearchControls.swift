@@ -145,6 +145,7 @@ private struct SearchFiltersSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(SessionStore.self) private var session
+  @Environment(AppPreferences.self) private var preferences
   @Binding private var options: SearchOptions
   let keyword: String
   let novel: Bool
@@ -239,6 +240,19 @@ private struct SearchFiltersSheet: View {
           }
         }
         Section("内容") {
+          if !novel, preferences.showsRestrictedRanking, session.user != nil {
+            Picker("年龄分级", selection: Binding(
+              get: { draft.rating ?? .safeOnly },
+              set: { draft.rating = $0 == .safeOnly ? nil : $0 }
+            )) {
+              Text("仅全年龄").tag(SearchOptions.Rating.safeOnly)
+              Text("包含 R-18").tag(SearchOptions.Rating.includeR18)
+              Text("仅 R-18").tag(SearchOptions.Rating.r18Only)
+            }
+            .accessibilityIdentifier("search.filters.rating")
+            Text("仅显示 Pixiv 允许当前账号查看的作品。")
+              .font(.footnote).foregroundStyle(.secondary)
+          }
           Picker("AI 作品", selection: $draft.aiVisibility) {
             Text("跟随设置").tag(nil as ContentFilter.AIVisibility?)
             Text("不限").tag(Optional(ContentFilter.AIVisibility.all))

@@ -53,6 +53,45 @@ import Testing
   }
 }
 
+@Test func ratedSearchKeepsDefaultAndRequiresAccountForExplicitModes() async throws {
+  let client = fixtureClient()
+  let safe = try await client.feed(.search("scenery"), access: testAccess)
+  #expect(safe.artworks.map(\.id) == [17])
+  var options = SearchOptions()
+  options.rating = .includeR18
+  let mixed = try await client.feed(.search("scenery", options: options), access: testAccess)
+  #expect(mixed.artworks.map(\.id) == [17, 18])
+  options.rating = .r18Only
+  let rated = try await client.feed(.search("scenery", options: options), access: testAccess)
+  #expect(rated.artworks.map(\.id) == [18])
+  let next = try #require(rated.next)
+  let paged = try await client.feed(.search("scenery", options: options), cursor: next, access: testAccess)
+  #expect(paged.artworks.map(\.id) == [28])
+  let restrictedFeed = ArtworkFeed.search("scenery", options: options)
+  await #expect(throws: PixivError.authenticationRequired) {
+    try await client.feed(restrictedFeed)
+  }
+  await #expect(throws: PixivError.authenticationRequired) {
+    try await client.feed(restrictedFeed, cursor: next)
+  }
+}
+
+@Test func eligibleDetailsAreAuthenticatedAndDoNotRelaxNormalWorkDetails() async throws {
+  let client = fixtureClient()
+  let detail = try await client.eligibleArtwork(id: 18, access: testAccess)
+  #expect(detail.title == "Mountain fixture")
+  #expect(detail.pages.first?.image.lastPathComponent == "scenery.jpg")
+  await #expect(throws: PixivError.authenticationRequired) {
+    try await client.eligibleArtwork(id: 18, access: nil)
+  }
+  await #expect(throws: PixivError.unavailable) {
+    try await client.artwork(id: 18, access: testAccess)
+  }
+  await #expect(throws: PixivError.unavailable) {
+    try await client.eligibleArtwork(id: 20, access: testAccess)
+  }
+}
+
 @Test func guestSearchEscapesItsPathAndQueryAndKeepsTheNextPage() async throws {
   let batch = try await fixtureClient().feed(.search("猫/犬 + &"))
   #expect(batch.artworks.map(\.id) == [921])
@@ -256,6 +295,24 @@ private enum FixtureTransport {
            "image_urls":{"medium":"https://example.org/invalid.jpg"}}],
          "next_url":"https://example.org/v1/walkthrough/illusts?offset=30"}
         """)
+    case ("app-api.pixiv.net", "/v1/search/illust") where signed && query("word") == "scenery":
+      if query("offset") == "30" {
+        return success(#"{"illusts":[{"id":28,"title":"Lake fixture","x_restrict":1,"image_urls":{"medium":"https://i.pximg.net/lake.jpg"}}],"next_url":null}"#)
+      }
+      return success(
+        """
+        {"illusts":[\(artwork),
+         {"id":18,"title":"Mountain fixture","x_restrict":1,"image_urls":{"medium":"https://i.pximg.net/scenery.jpg"}},
+         {"id":19,"title":"Missing rating","image_urls":{"medium":"https://i.pximg.net/no-rating.jpg"}},
+         {"id":20,"title":"Other rating","x_restrict":2,"image_urls":{"medium":"https://i.pximg.net/other-rating.jpg"}},
+         {"id":21,"title":"Not visible","x_restrict":1,"visible":false,"image_urls":{"medium":"https://i.pximg.net/hidden.jpg"}},
+         {"id":22,"title":"Not approved image URL","x_restrict":1,"image_urls":{"medium":"https://example.org/image.jpg"}}],
+         "next_url":"https://app-api.pixiv.net/v1/search/illust?word=scenery&offset=30"}
+        """)
+    case ("app-api.pixiv.net", "/v1/illust/detail") where signed && query("illust_id") == "18":
+      return success(#"{"illust":{"id":18,"title":"Mountain fixture","x_restrict":1,"image_urls":{"medium":"https://i.pximg.net/scenery.jpg"}}}"#)
+    case ("app-api.pixiv.net", "/v1/illust/detail") where signed && query("illust_id") == "20":
+      return success(#"{"illust":{"id":20,"title":"Other rating","x_restrict":2,"image_urls":{"medium":"https://i.pximg.net/other-rating.jpg"}}}"#)
     case ("app-api.pixiv.net", "/v1/illust/ranking") where signed && query("mode") == "day_r18":
       if query("offset") == "30" {
         return success(#"{"illusts":[],"next_url":null}"#)

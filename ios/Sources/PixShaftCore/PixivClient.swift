@@ -74,6 +74,12 @@ public struct PixivClient: Sendable {
     cursor: PageCursor? = nil,
     access: PixivAccess? = nil
   ) async throws -> ArtworkBatch {
+    let rating: SearchOptions.Rating
+    if case .search(_, _, let options) = feed { rating = options.rating ?? .safeOnly }
+    else { rating = .safeOnly }
+    if rating != .safeOnly {
+      guard let access, !access.token.isEmpty else { throw PixivError.authenticationRequired }
+    }
     if access == nil {
       switch feed {
       case .ranking(let mode, let category, let date):
@@ -91,8 +97,14 @@ public struct PixivClient: Sendable {
     let (path, parameters) = appFeed(feed, signedIn: access != nil)
     let url = try appPageURL(path: path, parameters: parameters, cursor: cursor)
     let result: AppFeedResponse = try await decode(fetch(request(url, access: access)))
-    let batch = ArtworkBatch(
-      items: result.illusts.compactMap(\.artwork), next: nextAppPage(result.nextURL, after: url))
+    let items = result.illusts.compactMap { work -> Artwork? in
+      switch rating {
+      case .safeOnly: return work.artwork
+      case .includeR18: return work.artwork ?? work.restrictedRankingArtwork
+      case .r18Only: return work.restrictedRankingArtwork
+      }
+    }
+    let batch = ArtworkBatch(items: items, next: nextAppPage(result.nextURL, after: url))
     if case .search(_, _, let options) = feed, options.hideBookmarked {
       return batch.filtering { !$0.isBookmarked }
     }
@@ -150,6 +162,20 @@ public struct PixivClient: Sendable {
     let detail: WebDetail = try await webBody(path, parameters: [("lang", "zh")])
     guard let artwork = detail.artwork(id: id) else { throw PixivError.unavailable }
     return artwork
+  }
+
+  /// Fetch only a work classified by its current authenticated provider response.
+  /// Restricted viewing never falls back to a guest/Web metadata endpoint.
+  public func eligibleArtwork(id: Int64, access: PixivAccess?) async throws -> Artwork {
+    guard id > 0 else { throw PixivError.invalidURL }
+    guard let access, !access.token.isEmpty else { throw PixivError.authenticationRequired }
+    let url = Self.url(Self.appHost, path: "/v1/illust/detail",
+                       parameters: [("illust_id", String(id)), ("filter", "for_ios")])
+    let result: AppDetailResponse = try await decode(fetch(request(url, access: access)))
+    guard result.illust.id == id,
+          let item = result.illust.artwork ?? result.illust.restrictedRankingArtwork
+    else { throw PixivError.unavailable }
+    return item
   }
 
   public func pages(for artwork: Artwork) async throws -> [ArtworkPage] {
