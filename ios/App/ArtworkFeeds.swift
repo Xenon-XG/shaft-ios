@@ -911,7 +911,7 @@ struct SearchView: View {
       } else if preferences.showsRestrictedRanking, session.user != nil,
                 let rating = options.rating, rating != .safeOnly {
         EligibleArtworkFeed(
-          source: .search(keyword, options), emptyMessage: "没有匹配且可显示的作品。"
+          source: .search(keyword, options), emptyMessage: "Pixiv 未返回当前账号可显示且符合筛选的作品。"
         ) { searchResultHeader }
       } else {
         ArtworkFeedView(feed: .search(keyword, options: safeOptions), emptyMessage: "没有匹配的作品。") {
@@ -1278,6 +1278,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   let emptyMessage: String
   var contentRevision: Int = 0
   var usesAccount = true
+  var partialEmptyMessage: String?
   var fallbackURL: URL?
   var immersive = false
   var snapshot: FeedModel<Source, Item>.SnapshotReader? = nil
@@ -1290,7 +1291,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
 
   init(
     feed: Source, emptyMessage: String, contentRevision: Int = 0, usesAccount: Bool = true,
-    fallbackURL: URL? = nil, immersive: Bool = false,
+    partialEmptyMessage: String? = nil, fallbackURL: URL? = nil, immersive: Bool = false,
     snapshot: FeedModel<Source, Item>.SnapshotReader? = nil,
     retainedModel: FeedModel<Source, Item>? = nil,
     @ViewBuilder header: @escaping () -> Header = { EmptyView() },
@@ -1300,6 +1301,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     self.emptyMessage = emptyMessage
     self.contentRevision = contentRevision
     self.usesAccount = usesAccount
+    self.partialEmptyMessage = partialEmptyMessage
     self.fallbackURL = fallbackURL
     self.immersive = immersive
     self.snapshot = snapshot
@@ -1336,7 +1338,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
         LazyVStack(spacing: 12) {
           header()
           if !isCurrent || model.items.isEmpty {
-            if !isCurrent || model.isLoading {
+            if !isCurrent || model.isLoading || model.isLoadingMore {
               if retainedModel != nil, !immersive, interaction?.feedback == .refreshing {
                 Color.clear.frame(height: 300).accessibilityHidden(true)
               } else {
@@ -1355,7 +1357,9 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
                 }
               }
             } else {
-              ShaftStatus(title: emptyMessage, icon: "photo.on.rectangle")
+              ShaftStatus(
+                title: model.cursor != nil ? partialEmptyMessage ?? emptyMessage : emptyMessage,
+                icon: "photo.on.rectangle")
                 .frame(minHeight: 300)
             }
           } else {

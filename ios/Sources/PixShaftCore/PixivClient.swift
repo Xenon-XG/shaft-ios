@@ -111,6 +111,35 @@ public struct PixivClient: Sendable {
     return batch
   }
 
+  /// Provider search pages can contain no works in the chosen client-side rating
+  /// or local filters even when a later page has matches. Look ahead a bounded
+  /// number of authenticated pages and leave a real continuation if needed.
+  public func eligibleSearch(
+    _ keyword: String, options: SearchOptions, cursor: PageCursor? = nil,
+    access: PixivAccess?, filter: ContentFilter,
+    mayContinue: @MainActor @Sendable () -> Bool = { true }
+  ) async throws -> ArtworkBatch {
+    guard let access, !access.token.isEmpty else { throw PixivError.authenticationRequired }
+    guard let rating = options.rating, rating != .safeOnly else { throw PixivError.invalidURL }
+    let source = ArtworkFeed.search(keyword, options: options)
+    var next = cursor
+    var seen = Set<PageCursor>()
+    if let cursor { seen.insert(cursor) }
+    for _ in 0..<4 {
+      try Task.checkCancellation()
+      guard await mayContinue() else { throw CancellationError() }
+      let page = try await feed(source, cursor: next, access: access)
+      try Task.checkCancellation()
+      guard await mayContinue() else { throw CancellationError() }
+      let matches = page.items.filter { filter.allows($0) }
+      next = page.next.flatMap { seen.insert($0).inserted ? $0 : nil }
+      if !matches.isEmpty || next == nil {
+        return ArtworkBatch(items: matches, next: next)
+      }
+    }
+    return ArtworkBatch(items: [], next: next)
+  }
+
   /// Dedicated, authenticated ranking. Normal feeds and guest Web fallbacks stay unchanged.
   public func restrictedRanking(
     _ mode: RestrictedRanking, cursor: PageCursor? = nil, access: PixivAccess?

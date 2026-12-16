@@ -76,6 +76,38 @@ import Testing
   }
 }
 
+@Test func eligibleSearchWalksPastFilteredPagesButKeepsAContinuationAtItsBudget() async throws {
+  let client = fixtureClient()
+  var options = SearchOptions()
+  options.rating = .r18Only
+  var filter = ContentFilter()
+  filter.blockTag("hidden scenic tag")
+  let found = try await client.eligibleSearch(
+    "paged scenery", options: options, access: testAccess, filter: filter)
+  #expect(found.artworks.map(\.id) == [28])
+  #expect(found.next == nil)
+
+  let limited = try await client.eligibleSearch(
+    "empty horizon", options: options, access: testAccess, filter: filter)
+  #expect(limited.artworks.isEmpty)
+  let continuation = try #require(limited.next)
+  guard case .app(let url) = continuation else { throw PixivError.invalidURL }
+  let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+  #expect(components.queryItems?.first(where: { $0.name == "offset" })?.value == "120")
+  let end = try await client.eligibleSearch(
+    "empty horizon", options: options, cursor: continuation, access: testAccess, filter: filter)
+  #expect(end.artworks.isEmpty)
+  #expect(end.next == nil)
+  let chosen = options, localFilter = filter
+  await #expect(throws: PixivError.authenticationRequired) {
+    try await client.eligibleSearch("paged scenery", options: chosen, access: nil, filter: localFilter)
+  }
+  await #expect(throws: CancellationError.self) {
+    try await client.eligibleSearch(
+      "paged scenery", options: chosen, access: testAccess, filter: localFilter, mayContinue: { false })
+  }
+}
+
 @Test func eligibleDetailsAreAuthenticatedAndDoNotRelaxNormalWorkDetails() async throws {
   let client = fixtureClient()
   let detail = try await client.eligibleArtwork(id: 18, access: testAccess)
@@ -294,6 +326,29 @@ private enum FixtureTransport {
           {"id":19,"title":"Invalid image","x_restrict":0,
            "image_urls":{"medium":"https://example.org/invalid.jpg"}}],
          "next_url":"https://example.org/v1/walkthrough/illusts?offset=30"}
+        """)
+    case ("app-api.pixiv.net", "/v1/search/illust") where signed && query("word") == "paged scenery":
+      switch query("offset") {
+      case "30":
+        return success(
+          """
+          {"illusts":[{"id":29,"title":"Muted lake fixture","x_restrict":1,"image_urls":{"medium":"https://i.pximg.net/lake.jpg"},"tags":[{"name":"hidden scenic tag"}]}],
+           "next_url":"https://app-api.pixiv.net/v1/search/illust?word=paged%20scenery&offset=60"}
+          """)
+      case "60":
+        return success(#"{"illusts":[{"id":28,"title":"Lake fixture","x_restrict":1,"image_urls":{"medium":"https://i.pximg.net/lake.jpg"}}],"next_url":null}"#)
+      default:
+        return success(
+          """
+          {"illusts":[\(artwork)],"next_url":"https://app-api.pixiv.net/v1/search/illust?word=paged%20scenery&offset=30"}
+          """)
+      }
+    case ("app-api.pixiv.net", "/v1/search/illust") where signed && query("word") == "empty horizon":
+      let offset = query("offset").flatMap(Int.init) ?? 0
+      if offset == 120 { return success(#"{"illusts":[],"next_url":null}"#) }
+      return success(
+        """
+        {"illusts":[\(artwork)],"next_url":"https://app-api.pixiv.net/v1/search/illust?word=empty%20horizon&offset=\(offset + 30)"}
         """)
     case ("app-api.pixiv.net", "/v1/search/illust") where signed && query("word") == "scenery":
       if query("offset") == "30" {

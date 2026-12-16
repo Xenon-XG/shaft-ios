@@ -1193,6 +1193,25 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertFalse(app.buttons["eligible.artwork.17"].exists)
     XCTAssertFalse(app.buttons["eligible.artwork.27"].exists)
 
+    // Page one is all-age or another classification; no footer gesture is made.
+    app.buttons["search.editQuery"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    app.buttons["search.clearDraft"].tap()
+    field.tap()
+    field.typeText("late scenery\n")
+    XCTAssertEqual(app.staticTexts["search.committedQuery"].label, "late scenery")
+    XCTAssertTrue(first.waitForExistence(timeout: 12), "Eligible search should find the first match on page two")
+    XCTAssertFalse(app.buttons["eligible.artwork.17"].exists)
+    XCTAssertFalse(app.buttons["eligible.artwork.27"].exists)
+
+    // Return to the original fixture before checking the safe fallback.
+    app.buttons["search.editQuery"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    app.buttons["search.clearDraft"].tap()
+    field.tap()
+    field.typeText("scenery\n")
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+
     app.tabBars.buttons["我的"].tap()
     if !setting.exists { app.buttons["library.settings"].tap() }
     if !setting.isHittable { app.swipeUp() }

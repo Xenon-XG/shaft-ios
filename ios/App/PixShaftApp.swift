@@ -216,9 +216,15 @@ struct EligibleArtworkFeed<Header: View>: View {
   let emptyMessage: String
   @ViewBuilder var header: () -> Header
 
+  private var ratedSearch: Bool {
+    if case .search = source { return true }
+    return false
+  }
+
   var body: some View {
     if preferences.showsRestrictedRanking, let owner = session.user?.id {
       let revision = session.revision
+      let ruleRevision = preferences.filterRevision
       let filter: ContentFilter = {
         var filter = preferences.filter
         if case .search(_, let options) = source, let visibility = options.aiVisibility {
@@ -227,7 +233,8 @@ struct EligibleArtworkFeed<Header: View>: View {
         return filter
       }()
       PagedFeedView(
-        feed: source, emptyMessage: emptyMessage, contentRevision: preferences.filterRevision,
+        feed: source, emptyMessage: emptyMessage, contentRevision: ruleRevision,
+        partialEmptyMessage: ratedSearch ? "这几页没有符合筛选的作品，可继续查看后续结果。" : nil,
         header: header,
         loadPage: { source, cursor, access in
           guard preferences.showsRestrictedRanking, session.revision == revision,
@@ -237,9 +244,15 @@ struct EligibleArtworkFeed<Header: View>: View {
           case .ranking(let mode):
             batch = try await session.client.restrictedRanking(mode, cursor: cursor, access: access)
           case .search(let keyword, let options):
-            batch = try await session.client.feed(.search(keyword, options: options), cursor: cursor, access: access)
+            batch = try await session.client.eligibleSearch(
+              keyword, options: options, cursor: cursor, access: access, filter: filter,
+              mayContinue: {
+                preferences.showsRestrictedRanking && session.revision == revision
+                  && session.user?.id == owner && preferences.filterRevision == ruleRevision
+              })
           }
-          guard preferences.showsRestrictedRanking, session.revision == revision else { throw CancellationError() }
+          guard preferences.showsRestrictedRanking, session.revision == revision,
+                preferences.filterRevision == ruleRevision else { throw CancellationError() }
           return batch.filtering { filter.allows($0) }
         }
       ) { items in

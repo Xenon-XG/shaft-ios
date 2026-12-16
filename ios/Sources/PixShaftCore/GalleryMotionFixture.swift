@@ -164,9 +164,19 @@ public actor GalleryMotionFixture {
       else { throw PixivError.authenticationRequired }
       let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
       let ids: [Int]
+      var ratedNext: String?
       switch url.path {
       case "/v1/illust/recommended": ids = [16, 17]
-      case "/v1/search/illust": ids = [17, 18, 26, 27]
+      case "/v1/search/illust":
+        let word = query.first(where: { $0.name == "word" })?.value
+        if word == "late scenery", !query.contains(where: { $0.name == "offset" }) {
+          ids = [17, 27]
+          ratedNext = "https://app-api.pixiv.net/v1/search/illust?word=late%20scenery&offset=30"
+        } else if word == "late scenery" {
+          ids = [18, 26]
+        } else {
+          ids = [17, 18, 26, 27]
+        }
       case "/v1/illust/ranking":
         guard query.first(where: { $0.name == "mode" })?.value == "day_r18"
         else { throw PixivError.invalidURL }
@@ -187,7 +197,9 @@ public actor GalleryMotionFixture {
       if url.path == "/v1/illust/detail", let work = works.first {
         return (try JSONSerialization.data(withJSONObject: ["illust": work]), http)
       }
-      return (try JSONSerialization.data(withJSONObject: ["illusts": works]), http)
+      var result: [String: Any] = ["illusts": works]
+      if let ratedNext { result["next_url"] = ratedNext }
+      return (try JSONSerialization.data(withJSONObject: result), http)
     }
     let ids: [Int]
     let paged = url.query == "page=2"
