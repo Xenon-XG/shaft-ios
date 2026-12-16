@@ -209,7 +209,7 @@ final class BrowsingUITests: XCTestCase {
     capture("20c-identical-refresh", app)
 
     app.tabBars.buttons["搜索"].tap()
-    XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.textFields["search.query"].waitForExistence(timeout: 8))
     app.tabBars.buttons["首页"].tap()
     XCTAssertTrue(card(13).waitForExistence(timeout: 10))
     XCTAssertTrue(card(13).isHittable)
@@ -270,7 +270,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(app.buttons["discover.explore"].exists)
     let y = card(1).frame.minY
     app.tabBars.buttons["搜索"].tap()
-    XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.textFields["search.query"].waitForExistence(timeout: 10))
     home.tap()
     XCTAssertTrue(card(1).waitForExistence(timeout: 10))
     XCTAssertFalse(status.exists)
@@ -549,7 +549,7 @@ final class BrowsingUITests: XCTestCase {
     capture("20g2-both-batches", app)
     let before = card(25).frame
     app.tabBars.buttons["搜索"].tap()
-    XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.textFields["search.query"].waitForExistence(timeout: 10))
     app.tabBars.buttons["首页"].tap()
     XCTAssertTrue(card(25).waitForExistence(timeout: 10))
     XCTAssertTrue(card(31).isHittable)
@@ -1038,7 +1038,7 @@ final class BrowsingUITests: XCTestCase {
   func testSearchLibraryAndDownloads() throws {
     let app = launch()
     app.tabBars.buttons["搜索"].tap()
-    let field = app.searchFields.firstMatch
+    let field = app.textFields["search.query"]
     XCTAssertTrue(field.waitForExistence(timeout: 8))
     capture("04-search", app)
     let filters = app.buttons["search.filters"]
@@ -1057,9 +1057,12 @@ final class BrowsingUITests: XCTestCase {
     }
     let resultFilters = app.buttons["search.filters"]
     XCTAssertTrue(resultFilters.waitForExistence(timeout: 10))
-    XCTAssertTrue(app.buttons["search.quickSort"].exists)
-    XCTAssertEqual(app.searchFields.firstMatch.value as? String, "seascape")
+    XCTAssertFalse(app.buttons["search.quickSort"].exists)
+    XCTAssertEqual(app.staticTexts["search.committedQuery"].label, "seascape")
     XCTAssertTrue(app.buttons["search.pinQuery"].exists)
+    app.buttons["search.editQuery"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    XCTAssertEqual(field.value as? String, "seascape")
     app.buttons["search.artists"].tap()
     XCTAssertTrue(app.navigationBars["搜索画师"].waitForExistence(timeout: 8))
     XCTAssertEqual(app.searchFields.firstMatch.value as? String, "seascape")
@@ -1163,7 +1166,7 @@ final class BrowsingUITests: XCTestCase {
     app.navigationBars.buttons.element(boundBy: 0).tap()
 
     app.tabBars.buttons["搜索"].tap()
-    let field = app.searchFields.firstMatch
+    let field = app.textFields["search.query"]
     XCTAssertTrue(field.waitForExistence(timeout: 8))
     field.tap()
     field.typeText("scenery\n")
@@ -1236,7 +1239,7 @@ final class BrowsingUITests: XCTestCase {
     let searchTab = app.tabBars.buttons["搜索"]
     XCTAssertTrue(searchTab.waitForExistence(timeout: 12))
     searchTab.tap()
-    let field = app.searchFields.firstMatch
+    let field = app.textFields["search.query"]
     XCTAssertTrue(field.waitForExistence(timeout: 8))
     field.tap()
     field.typeText("sunset harbor\n")
@@ -1258,7 +1261,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertEqual(dateMenu.value as? String, "最近 7 天")
     app.buttons["search.filters.apply"].tap()
     XCTAssertTrue(pin.waitForExistence(timeout: 8))
-    XCTAssertTrue(filters.label.contains("筛选已启用"))
+    XCTAssertEqual(filters.value as? String, "已启用筛选")
     if !pin.isSelected { pin.tap() }
     XCTAssertTrue(pin.isSelected)
     app.terminate()
@@ -1270,8 +1273,9 @@ final class BrowsingUITests: XCTestCase {
     pinnedRow.tap()
     XCTAssertTrue(pin.waitForExistence(timeout: 10))
     XCTAssertTrue(pin.isSelected)
-    XCTAssertTrue(filters.label.contains("筛选已启用"))
-    XCTAssertEqual(app.searchFields.firstMatch.value as? String, "sunset harbor")
+    XCTAssertEqual(filters.value as? String, "已启用筛选")
+    XCTAssertEqual(app.staticTexts["search.committedQuery"].label, "sunset harbor")
+    XCTAssertFalse(field.exists)
     capture("26-restored-search-filters", app)
     filters.tap()
     XCTAssertTrue(dateMenu.waitForExistence(timeout: 8))
@@ -1286,12 +1290,16 @@ final class BrowsingUITests: XCTestCase {
   func testMultiWordSearchStaysInOneEditableField() {
     let app = launch()
     app.tabBars.buttons["搜索"].tap()
-    let field = app.searchFields.firstMatch
+    let field = app.textFields["search.query"]
     XCTAssertTrue(field.waitForExistence(timeout: 8))
     field.tap()
     field.typeText("coast clouds\n")
     XCTAssertTrue(app.buttons["search.pinQuery"].waitForExistence(timeout: 10))
-    XCTAssertEqual(app.searchFields.firstMatch.value as? String, "coast clouds")
+    XCTAssertEqual(app.staticTexts["search.committedQuery"].label, "coast clouds")
+    XCTAssertFalse(field.exists)
+    app.buttons["search.editQuery"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    XCTAssertEqual(field.value as? String, "coast clouds")
     XCTAssertFalse(app.buttons["search.term.coast"].exists)
     XCTAssertFalse(app.buttons["search.removeTerm.clouds"].exists)
     XCTAssertFalse(app.alerts.firstMatch.exists)
@@ -1679,7 +1687,7 @@ final class BrowsingUITests: XCTestCase {
   func testUnifiedSearchFocusRecentAndOfficialLinks() {
     let app = launch(["--gallery-rated"])
     app.tabBars.buttons["搜索"].tap()
-    let field = app.searchFields.firstMatch
+    let field = app.textFields["search.query"]
     XCTAssertTrue(field.waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["search.paste"].exists)
     field.tap()
@@ -1689,6 +1697,10 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(committed.exists)
     XCTAssertEqual(committed.label, "harbor clouds")
     XCTAssertFalse(app.buttons["search.entry.harbor clouds"].exists)
+    XCTAssertFalse(field.exists)
+    app.buttons["search.editQuery"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    XCTAssertEqual(field.value as? String, "harbor clouds")
     field.tap()
     field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "harbor clouds".count))
     field.typeText("new draft")
@@ -1696,7 +1708,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertTrue(recent.waitForExistence(timeout: 8))
     recent.tap()
     XCTAssertTrue(app.buttons["artwork-17"].waitForExistence(timeout: 10))
-    XCTAssertEqual(field.value as? String, "harbor clouds")
+    XCTAssertFalse(field.exists)
     XCTAssertEqual(committed.label, "harbor clouds")
     XCTAssertFalse(app.buttons["search.focusedRecent.harbor clouds"].exists)
 
@@ -1707,6 +1719,8 @@ final class BrowsingUITests: XCTestCase {
     }
 
     let disallowed = "https://www.pixiv.net.example.org/en/artworks/17"
+    app.buttons["search.editQuery"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
     replace("harbor clouds", with: disallowed)
     XCTAssertFalse(app.buttons["search.openPixivLink"].exists)
     field.typeText("\n")

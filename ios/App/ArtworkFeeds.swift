@@ -884,7 +884,16 @@ struct SearchView: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var text = ""
   @State private var keyword = ""
-  @State private var searchPresented = false
+  @FocusState private var draftFocused: Bool
+  @State private var focusOnInput = false
+  @State private var tagMatches: [TrendingTag] = []
+  @State private var matchedInput: SuggestionInput?
+
+  private struct SuggestionInput: Hashable {
+    let text: String
+    let session: UUID
+    let focused: Bool
+  }
   @State private var options = SearchOptions()
   @State private var direct: PixivWorkLink?
   @State private var invalidLink = false
@@ -911,7 +920,7 @@ struct SearchView: View {
       }
     }
     .background(ShaftTheme.background)
-    .navigationTitle("搜索")
+    .navigationTitle(keyword.isEmpty ? "搜索" : "搜索结果")
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if keyword.isEmpty {
@@ -922,12 +931,6 @@ struct SearchView: View {
         }
       }
     }
-    .modifier(
-      PixivSearchBar(
-        text: $text, searchPresented: $searchPresented,
-        prompt: "标签、关键词、作品 ID 或 Pixiv 链接", submit: submit, openID: open,
-        recentQueries: actualQueries.filter { !$0.pinned }.map(\.text), selectRecent: restore)
-    )
     .onAppear {
       if let query = initialQuery {
         initialQuery = nil
@@ -953,8 +956,9 @@ struct SearchView: View {
         }
         Spacer(minLength: 12)
         Button("重新搜索", systemImage: "pencil") {
+          text = keyword
+          focusOnInput = true
           keyword = ""
-          searchPresented = true
         }
         .font(.subheadline)
         .labelStyle(.titleAndIcon)
@@ -976,15 +980,110 @@ struct SearchView: View {
   private var searchLanding: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
+        entryField
+        directSuggestions
+        let entries = actualQueries
+        if draftFocused {
+          rememberedSearches("最近搜索", entries: entries.filter { !$0.pinned }, focused: true)
+          keywordSuggestions
+        }
         searchDestinations
         SearchQuickFilters(options: $options, keyword: keyword)
         Text("纯数字按作品 ID 打开，也可从建议中选画师或小说。")
           .font(.footnote).foregroundStyle(.secondary)
-        let entries = actualQueries
         rememberedSearches("已固定", entries: entries.filter(\.pinned))
-        rememberedSearches("最近搜索", entries: entries.filter { !$0.pinned })
+        if !draftFocused {
+          rememberedSearches("最近搜索", entries: entries.filter { !$0.pinned })
+        }
       }
       .padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .task {
+      guard focusOnInput else { return }
+      focusOnInput = false
+      draftFocused = true
+    }
+    .task(id: currentSuggestionInput) {
+      let input = currentSuggestionInput
+      guard input.focused, session.user != nil, case .query = PixivSearchInput(input.text),
+            let prefix = SearchTerms(input.text).completionPrefix else { return }
+      do {
+        try await Task.sleep(for: .milliseconds(350))
+        let found = try await session.request { access in
+          guard let access else { return [TrendingTag]() }
+          return try await session.client.searchTags(prefix, access: access)
+        }
+        try Task.checkCancellation()
+        guard currentSuggestionInput == input else { return }
+        matchedInput = input
+        tagMatches = found
+      } catch {}
+    }
+  }
+
+  private var currentSuggestionInput: SuggestionInput {
+    .init(text: text, session: session.revision, focused: draftFocused)
+  }
+
+  private var entryField: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+      TextField("标签、关键词、作品 ID 或 Pixiv 链接", text: $text)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .submitLabel(.search)
+        .focused($draftFocused)
+        .accessibilityIdentifier("search.query")
+        .onSubmit { submit(text) }
+      if !text.isEmpty {
+        Button("清除", systemImage: "xmark.circle.fill") { text = "" }
+          .labelStyle(.iconOnly)
+          .frame(minWidth: 36, minHeight: 44)
+          .accessibilityIdentifier("search.clearDraft")
+        Button("搜索", systemImage: "arrow.right") { submit(text) }
+          .labelStyle(.iconOnly)
+          .frame(minWidth: 36, minHeight: 44)
+          .accessibilityIdentifier("search.submit")
+      }
+    }
+    .buttonStyle(.plain)
+    .padding(.horizontal, 12)
+    .frame(minHeight: 48)
+    .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 12))
+  }
+
+  @ViewBuilder private var directSuggestions: some View {
+    switch PixivSearchInput(text) {
+    case .id(let id):
+      BrowseLinks {
+        Button("打开作品 \(id)", systemImage: "photo") { open(.artwork(id)) }
+        Button("打开画师 \(id)", systemImage: "paintbrush") { open(.artist(id)) }
+        Button("打开小说 \(id)", systemImage: "book") { open(.novel(id)) }
+      }
+    case .work(let link):
+      Button("打开 Pixiv 链接", systemImage: "link") { open(link) }
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("search.openPixivLink")
+    default:
+      EmptyView()
+    }
+  }
+
+  @ViewBuilder private var keywordSuggestions: some View {
+    if matchedInput == currentSuggestionInput, text.last?.isWhitespace != true, !tagMatches.isEmpty {
+      BrowseSectionTitle(title: "标签建议")
+      BrowseLinks {
+        ForEach(tagMatches.prefix(6)) { item in
+          Button {
+            let completed = SearchTerms(text).completing(with: item.name)
+            text = completed
+            submit(completed)
+          } label: {
+            BrowseRow(title: item.name, symbol: "number", detail: item.translation)
+          }
+        }
+      }
     }
   }
 
@@ -1002,7 +1101,7 @@ struct SearchView: View {
   }
 
   @ViewBuilder private var destinationButtons: some View {
-    Button { searchPresented = true } label: {
+    Button { draftFocused = true } label: {
       BrowseShortcutLabel(title: "作品", symbol: "photo.on.rectangle", selected: true)
     }
     .accessibilityLabel("搜索作品")
@@ -1025,7 +1124,9 @@ struct SearchView: View {
     return value.isEmpty ? nil : value
   }
 
-  @ViewBuilder private func rememberedSearches(_ title: String, entries: [RememberedSearch]) -> some View {
+  @ViewBuilder private func rememberedSearches(
+    _ title: String, entries: [RememberedSearch], focused: Bool = false
+  ) -> some View {
     if !entries.isEmpty {
       BrowseSectionTitle(title: title).padding(.top, 8)
       BrowseLinks {
@@ -1036,7 +1137,7 @@ struct SearchView: View {
             BrowseRow(title: entry.text, symbol: entry.pinned ? "pin.fill" : "clock",
                       detail: entry.tagTranslation ?? (entry.hasFilters ? "含筛选条件" : nil))
           }
-          .accessibilityIdentifier("search.entry.\(entry.id)")
+          .accessibilityIdentifier(focused ? "search.focusedRecent.\(entry.text)" : "search.entry.\(entry.id)")
           .contextMenu {
             Button(entry.pinned ? "取消固定" : "固定搜索", systemImage: entry.pinned ? "pin.slash" : "pin") {
               history.togglePin(entry, in: .artwork)
@@ -1052,7 +1153,7 @@ struct SearchView: View {
   }
 
   private func restore(_ query: String) {
-    searchPresented = false
+    draftFocused = false
     options = history.options(for: query, in: .artwork, signedIn: session.user != nil)
     text = query
     submit(query)
@@ -1063,15 +1164,19 @@ struct SearchView: View {
     case .empty: return
     case .id(let id): open(.artwork(id))
     case .work(let link): open(link)
-    case .invalidLink: invalidLink = true
+    case .invalidLink:
+      draftFocused = false
+      invalidLink = true
     case .query(let value):
+      draftFocused = false
+      text = value
       history.record(value, in: .artwork, options: options)
       keyword = value
     }
   }
 
   private func open(_ link: PixivWorkLink) {
-    searchPresented = false
+    draftFocused = false
     direct = link
   }
 }
