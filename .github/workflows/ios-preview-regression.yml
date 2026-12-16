@@ -2,7 +2,7 @@ name: iOS preview targeted regression
 
 on:
   push:
-    branches: [fix/ios-parity-preview, fix/ios-related-origin-preview, fix/ios-whole-card-preview, fix/ios-whole-card-handoff, fix/ios-flowing-gallery-space, fix/ios-home-tab-refresh, fix/ios-home-tab-motion]
+    branches: [fix/ios-parity-preview, fix/ios-related-origin-preview, fix/ios-whole-card-preview, fix/ios-whole-card-handoff, fix/ios-flowing-gallery-space, fix/ios-home-tab-refresh, fix/ios-home-tab-motion, 'fix/ios-home-tab-press*']
     paths:
       - .github/workflows/ios-preview-regression.yml
       - ios/App/GalleryBrowser.swift
@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(startsWith(github.ref, 'refs/heads/fix/ios-home-tab') && '["home","lifecycle","motion","card"]' || '["card","lifecycle","motion","navigation","shelf","home"]') }}
+        group: ${{ fromJSON(startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press') && '["home"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab') && '["home","lifecycle","motion","card"]' || '["card","lifecycle","motion","navigation","shelf","home"]') }}
     env:
       GROUP: ${{ matrix.group }}
     steps:

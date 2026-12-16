@@ -2,10 +2,10 @@ import Observation
 import PixShaftCore
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
-// Observe only the currently selected, visible Home tab. A native UITap
-// recognizer consumes a complete pair, never the first tap independently.
-// Keep UIKit in charge of selection, the glass bar and minimization.
+// Observe only the currently selected, visible Home tab. UIKit remains in
+// charge of the glass bar, selection, minimization and tab accessibility.
 private struct HomeTabActiveKey: EnvironmentKey {
   static let defaultValue = false
 }
@@ -242,6 +242,56 @@ private struct HomeRefreshNotice: View {
   }
 }
 
+// The minimized bar expands between taps. Its native recognizers can win
+// against a two-tap recognizer before the second tap is even delivered.
+// Observe complete single touches, in window coordinates, and pair them at
+// the owner instead. Never turn a long press, a drag or a cancel into a tap.
+private final class HomeTabPress: UIGestureRecognizer {
+  private weak var finger: UITouch?
+  private var start = CGPoint.zero
+  private var began = 0.0
+  var complete: ((CGPoint, TimeInterval) -> Bool)?
+  var abandon: (() -> Void)?
+
+  override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard finger == nil, touches.count == 1, let touch = touches.first else { cancelTap(); return }
+    finger = touch
+    start = touch.location(in: view)
+    began = touch.timestamp
+  }
+
+  private func matches(_ touches: Set<UITouch>) -> Bool {
+    guard let finger, touches.count == 1, touches.first === finger else { return false }
+    let point = finger.location(in: view)
+    return hypot(point.x - start.x, point.y - start.y) <= 14
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    if !matches(touches) { cancelTap() }
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard matches(touches), let finger, finger.timestamp - began < 0.42 else { cancelTap(); return }
+    // Pass through a first tap (including expansion); own only a complete pair.
+    let consumed = complete?(start, began) ?? false
+    state = consumed ? .recognized : .failed
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { cancelTap() }
+
+  private func cancelTap() {
+    abandon?()
+    state = .failed
+  }
+
+  override func reset() {
+    super.reset()
+    finger = nil
+  }
+}
+
 private struct HomeTabTouchReader: UIViewRepresentable {
   let interaction: HomeTabInteraction
   let reduced: Bool
@@ -270,13 +320,20 @@ private struct HomeTabTouchReader: UIViewRepresentable {
     var reduced = false
     var refresh: (@MainActor () -> Void)?
     private weak var acceptedBar: UITabBar?
-    private lazy var pair: UITapGestureRecognizer = {
-      let recognizer = UITapGestureRecognizer(target: self, action: #selector(activate))
-      recognizer.numberOfTapsRequired = 2
+    private var firstPress: (point: CGPoint, time: TimeInterval)?
+    private lazy var pair: HomeTabPress = {
+      let recognizer = HomeTabPress(target: nil, action: nil)
       recognizer.cancelsTouchesInView = true
       recognizer.delaysTouchesBegan = false
       recognizer.delaysTouchesEnded = true
       recognizer.delegate = self
+      recognizer.complete = { [weak self] point, time in
+        self?.finishPress(point, time: time) ?? false
+      }
+      recognizer.abandon = { [weak self] in
+        self?.firstPress = nil
+        homeGestureNote("abandonedTab")
+      }
       return recognizer
     }()
 
@@ -297,6 +354,7 @@ private struct HomeTabTouchReader: UIViewRepresentable {
     func detach() {
       pair.view?.removeGestureRecognizer(pair)
       acceptedBar = nil
+      firstPress = nil
     }
 
     private func ancestor<T: UIView>(_ type: T.Type, from child: UIView?) -> T? {
@@ -313,7 +371,7 @@ private struct HomeTabTouchReader: UIViewRepresentable {
       // never participate. Do not replace the tab controller's delegate.
       guard let window, let bar = ancestor(UITabBar.self, from: touch.view),
             !bar.isHidden, let items = bar.items, let first = items.first,
-            bar.selectedItem === first else { return false }
+            bar.selectedItem === first else { firstPress = nil; return false }
       let point = touch.location(in: bar)
       let frame = first.accessibilityFrame
       let bounds = bar.bounds
@@ -325,16 +383,26 @@ private struct HomeTabTouchReader: UIViewRepresentable {
         ? frame.insetBy(dx: -3, dy: -3).contains(window.convert(touch.location(in: window), to: window.screen.coordinateSpace))
         : leading >= 0 && leading <= max(68, slot + 12)
       homeGestureNote(hit ? "homeTouch" : "otherTab", point.x)
-      if hit { acceptedBar = bar }
+      if hit { acceptedBar = bar } else { firstPress = nil }
       return hit
     }
 
-    @objc private func activate() {
+    private func finishPress(_ point: CGPoint, time: TimeInterval) -> Bool {
+      let previous = firstPress
+      firstPress = nil
+      guard let previous, time > previous.time, time - previous.time <= 0.48,
+            hypot(point.x - previous.point.x, point.y - previous.point.y) < 40 else {
+        firstPress = (point, time)
+        homeGestureNote("firstPress", point.x)
+        return false
+      }
+      homeGestureNote("pairedPress", CGFloat(time - previous.time))
       guard window != nil, let bar = acceptedBar, let first = bar.items?.first,
             bar.selectedItem === first, let refresh,
             let view = ancestor(UIScrollView.self, from: superview)
-      else { homeGestureNote("detachedTab"); return }
+      else { homeGestureNote("detachedTab"); return false }
       interaction?.doubleTap(in: view, reduced: reduced, refresh: refresh)
+      return true
     }
   }
 }
