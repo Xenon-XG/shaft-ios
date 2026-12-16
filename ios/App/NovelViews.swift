@@ -72,11 +72,7 @@ struct NovelsView: View {
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         if keyword.isEmpty { SearchFiltersButton(options: $options, keyword: keyword, novel: true) }
-        SearchHistoryButton(scope: .novel) { query in
-          options = history.options(for: query, in: .novel, signedIn: session.user != nil)
-          input = query
-          submit(query)
-        }
+        SearchHistoryButton(scope: .novel, select: restore)
         if !keyword.isEmpty {
           NavigationLink(value: NovelRoute.shelf) { Label("本地书库", systemImage: "books.vertical") }
         }
@@ -85,7 +81,10 @@ struct NovelsView: View {
     .modifier(
       PixivSearchBar(
         text: $input, searchPresented: $searchPresented,
-        prompt: "标签、关键词或小说 ID", submit: submit)
+        prompt: "标签、关键词、小说 ID 或链接", submit: submit,
+        recentQueries: history.entries(in: .novel).filter {
+          if case .query = PixivSearchInput($0.text) { !$0.pinned } else { false }
+        }.map(\.text), selectRecent: restore)
     )
     .onChange(of: input) { _, value in
       if value.isEmpty, searchPresented { keyword = "" }
@@ -143,21 +142,19 @@ struct NovelsView: View {
     .accessibilityIdentifier("novels.books")
   }
 
+  private func restore(_ query: String) {
+    searchPresented = false
+    options = history.options(for: query, in: .novel, signedIn: session.user != nil)
+    input = query
+    submit(query)
+  }
+
   private func submit(_ query: String) {
-    let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    if value.contains("://") {
-      guard case .novel(let id) = PixivWorkLink(searchInput: value) else {
-        invalidLink = true
-        return
-      }
-      history.record(String(id), in: .novel)
-      directID = id
-      return
-    }
-    if let id = Novel.id(from: value) {
-      history.record(value, in: .novel)
-      directID = id
-    } else {
+    switch PixivSearchInput(query) {
+    case .empty: return
+    case .id(let id), .work(.novel(let id)): directID = id
+    case .invalidLink, .work: invalidLink = true
+    case .query(let value):
       history.record(value, in: .novel, options: options)
       keyword = value
     }

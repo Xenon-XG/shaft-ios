@@ -7,6 +7,36 @@ import Testing
   import FoundationNetworking
 #endif
 
+@Test func unifiedSearchSeparatesQueriesIDsAndStrictOfficialRoutes() {
+  #expect(PixivSearchInput("   ") == .empty)
+  #expect(PixivSearchInput("  海岸  云 ") == .query("海岸  云"))
+  #expect(PixivSearchInput("17 cat") == .query("17 cat"))
+  #expect(PixivSearchInput("17") == .id(17))
+  #expect(PixivSearchInput("Pixiv title #pixiv\nhttps://www.pixiv.net/en/artworks/17?source=app")
+    == .work(.artwork(17)))
+  #expect(PixivSearchInput("pixiv.net/zh-cn/users/29") == .work(.artist(29)))
+  #expect(PixivSearchInput("https://pixiv.net/zh-tw/novel/show.php?id=55") == .work(.novel(55)))
+  #expect(PixivSearchInput("https://www.pixiv.net/member_illust.php?illust_id=17") == .work(.artwork(17)))
+  for invalid in [
+    "0", "999999999999999999999",
+    "https://www.pixiv.net.example.org/artworks/17",
+    "https://www.pixiv.net@evil.example/artworks/17",
+    "https://evil.example@www.pixiv.net/artworks/17",
+    "https://www.pixiv.net:443/artworks/17",
+    "http://www.pixiv.net/artworks/17",
+    "https://www.pixiv.net/en/extra/artworks/17",
+    "https://www.pixiv.net/%65n/artworks/17",
+    "https://www.pixiv.net/../artworks/17",
+    "https://www.pixiv.net/artworks//17",
+    "https://www.pixiv.net/novel/show.php?id=17&id=18",
+    "https://www.pixiv.net/artworks/",
+    "https://",
+    "https://www.pixiv.net/u/17 https://www.pixiv.net/i/18",
+  ] {
+    #expect(PixivSearchInput(invalid) == .invalidLink)
+  }
+}
+
 @Test func searchTermsPreserveOtherTagsAndDisjunctionsWhileEditing() {
   let words = SearchTerms("  海辺   青空　-雨 ")
   #expect(words.words == ["海辺", "青空", "-雨"])

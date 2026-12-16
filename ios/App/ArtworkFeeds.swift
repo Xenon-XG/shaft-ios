@@ -928,7 +928,8 @@ struct SearchView: View {
     .modifier(
       PixivSearchBar(
         text: $text, searchPresented: $searchPresented,
-        prompt: "标签、关键词、ID 或链接", submit: submit, openID: open)
+        prompt: "标签、关键词、作品 ID 或 Pixiv 链接", submit: submit, openID: open,
+        recentQueries: actualQueries.filter { !$0.pinned }.map(\.text), selectRecent: restore)
     )
     .onChange(of: text) { _, value in
       if value.isEmpty, searchPresented { keyword = "" }
@@ -966,25 +967,9 @@ struct SearchView: View {
       VStack(alignment: .leading, spacing: 14) {
         searchDestinations
         SearchQuickFilters(options: $options, keyword: keyword)
-        HStack(spacing: 12) {
-          Image(systemName: "link").font(.headline).foregroundStyle(.tint).accessibilityHidden(true)
-          Text("Pixiv 链接或作品 ID").font(.subheadline.weight(.medium))
-          Spacer(minLength: 4)
-          PasteButton(payloadType: String.self) { values in
-            guard let value = values.first?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return }
-            text = value
-            if value.contains("://") || Int64(value) != nil {
-              submit(value)
-            } else {
-              searchPresented = true
-            }
-          }
-          .accessibilityLabel("粘贴 Pixiv 链接或作品 ID")
-          .accessibilityIdentifier("search.paste")
-        }
-        .padding(14)
-        .background(ShaftTheme.placeholder, in: RoundedRectangle(cornerRadius: 15))
-        let entries = history.entries(in: .artwork)
+        Text("纯数字按作品 ID 打开，也可从建议中选画师或小说。")
+          .font(.footnote).foregroundStyle(.secondary)
+        let entries = actualQueries
         rememberedSearches("已固定", entries: entries.filter(\.pinned))
         rememberedSearches("最近搜索", entries: entries.filter { !$0.pinned })
       }
@@ -1051,34 +1036,31 @@ struct SearchView: View {
     }
   }
 
+  private var actualQueries: [RememberedSearch] {
+    history.entries(in: .artwork).filter { if case .query = PixivSearchInput($0.text) { true } else { false } }
+  }
+
   private func restore(_ query: String) {
+    searchPresented = false
     options = history.options(for: query, in: .artwork, signedIn: session.user != nil)
     text = query
     submit(query)
   }
 
   private func submit(_ query: String) {
-    let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let id = Int64(value), id > 0 {
-      open(.artwork(id))
-    } else if value.contains("://") {
-      guard let link = PixivWorkLink(searchInput: value) else {
-        invalidLink = true
-        return
-      }
-      open(link)
-    } else {
+    switch PixivSearchInput(query) {
+    case .empty: return
+    case .id(let id): open(.artwork(id))
+    case .work(let link): open(link)
+    case .invalidLink: invalidLink = true
+    case .query(let value):
       history.record(value, in: .artwork, options: options)
       keyword = value
     }
   }
 
   private func open(_ link: PixivWorkLink) {
-    switch link {
-    case .artwork(let id): history.record(String(id), in: .artwork)
-    case .artist(let id): history.record(String(id), in: .artist)
-    case .novel(let id): history.record(String(id), in: .novel)
-    }
+    searchPresented = false
     direct = link
   }
 }

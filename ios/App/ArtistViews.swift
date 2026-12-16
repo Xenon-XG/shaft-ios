@@ -270,6 +270,8 @@ struct ArtistSearchView: View {
   @State private var input = ""
   @State private var keyword = ""
   @State private var direct: ArtistRoute?
+  @State private var searchPresented = false
+  @State private var invalidLink = false
   @State private var initialQuery: String?
 
   init(query: String? = nil) {
@@ -298,16 +300,14 @@ struct ArtistSearchView: View {
         } label: {
           Label("置顶画师", systemImage: "pin")
         }
-        SearchHistoryButton(scope: .artist) { query in
-          input = query
-          submit(query)
-        }
+        SearchHistoryButton(scope: .artist, select: restore)
       }
     }
-    .searchable(text: $input, placement: .navigationBarDrawer(displayMode: .always), prompt: "画师名、ID 或链接")
-    .onSubmit(of: .search) {
-      submit(input)
-    }
+    .modifier(PixivSearchBar(
+      text: $input, searchPresented: $searchPresented, prompt: "画师名、画师 ID 或链接", submit: submit,
+      recentQueries: history.entries(in: .artist).filter {
+        if case .query = PixivSearchInput($0.text) { !$0.pinned } else { false }
+      }.map(\.text), selectRecent: restore, suggestsTags: false))
     .onChange(of: input) { _, value in
       if value.isEmpty { keyword = "" }
     }
@@ -319,14 +319,26 @@ struct ArtistSearchView: View {
       }
     }
     .navigationDestination(item: $direct) { route in ArtistProfileView(route: route) }
+    .alert("无法识别画师链接", isPresented: $invalidLink) {
+      Button("好", role: .cancel) {}
+    } message: {
+      Text("请使用 Pixiv 画师链接，或输入画师 ID。")
+    }
+  }
+
+  private func restore(_ query: String) {
+    searchPresented = false
+    input = query
+    submit(query)
   }
 
   private func submit(_ query: String) {
-    let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    history.record(value, in: .artist)
-    if let id = Artist.id(fromLink: value) ?? Int64(value), id > 0 {
-      direct = ArtistRoute(id: id)
-    } else {
+    switch PixivSearchInput(query) {
+    case .empty: return
+    case .id(let id), .work(.artist(let id)): direct = ArtistRoute(id: id)
+    case .invalidLink, .work: invalidLink = true
+    case .query(let value):
+      history.record(value, in: .artist)
       keyword = value
     }
   }

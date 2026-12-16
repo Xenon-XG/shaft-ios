@@ -1,5 +1,80 @@
 import Foundation
 
+/// A typed/posted search value never becomes an arbitrary browser navigation.
+public enum PixivSearchInput: Equatable, Sendable {
+  case empty
+  case query(String)
+  case id(Int64)
+  case work(PixivWorkLink)
+  case invalidLink
+
+  public init(_ input: String) {
+    let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.isEmpty { self = .empty; return }
+    func asciiDigits(_ text: some StringProtocol) -> Bool {
+      !text.isEmpty && text.utf8.allSatisfy { (48...57).contains($0) }
+    }
+    if asciiDigits(value) {
+      if let id = Int64(value), id > 0 { self = .id(id) }
+      else { self = .invalidLink }
+      return
+    }
+    let links = value.split(whereSeparator: \.isWhitespace).filter { token in
+      let name = token.lowercased()
+      return token.contains("://") || name.hasPrefix("https:") || name.hasPrefix("http:")
+        || name.hasPrefix("www.") || name.hasPrefix("pixiv.net") || name.hasPrefix("//")
+    }
+    guard !links.isEmpty else { self = .query(value); return }
+    guard links.count == 1, let token = links.first else { self = .invalidLink; return }
+    let lc = token.lowercased()
+    let raw = (lc.hasPrefix("www.pixiv.net/") || lc.hasPrefix("pixiv.net/"))
+      ? "https://" + String(token) : String(token)
+    guard let parts = URLComponents(string: raw),
+      parts.scheme?.lowercased() == "https", parts.user == nil,
+      parts.password == nil, parts.port == nil,
+      ["www.pixiv.net", "pixiv.net"].contains(parts.host?.lowercased() ?? ""),
+      let rawPath = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).first,
+      rawPath.isEmpty
+    else { self = .invalidLink; return }
+
+    var path = Array(parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).dropFirst())
+    if path.last?.isEmpty == true { path.removeLast() }
+    if let first = path.first, ["en", "ja", "ko", "zh", "zh-cn", "zh-tw"].contains(first.lowercased()) {
+      path.removeFirst()
+    }
+    func positiveID(_ value: some StringProtocol) -> Int64? {
+      guard asciiDigits(value), let id = Int64(value), id > 0 else { return nil }
+      return id
+    }
+
+    if path.count == 2, let id = positiveID(path[1]) {
+      switch path[0] {
+      case "artworks", "i": self = .work(.artwork(id))
+      case "users", "u": self = .work(.artist(id))
+      case "n": self = .work(.novel(id))
+      default: self = .invalidLink
+      }
+      return
+    }
+    let items = parts.queryItems ?? []
+    func queryID(_ key: String) -> Int64? {
+      let ids = items.filter { $0.name == key }
+      guard ids.count == 1, let id = ids[0].value else { return nil }
+      return positiveID(id)
+    }
+    switch path {
+    case ["novel", "show.php"]:
+      self = queryID("id").map { .work(.novel($0)) } ?? .invalidLink
+    case ["member_illust.php"]:
+      self = queryID("illust_id").map { .work(.artwork($0)) } ?? .invalidLink
+    case ["member.php"]:
+      self = queryID("id").map { .work(.artist($0)) } ?? .invalidLink
+    default:
+      self = .invalidLink
+    }
+  }
+}
+
 extension PixivWorkLink {
   /// A share sheet can include a title and hashtags alongside the link.
   public init?(searchInput: String) {

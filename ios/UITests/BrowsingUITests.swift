@@ -1679,6 +1679,49 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testUnifiedSearchFocusRecentAndOfficialLinks() {
+    let app = launch(["--gallery-rated"])
+    app.tabBars.buttons["搜索"].tap()
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["search.paste"].exists)
+    field.tap()
+    field.typeText("harbor clouds\n")
+    XCTAssertTrue(app.buttons["artwork-17"].waitForExistence(timeout: 12))
+    field.tap()
+    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "harbor clouds".count))
+    field.typeText("new draft")
+    let recent = app.buttons["search.focusedRecent.harbor clouds"]
+    XCTAssertTrue(recent.waitForExistence(timeout: 8))
+    recent.tap()
+    XCTAssertTrue(app.buttons["artwork-17"].waitForExistence(timeout: 10))
+    XCTAssertEqual(field.value as? String, "harbor clouds")
+
+    func replace(_ current: String, with next: String) {
+      field.tap()
+      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+      field.typeText(next)
+    }
+
+    let disallowed = "https://www.pixiv.net.example.org/en/artworks/17"
+    replace("harbor clouds", with: disallowed)
+    XCTAssertFalse(app.buttons["search.openPixivLink"].exists)
+    field.typeText("\n")
+    let rejection = app.alerts["无法识别链接"]
+    XCTAssertTrue(rejection.waitForExistence(timeout: 8))
+    rejection.buttons["好"].tap()
+    XCTAssertTrue(app.navigationBars["搜索"].exists)
+
+    let official = "https://www.pixiv.net/en/artworks/17"
+    replace(disallowed, with: official)
+    XCTAssertTrue(app.navigationBars["搜索"].exists, "Typing should not navigate")
+    let open = app.buttons["search.openPixivLink"]
+    XCTAssertTrue(open.waitForExistence(timeout: 8))
+    open.tap()
+    XCTAssertTrue(app.navigationBars["作品"].waitForExistence(timeout: 12))
+  }
+
+  @MainActor
   private func launch(_ arguments: [String] = []) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + arguments

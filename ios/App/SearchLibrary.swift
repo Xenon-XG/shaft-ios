@@ -119,7 +119,9 @@ private struct SearchHistorySheet: View {
   var body: some View {
     NavigationStack {
       List {
-        let entries = library.entries(in: scope)
+        let entries = library.entries(in: scope).filter {
+          if case .query = PixivSearchInput($0.text) { true } else { false }
+        }
         if entries.isEmpty {
           ShaftStatus(title: "还没有搜索记录", icon: "clock")
         } else if filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

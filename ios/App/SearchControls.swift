@@ -488,6 +488,9 @@ struct PixivSearchBar: ViewModifier {
   let prompt: String
   let submit: (String) -> Void
   var openID: ((PixivWorkLink) -> Void)?
+  var recentQueries: [String] = []
+  var selectRecent: ((String) -> Void)?
+  var suggestsTags = true
   @State private var results: [TrendingTag] = []
   @State private var matchedRequest: Query?
 
@@ -499,12 +502,13 @@ struct PixivSearchBar: ViewModifier {
   func body(content: Content) -> some View {
     let query = Query(
       word: text.trimmingCharacters(in: .whitespacesAndNewlines), session: session.revision)
+    let input = PixivSearchInput(query.word)
     let terms = SearchTerms(query.word)
     let atWordBoundary = text.last?.isWhitespace == true
     content
       .searchable(text: $text, isPresented: $searchPresented, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
       .searchSuggestions {
-        if let openID, let id = Int64(query.word), id > 0 {
+        if let openID, case .id(let id) = input {
           Button("打开作品 \(query.word)", systemImage: "photo") {
             searchPresented = false
             openID(.artwork(id))
@@ -517,34 +521,56 @@ struct PixivSearchBar: ViewModifier {
             searchPresented = false
             openID(.novel(id))
           }
-        } else if query == matchedRequest && !atWordBoundary {
-          ForEach(results.prefix(8)) { item in
-            Button {
-              let completed = terms.completing(with: item.name)
-              text = completed
-              submit(completed)
-              searchPresented = false
-            } label: {
-              Label {
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(item.name).font(.body.weight(.medium)).foregroundStyle(.primary)
-                  if let translation = item.translation, !translation.isEmpty, translation != item.name {
-                    Text(translation).font(.subheadline).foregroundStyle(.secondary)
-                  }
-                }
-              } icon: {
-                Image(systemName: "number").foregroundStyle(.tint)
+        } else if let openID, case .work(let link) = input {
+          Button("打开 Pixiv 链接", systemImage: "link") {
+            searchPresented = false
+            openID(link)
+          }
+          .accessibilityIdentifier("search.openPixivLink")
+        } else {
+          if let selectRecent {
+            ForEach(Array(recentQueries.prefix(4)), id: \.self) { recent in
+              Button {
+                searchPresented = false
+                selectRecent(recent)
+              } label: {
+                Label(recent, systemImage: "clock").frame(minHeight: 44)
               }
-              .frame(minHeight: 44)
+              .accessibilityLabel("再次搜索 \(recent)")
+              .accessibilityIdentifier("search.focusedRecent.\(recent)")
+            }
+          }
+          if query == matchedRequest && !atWordBoundary {
+            ForEach(results.prefix(8)) { item in
+              Button {
+                let completed = terms.completing(with: item.name)
+                text = completed
+                submit(completed)
+                searchPresented = false
+              } label: {
+                Label {
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    if let translation = item.translation, !translation.isEmpty, translation != item.name {
+                      Text(translation).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                  }
+                } icon: {
+                  Image(systemName: "number").foregroundStyle(.tint)
+                }
+                .frame(minHeight: 44)
+              }
             }
           }
         }
       }
-      .onSubmit(of: .search) { submit(text) }
+      .onSubmit(of: .search) {
+        guard input != .empty else { return }
+        searchPresented = false
+        submit(text)
+      }
       .task(id: query) {
-        guard session.user != nil, let prefix = terms.completionPrefix,
-          !query.word.contains("://"), Int64(query.word) == nil
-        else { return }
+        guard suggestsTags, session.user != nil, case .query = input, let prefix = terms.completionPrefix else { return }
         do {
           try await Task.sleep(for: .milliseconds(350))
           let tags = try await session.request { access in
