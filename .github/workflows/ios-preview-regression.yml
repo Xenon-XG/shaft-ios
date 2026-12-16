@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(startsWith(github.ref, 'refs/heads/fix/ios-reader-flow') && '["reading","edges","rated","home","lifecycle","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press-handoff') && '["home","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press') && '["home"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab') && '["home","lifecycle","motion","card"]' || '["card","lifecycle","motion","navigation","shelf","home"]') }}
+        group: ${{ fromJSON(startsWith(github.ref, 'refs/heads/fix/ios-reader-flow-return') && '["reading","edges","rated","home","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-reader-flow') && '["reading","edges","rated","home","lifecycle","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press-handoff') && '["home","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press') && '["home"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab') && '["home","lifecycle","motion","card"]' || '["card","lifecycle","motion","navigation","shelf","home"]') }}
     env:
       GROUP: ${{ matrix.group }}
     steps:

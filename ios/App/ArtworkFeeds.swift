@@ -1153,7 +1153,7 @@ struct ArtworkFeedView<Header: View>: View {
   ) -> FeedModel<ArtworkFeed, Artwork>.SnapshotReader? {
     #if DEBUG && targetEnvironment(simulator)
     if retainedModel != nil, let scenario = GalleryMotionFixture.lifecycleScenario,
-       ["lock", "autocache", "readcache", "scrollcache", "failcache"].contains(scenario) {
+       ["lock", "autocache", "readcache", "samecache", "scrollcache", "failcache"].contains(scenario) {
       return { await GalleryMotionFixture.lifecycleSnapshot().filter { filter.allows($0) } }
     }
     #endif

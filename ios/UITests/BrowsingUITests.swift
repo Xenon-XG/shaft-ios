@@ -68,7 +68,19 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertEqual(old.frame.minX, before.minX, accuracy: 1)
     XCTAssertEqual(old.frame.minY, before.minY, accuracy: 1)
     XCTAssertFalse(app.buttons["artwork-25"].exists)
+    // An AX Button can be hittable at the correct y even if the backing
+    // image is still hidden. Check the actual blue mountain on the source.
+    let returned = app.screenshot()
+    let ridge = before.minY + before.width * 0.85
+    XCTAssertTrue(postcardBand(in: returned, y: ridge, screenWidth: app.frame.width),
+                  "The original cached picture must be visible before any scroll or refresh")
     capture("29f-exact-origin", app)
+    app.tabBars.buttons["我的"].tap()
+    app.tabBars.buttons["首页"].tap()
+    XCTAssertTrue(old.waitForExistence(timeout: 12))
+    try await Task.sleep(for: .milliseconds(650))
+    XCTAssertTrue(postcardBand(in: app.screenshot(), y: ridge, screenWidth: app.frame.width))
+    capture("29j-tab-origin", app)
     pullHomeRefresh(app)
     XCTAssertTrue(app.buttons["artwork-25"].waitForExistence(timeout: 18), app.debugDescription)
     XCTAssertFalse(old.exists)
@@ -93,6 +105,19 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertFalse(reading.buttons["artwork-25"].exists)
     capture("29h-cache-held-while-reading", reading)
     reading.terminate()
+
+    let same = launch(homeLifecycleArgs("samecache", lock: false))
+    XCTAssertTrue(same.buttons["artwork-37"].waitForExistence(timeout: 20))
+    try await Task.sleep(for: .milliseconds(1050))
+    glide(same, 0.76, 0.27)
+    try await Task.sleep(for: .seconds(2))
+    let continued = same.buttons["artwork-53"]
+    for _ in 0..<5 {
+      if continued.exists && continued.isHittable { break }
+      glide(same, 0.74, 0.23)
+    }
+    XCTAssertTrue(continued.waitForExistence(timeout: 12))
+    same.terminate()
 
     let failed = launch(homeLifecycleArgs("failcache", lock: false))
     let first = failed.buttons["artwork-37"]

@@ -13,12 +13,12 @@ public actor GalleryMotionFixture {
   private static let surface = bookmark && ProcessInfo.processInfo.arguments.contains("--gallery-surface")
   public static let lifecycleScenario: String? = [
     "off", "lock", "inflight", "account", "tab", "quiettab", "latetab",
-    "autocache", "readcache", "scrollcache", "failcache", "edges", "quietedges"
+    "autocache", "readcache", "samecache", "scrollcache", "failcache", "edges", "quietedges"
   ].first {
     ProcessInfo.processInfo.arguments.contains("--gallery-lifecycle-\($0)")
   }
   public static let traceReading = lifecycleScenario.map {
-    ["autocache", "readcache", "scrollcache", "failcache", "edges", "quietedges"].contains($0)
+    ["autocache", "readcache", "samecache", "scrollcache", "failcache", "edges", "quietedges"].contains($0)
   } ?? false
   private nonisolated(unsafe) static var inspectedSnapshot = false
   private nonisolated(unsafe) static var blankInViewport = Set<Int64>()
@@ -48,7 +48,7 @@ public actor GalleryMotionFixture {
       guard let url = request.url,
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
       else { throw PixivError.invalidURL }
-      let count = lifecycleScenario == "scrollcache" ? 16 : 6
+      let count = lifecycleScenario == "scrollcache" || lifecycleScenario == "samecache" ? 16 : 6
       let items = Self.works(37..<(37 + count), namespace: "cached-" + UUID().uuidString, favorites: [])
       return (try JSONSerialization.data(withJSONObject: ["illusts": items]), response)
     })
@@ -182,6 +182,11 @@ public actor GalleryMotionFixture {
     let ids: [Int]
     let paged = url.query == "page=2"
     if let scenario = Self.lifecycleScenario {
+      if paged, scenario == "samecache" || scenario == "scrollcache", url.path == "/v1/walkthrough/illusts" {
+        Self.note("continuation", id: 53)
+        let tail = Self.works(53...61, namespace: namespace, favorites: [])
+        return (try JSONSerialization.data(withJSONObject: ["illusts": tail]), http)
+      }
       guard !paged, url.path == "/v1/walkthrough/illusts" || url.path == "/v1/illust/recommended"
       else { throw PixivError.invalidURL }
       let account: Int64 = url.path == "/v1/illust/recommended" ? 700000000047 : 0
@@ -196,7 +201,7 @@ public actor GalleryMotionFixture {
             try await Task.sleep(for: .milliseconds(100))
           }
         }
-        if request == 1 && ["readcache", "scrollcache"].contains(scenario) {
+        if request == 1 && ["readcache", "samecache", "scrollcache"].contains(scenario) {
           // Have the real first request complete under a finger or while
           // detail is active, independent of how long the runner took to boot.
           for _ in 0..<400 {
@@ -230,6 +235,8 @@ public actor GalleryMotionFixture {
       Self.note("homeResponse", id: account, x: Double(request))
       if scenario == "edges" || scenario == "quietedges" {
         ids = Array(1...30)
+      } else if scenario == "samecache" {
+        ids = Array(37...52)
       } else if scenario.hasSuffix("cache") {
         ids = Array(25...36)
       } else if scenario == "latetab" {
@@ -316,7 +323,7 @@ public actor GalleryMotionFixture {
     var result: [String: Any] = ["illusts": works]
     if !paged && Self.history && firstPages == 1 {
       result["next_url"] = "https://app-api.pixiv.net/v1/illust/recommended?page=2"
-    } else if !paged && !Self.bookmark && Self.lifecycleScenario == nil {
+    } else if !paged && !Self.bookmark && (Self.lifecycleScenario == nil || Self.lifecycleScenario == "samecache" || Self.lifecycleScenario == "scrollcache") {
       result["next_url"] = "https://app-api.pixiv.net/v1/walkthrough/illusts?page=2"
     }
     return (try JSONSerialization.data(withJSONObject: result), http)

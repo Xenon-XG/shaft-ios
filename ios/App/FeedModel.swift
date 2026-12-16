@@ -177,6 +177,13 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       // pull or double-tap still makes one real fresh request.
       if protectsSnapshot && readingSnapshot {
         deferredHomeChange = items.map(\.id) != batch.items.map(\.id)
+        // Only this exact ordered page in the current session owns the
+        // server cursor. Keep every card and scroll position in place.
+        if !deferredHomeChange {
+          seenCursors.removeAll()
+          pageAddedItems = !items.isEmpty
+          cursor = batch.next
+        }
         homeInteraction.covers.discard()
         hasFirstPage = true
         #if DEBUG && targetEnvironment(simulator)

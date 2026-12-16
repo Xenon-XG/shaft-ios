@@ -466,7 +466,9 @@ private struct GalleryBitmap: View {
         if frame.maxY > viewport.maxY + 2 { return column * 3 }
         return column
       } action: { side = $0 }
-      .onDisappear { side = 0 }
+    // Geometry is the only writer. While a detail or another tab covers
+    // this page, its measured side stays valid: an equal rectangle will
+    // not emit another change on return. Plane handles real detachments.
   }
 }
 
@@ -505,6 +507,7 @@ private struct GalleryImagePlane: UIViewRepresentable {
     private let animationKey = "gallery.image.entry"
     private var entry: ArtworkArrivalQueue.EdgeMotion?
     private var presented = false
+    private var hasPainted = false
     private var waitingAtEdge = false
 
     override init(frame: CGRect) {
@@ -558,6 +561,7 @@ private struct GalleryImagePlane: UIViewRepresentable {
         finishArrival()
         artworkID = id
         arrivalQueue = queue
+        hasPainted = false
         bitmap.image = nil
       }
       if bitmap.image !== image {
@@ -859,11 +863,25 @@ private struct GalleryImagePlane: UIViewRepresentable {
       let entering = !presented && window != nil && direction != 0 && bounds.width > 0 && bounds.height > 0
       if entering {
         presented = true
+        hasPainted = true
         queue.didDisplay(id)
       }
       guard queue.contains(id) else {
-        // Never let the first visible frame beat a planned animation.
-        bitmap.isHidden = !presented && entry != .steady
+        // A navigation transition may snapshot a detached source with a
+        // zero reported side. Preserve the last settled bitmap until a real
+        // viewport edge (or a new work) owns this plane. Do not unhide a
+        // prefetch or arm another entrance on a stationary return.
+        if !presented && entry != .steady && hasPainted {
+          if window == nil || bounds.isEmpty { return }
+          if let scroll = scrollingSurface {
+            let overlap = convert(bounds, to: scroll).intersection(scroll.bounds)
+            bitmap.isHidden = overlap.isNull || overlap.width <= 0 || overlap.height < min(18, bounds.height)
+          } else {
+            bitmap.isHidden = false
+          }
+        } else {
+          bitmap.isHidden = !presented && entry != .steady
+        }
         if entering, flyingHolder == nil, preparingID == nil, surface?.waiting != true,
            transfer?.landed != false, let entry {
           unfold(entry, id: id)
