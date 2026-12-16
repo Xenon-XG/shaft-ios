@@ -17,12 +17,13 @@ public actor GalleryMotionFixture {
   ].first {
     ProcessInfo.processInfo.arguments.contains("--gallery-lifecycle-\($0)")
   }
-  public static let traceReading = lifecycleScenario.map {
+  public static let traceReading = ratedMotion || (lifecycleScenario.map {
     ["autocache", "readcache", "samecache", "scrollcache", "failcache", "edges", "quietedges"].contains($0)
-  } ?? false
+  } ?? false)
   private nonisolated(unsafe) static var inspectedSnapshot = false
   private nonisolated(unsafe) static var blankInViewport = Set<Int64>()
-  public static let rated = ProcessInfo.processInfo.arguments.contains("--gallery-rated")
+  public static let ratedMotion = ProcessInfo.processInfo.arguments.contains("--gallery-rated-motion")
+  public static let rated = ratedMotion || ProcessInfo.processInfo.arguments.contains("--gallery-rated")
   public static let enabled = normal || reduceMotion || bookmark || rated || lifecycleScenario != nil
   private static let history = bookmark && ProcessInfo.processInfo.arguments.contains("--related-history")
   private var saved = Set<Int>()
@@ -69,7 +70,7 @@ public actor GalleryMotionFixture {
       if stage == "waitingVisible" { blankInViewport.insert(id) }
       let mode = lifecycleScenario.map { "lifecycle-\($0)" }
         ?? (surface ? "surface" : history ? "history" : slowCover ? "slow" : bookmark && reduceMotion ? "quiet"
-          : bookmark ? "bookmark" : reduceMotion ? "reduced" : "normal")
+          : bookmark ? "bookmark" : reduceMotion ? "reduced" : ratedMotion ? "rated-motion" : "normal")
       let file = URL.cachesDirectory.appending(path: "gallery-\(mode).tsv")
       let line = "\(ProcessInfo.processInfo.systemUptime)\t\(stage)\t\(id)\t\(x)\n"
       if let output = try? FileHandle(forWritingTo: file) {
@@ -95,7 +96,13 @@ public actor GalleryMotionFixture {
         Self.note("detailResponse", id: id)
         return (bytes, http)
       }
-      if Self.traceReading && id >= 37 {
+      if Self.ratedMotion, [49, 50].contains(id) {
+        for _ in 0..<80 {
+          if Self.lock.withLock({ Self.blankInViewport.contains(id) }) { break }
+          try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(id == 49 ? 600 : 900))
+      } else if Self.traceReading && id >= 37 && !Self.ratedMotion {
         return (await Self.postcard(Int(id)), http)
       }
       // Force the old metadata-triggered animation to have ended first.
@@ -162,16 +169,18 @@ public actor GalleryMotionFixture {
       case "/v1/illust/ranking":
         guard query.first(where: { $0.name == "mode" })?.value == "day_r18"
         else { throw PixivError.invalidURL }
-        ids = [18, 26]
+        ids = Self.ratedMotion ? Array(43...64) : [18, 26]
       case "/v1/illust/detail":
         guard let raw = query.first(where: { $0.name == "illust_id" })?.value,
-              let id = Int(raw), [17, 18, 26].contains(id) else { throw PixivError.invalidURL }
+              let id = Int(raw),
+              [17, 18, 26].contains(id) || (Self.ratedMotion && (43...64).contains(id))
+        else { throw PixivError.invalidURL }
         ids = [id]
       default: throw PixivError.invalidURL
       }
       let works = zip(ids, Self.works(ids, namespace: namespace, favorites: [])).map { pair in
         var work = pair.1
-        work["x_restrict"] = [18, 26].contains(pair.0) ? 1 : pair.0 == 27 ? 2 : 0
+        work["x_restrict"] = ([18, 26].contains(pair.0) || pair.0 >= 43) ? 1 : pair.0 == 27 ? 2 : 0
         return work
       }
       if url.path == "/v1/illust/detail", let work = works.first {

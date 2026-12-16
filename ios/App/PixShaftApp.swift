@@ -1,3 +1,4 @@
+import ImageIO
 import Observation
 import OSLog
 import PixShaftCore
@@ -209,6 +210,8 @@ enum EligibleArtworkSource: Hashable {
 struct EligibleArtworkFeed<Header: View>: View {
   @Environment(SessionStore.self) private var session
   @Environment(AppPreferences.self) private var preferences
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var selection: EligibleArtworkRoute?
   let source: EligibleArtworkSource
   let emptyMessage: String
   @ViewBuilder var header: () -> Header
@@ -240,14 +243,20 @@ struct EligibleArtworkFeed<Header: View>: View {
           return batch.filtering { filter.allows($0) }
         }
       ) { items in
-        ArtworkGrid(artworks: items, restrictedCard: { item, ratio in
+        ArtworkGrid(artworks: items, restrictedCard: { item, ratio, launch, namespace in
           AnyView(
-            NavigationLink {
-              EligibleArtworkDetail(id: item.id, owner: owner, revision: revision)
+            Button {
+              guard preferences.showsRestrictedRanking, session.revision == revision,
+                    session.user?.id == owner else { return }
+              launch.capture()
+              selection = EligibleArtworkRoute(id: item.id, owner: owner, revision: revision,
+                                               namespace: namespace, launch: launch,
+                                               ratio: ratio, policy: preferences.filterRevision)
             } label: {
               VStack(alignment: .leading, spacing: 4) {
                 EligibleArtworkImage(url: item.uncroppedThumbnail ?? item.thumbnail,
-                                     ratio: ratio, owner: owner, revision: revision)
+                                     ratio: ratio, owner: owner, revision: revision,
+                                     galleryArtworkID: item.id)
                 Text(item.title).font(.caption.weight(.semibold)).lineLimit(1)
                 Text(item.creator).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
               }
@@ -261,23 +270,60 @@ struct EligibleArtworkFeed<Header: View>: View {
         })
       }
       .id(revision)
+      .navigationDestination(item: $selection) { route in
+        let detail = EligibleArtworkDetail(route: route)
+        if #available(iOS 18, *), !reduceMotion, route.launch.selected != nil {
+          detail.navigationTransition(.zoom(sourceID: route.id, in: route.namespace))
+            .onAppear { note("nativeZoom", route: route) }
+        } else {
+          detail.onAppear { note("standardPush", route: route) }
+        }
+      }
+      .onChange(of: session.revision) { _, _ in
+        selection?.launch.release()
+        selection = nil
+      }
     }
   }
+
+  private func note(_ event: String, route: EligibleArtworkRoute) {
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.ratedMotion {
+      GalleryMotionFixture.note(event, id: route.id, x: Double(route.launch.selected?.size.width ?? 0))
+    }
+    #endif
+    route.launch.release()
+  }
+}
+
+private struct EligibleArtworkRoute: Hashable {
+  let id: Int64
+  let owner: Int64
+  let revision: UUID
+  let namespace: Namespace.ID
+  let launch: GalleryLaunch
+  let ratio: Double
+  let policy: Int
 }
 
 private struct EligibleArtworkDetail: View {
   @Environment(SessionStore.self) private var session
   @Environment(AppPreferences.self) private var preferences
-  let id: Int64
-  let owner: Int64
-  let revision: UUID
+  let route: EligibleArtworkRoute
+  @State private var preview: UIImage?
   @State private var work: Artwork?
   @State private var failure: String?
   @State private var retry = 0
   @State private var pageIndex = 0
 
+  init(route: EligibleArtworkRoute) {
+    self.route = route
+    _preview = State(initialValue: route.launch.selected)
+  }
+
   private var allowed: Bool {
-    preferences.showsRestrictedRanking && session.user?.id == owner && session.revision == revision
+    preferences.showsRestrictedRanking && session.user?.id == route.owner
+      && session.revision == route.revision && preferences.filterRevision == route.policy
   }
 
   var body: some View {
@@ -289,8 +335,11 @@ private struct EligibleArtworkDetail: View {
           VStack(alignment: .leading, spacing: 12) {
             if work.pages.indices.contains(pageIndex) {
               let page = work.pages[pageIndex]
-              EligibleArtworkImage(url: page.image, ratio: GalleryLayout.imageRatio(width: page.width, height: page.height),
-                                   owner: owner, revision: revision, fitsImage: true)
+              EligibleArtworkImage(
+                url: page.image, ratio: route.ratio, owner: route.owner, revision: route.revision,
+                fitsImage: true, openingCover: pageIndex == 0 ? preview : nil
+              )
+              .id(pageIndex)
             }
             if work.pages.count > 1 {
               HStack {
@@ -314,6 +363,12 @@ private struct EligibleArtworkDetail: View {
         }
       } else if let failure {
         ShaftStatus(title: "无法加载作品", icon: "photo.badge.exclamationmark", message: failure) { retry += 1 }
+      } else if let preview {
+        ScrollView {
+          Image(uiImage: preview).resizable().scaledToFit().frame(maxWidth: 720).padding(16)
+            .accessibilityHidden(true)
+          ProgressView("加载作品…")
+        }
       } else {
         ProgressView("加载作品…")
       }
@@ -325,7 +380,7 @@ private struct EligibleArtworkDetail: View {
       failure = nil
       do {
         let item = try await session.request { access in
-          try await session.client.eligibleArtwork(id: id, access: access)
+          try await session.client.eligibleArtwork(id: route.id, access: access)
         }
         guard allowed, !Task.isCancelled else { return }
         work = item
@@ -333,7 +388,17 @@ private struct EligibleArtworkDetail: View {
         if allowed, !Task.isCancelled { failure = error.localizedDescription }
       }
     }
-    .onChange(of: allowed) { _, visible in if !visible { work = nil } }
+    .onChange(of: allowed) { _, visible in
+      if !visible {
+        work = nil
+        preview = nil
+        route.launch.release()
+      }
+    }
+    .onDisappear {
+      preview = nil
+      route.launch.release()
+    }
   }
 }
 
@@ -345,6 +410,8 @@ private struct EligibleArtworkImage: View {
   let owner: Int64
   let revision: UUID
   var fitsImage = false
+  var galleryArtworkID: Int64?
+  var openingCover: UIImage?
   @State private var image: UIImage?
 
   private var allowed: Bool {
@@ -355,8 +422,10 @@ private struct EligibleArtworkImage: View {
     ShaftTheme.placeholder
       .aspectRatio(ratio, contentMode: .fit)
       .overlay {
-        if allowed, let image {
-          Image(uiImage: image).resizable().aspectRatio(contentMode: fitsImage ? .fit : .fill)
+        if allowed, let galleryArtworkID {
+          GalleryReadingBitmap(image: image, id: galleryArtworkID)
+        } else if allowed, let displayed = image ?? openingCover {
+          Image(uiImage: displayed).resizable().aspectRatio(contentMode: fitsImage ? .fit : .fill)
         } else {
           Image(systemName: "photo").foregroundStyle(.secondary)
         }
@@ -367,8 +436,28 @@ private struct EligibleArtworkImage: View {
         image = nil
         guard allowed, let url, let bytes = try? await session.client.image(at: url, route: .official),
               allowed, !Task.isCancelled else { return }
-        image = UIImage(data: bytes)
+        let size = fitsImage ? 1800 : 840
+        let decoder = Task.detached(priority: .userInitiated) { Self.decode(bytes, size: size) }
+        let bitmap = await withTaskCancellationHandler { await decoder.value } onCancel: { decoder.cancel() }
+        guard allowed, !Task.isCancelled, let bitmap else { return }
+        image = UIImage(cgImage: bitmap.image)
       }
+  }
+
+  private struct Decoded: @unchecked Sendable { let image: CGImage }
+
+  private nonisolated static func decode(_ data: Data, size: Int) -> Decoded? {
+    // Never goes through the shared image cache or a proxy. This bitmap only
+    // exists in the current eligible cell/route, isolated by session and setting.
+    guard !Task.isCancelled, let source = CGImageSourceCreateWithData(
+      data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary
+    ), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: size,
+      kCGImageSourceShouldCacheImmediately: true,
+    ] as CFDictionary), !Task.isCancelled else { return nil }
+    return Decoded(image: image)
   }
 }
 

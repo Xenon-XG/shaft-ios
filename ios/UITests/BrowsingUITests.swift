@@ -1728,6 +1728,37 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testRatedWaterfallReusesDecodedReadingMotionAndNativeZoom() async throws {
+    let app = launch(["--gallery-rated-motion", "-showRestrictedRanking.v1", "YES"])
+    let rank = app.tabBars.buttons["R-18"]
+    XCTAssertTrue(rank.waitForExistence(timeout: 10))
+    rank.tap()
+    let first = app.buttons["eligible.artwork.43"]
+    let second = app.buttons["eligible.artwork.44"]
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    XCTAssertTrue(second.waitForExistence(timeout: 10))
+    XCTAssertNotEqual(first.frame.minX.rounded(), second.frame.minX.rounded())
+    try await Task.sleep(for: .milliseconds(850))
+    first.tap()
+    XCTAssertTrue(app.staticTexts["eligible.detail.title"].waitForExistence(timeout: 10))
+    capture("rated-motion-detail", app)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    let scroll = app.scrollViews.firstMatch
+    let low = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.82))
+    let high = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.29))
+    for _ in 0..<5 {
+      low.press(forDuration: 0.05, thenDragTo: high)
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    for _ in 0..<5 {
+      high.press(forDuration: 0.05, thenDragTo: low)
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    capture("rated-motion-return", app)
+  }
+
+  @MainActor
   private func launch(_ arguments: [String] = []) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + arguments
