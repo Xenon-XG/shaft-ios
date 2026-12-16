@@ -11,7 +11,7 @@ public actor GalleryMotionFixture {
   public static let bookmark = ProcessInfo.processInfo.arguments.contains("--gallery-bookmark")
   private static let slowCover = bookmark && ProcessInfo.processInfo.arguments.contains("--delayed-related")
   private static let surface = bookmark && ProcessInfo.processInfo.arguments.contains("--gallery-surface")
-  public static let lifecycleScenario: String? = ["off", "lock", "inflight", "account", "tab"].first {
+  public static let lifecycleScenario: String? = ["off", "lock", "inflight", "account", "tab", "quiettab"].first {
     ProcessInfo.processInfo.arguments.contains("--gallery-lifecycle-\($0)")
   }
   public static let enabled = normal || reduceMotion || bookmark || lifecycleScenario != nil
@@ -119,7 +119,9 @@ public actor GalleryMotionFixture {
             try await Task.sleep(for: .milliseconds(100))
           }
         }
-        if scenario == "tab" && request > 1 {
+        if scenario == "quiettab" && request == 2 {
+          try await Task.sleep(for: .milliseconds(5800))
+        } else if scenario == "tab" && request > 1 {
           // Leave enough wall time to see the progress state on a busy
           // simulator. A fourth request fails without removing retained art.
           try await Task.sleep(for: .milliseconds(request == 2 ? 6200 : request == 3 ? 3500 : 1250))
@@ -135,7 +137,7 @@ public actor GalleryMotionFixture {
         throw PixivError.unexpectedResponse
       }
       Self.note("homeResponse", id: account, x: Double(request))
-      if scenario == "tab" {
+      if scenario == "tab" || scenario == "quiettab" {
         let lead = request == 1 ? 1 : 25 + (request - 2) * 2
         ids = [lead, lead + 1] + Array(3...24)
       } else {

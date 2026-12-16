@@ -136,6 +136,7 @@ final class BrowsingUITests: XCTestCase {
     XCTAssertFalse(status.exists)
     XCTAssertFalse(card(1).exists)
     try await Task.sleep(for: .milliseconds(1550))
+    XCTAssertFalse(app.descendants(matching: .any)["home.refresh.result"].exists)
     capture("28e-after-top-refresh", app)
 
     descend()
@@ -149,6 +150,7 @@ final class BrowsingUITests: XCTestCase {
       compact.doubleTap()
     }
     XCTAssertTrue(status.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertEqual(status.label, "正在刷新")
     capture("28g-refresh-while-returning", app)
     XCTAssertTrue(card(27).waitForExistence(timeout: 18))
     XCTAssertFalse(status.exists)
@@ -167,6 +169,30 @@ final class BrowsingUITests: XCTestCase {
     try await Task.sleep(for: .milliseconds(1500))
     capture("28j-pull-refresh", app)
     app.terminate()
+  }
+
+  @MainActor
+  func testHomeTabReducedMotionKeepsAStaticSnail() async throws {
+    guard ProcessInfo.processInfo.environment["EXPECT_HOME_PAIRS"] == "1" else {
+      throw XCTSkip("Requires the deterministic Home-tab transport.")
+    }
+    let app = launch(homeLifecycleArgs("quiettab", lock: false) + ["--gallery-motion-reduced"])
+    let home = app.tabBars.buttons["首页"]
+    let status = app.descendants(matching: .any)["home.refresh.active"]
+    XCTAssertTrue(app.buttons["artwork-1"].waitForExistence(timeout: 20))
+    try await Task.sleep(for: .milliseconds(1650))
+    home.doubleTap()
+    XCTAssertTrue(status.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertEqual(status.label, "正在刷新")
+    capture("28k-reduced-motion-static-snail", app)
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertTrue(status.exists)
+    capture("28l-reduced-motion-same-snail", app)
+    XCTAssertTrue(app.buttons["artwork-25"].waitForExistence(timeout: 16))
+    XCTAssertFalse(status.exists)
+    try await Task.sleep(for: .milliseconds(1400))
+    XCTAssertFalse(app.descendants(matching: .any)["home.refresh.result"].exists)
+    capture("28m-reduced-finished", app)
   }
 
   @MainActor

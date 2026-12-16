@@ -19,7 +19,7 @@ extension EnvironmentValues {
 
 private func homeGestureNote(_ event: String, _ y: CGFloat = 0) {
   #if DEBUG && targetEnvironment(simulator)
-  if GalleryMotionFixture.lifecycleScenario == "tab" {
+  if GalleryMotionFixture.lifecycleScenario == "tab" || GalleryMotionFixture.lifecycleScenario == "quiettab" {
     GalleryMotionFixture.note(event, id: 0, x: Double(y))
   }
   #endif
@@ -28,10 +28,12 @@ private func homeGestureNote(_ event: String, _ y: CGFloat = 0) {
 @MainActor @Observable
 private final class HomeTabInteraction: NSObject {
   enum Feedback: String {
-    case refreshing = "刷新中", updated = "已刷新", failed = "刷新失败"
+    case refreshing = "正在刷新", updated = "刷新完成", failed = "刷新失败"
   }
 
   private(set) var feedback: Feedback?
+  private(set) var started = Date()
+  private(set) var finished: Date?
   @ObservationIgnored private var request: UUID?
   @ObservationIgnored private weak var scroll: UIScrollView?
   @ObservationIgnored private var display: CADisplayLink?
@@ -104,6 +106,8 @@ private final class HomeTabInteraction: NSObject {
   func begin() -> UUID {
     let token = UUID()
     request = token
+    started = Date()
+    finished = nil
     feedback = .refreshing
     homeGestureNote("showRefresh")
     return token
@@ -117,6 +121,7 @@ private final class HomeTabInteraction: NSObject {
 
   func finish(_ token: UUID, success: Bool) {
     guard token == request else { return }
+    finished = Date()
     feedback = success ? .updated : .failed
     homeGestureNote(success ? "showUpdated" : "showFailure")
     Task { @MainActor [weak self] in
@@ -128,27 +133,103 @@ private final class HomeTabInteraction: NSObject {
   }
 }
 
+// The white snail from AppIcon.appiconset, drawn in its 1024-unit grid.
+// Its foot reaches forward, the shell catches up and the two feelers lift
+// in succession. A completed refresh lets the current stride settle back
+// into the original still icon instead of continuing to spin.
+private struct PixShaftRefreshMark: View {
+  let started: Date
+  let finished: Date?
+  let reduced: Bool
+
+  var body: some View {
+    Group {
+      if reduced {
+        face(0)
+      } else {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { clock in
+          let turns = max(0, clock.date.timeIntervalSince(started) / 1.02)
+          let limit = finished.map { max(1, ceil($0.timeIntervalSince(started) / 1.02)) }
+          face(CGFloat(min(turns, limit ?? turns).truncatingRemainder(dividingBy: 1)))
+        }
+      }
+    }
+    .frame(width: 28, height: 28)
+    .accessibilityHidden(true)
+  }
+
+  private func face(_ phase: CGFloat) -> some View {
+    Canvas { context, size in
+      let unit = size.width / 1024
+      context.scaleBy(x: unit, y: unit)
+      let blue = Color(red: 16.0 / 255, green: 183.0 / 255, blue: 245.0 / 255)
+      let tile = Path(roundedRect: CGRect(x: 0, y: 0, width: 1024, height: 1024),
+                      cornerRadius: 228, style: .continuous)
+      context.fill(tile, with: .color(blue))
+
+      func lift(_ peak: CGFloat, _ span: CGFloat) -> CGFloat {
+        let x = max(0, 1 - abs(phase - peak) / span)
+        return x * x * (3 - 2 * x)
+      }
+      let lean = lift(0.30, 0.29) * 86 - lift(0.76, 0.23) * 30
+      let push = lift(0.63, 0.33)
+      let head = CGPoint(x: 725 + lean, y: 435 - 50 * lift(0.38, 0.36))
+      let shell = CGPoint(x: 396 + 76 * push - 42 * lift(0.25, 0.25),
+                          y: 578 - 60 * lift(0.50, 0.39))
+
+      var stem = Path()
+      stem.move(to: CGPoint(x: 223 + 74 * push, y: 760))
+      stem.addLine(to: CGPoint(x: 725 + 28 * push, y: 760))
+      stem.addLine(to: head)
+      context.stroke(stem, with: .color(.white),
+                     style: StrokeStyle(lineWidth: 112, lineCap: .round, lineJoin: .round))
+      // Opening and closing the shell makes rotation visible on a 28 pt tile.
+      let gap = 52 * lift(0.5, 0.45)
+      let turn = Double(phase * 360 - 200)
+      var ring = Path()
+      ring.addArc(center: shell, radius: 179, startAngle: .degrees(turn + Double(gap)),
+                  endAngle: .degrees(turn + 359.99 - Double(gap)), clockwise: false)
+      context.stroke(ring, with: .color(.white),
+                     style: StrokeStyle(lineWidth: 112, lineCap: .round))
+      for index in 0...1 {
+        let raised = lift(index == 0 ? 0.27 : 0.43, 0.22)
+        let x = head.x + (index == 0 ? -69 : 74)
+        let y = 287 - 148 * raised + 29 * lift(0.72, 0.15)
+        let dot = Path(ellipseIn: CGRect(x: x - 54, y: y - 54, width: 108, height: 108))
+        context.fill(dot, with: .color(.white))
+      }
+    }
+  }
+}
+
 private struct HomeRefreshNotice: View {
   let interaction: HomeTabInteraction
-  @Environment(\.accessibilityReduceMotion) private var reduced
+  @Environment(\.accessibilityReduceMotion) private var systemReduced
+  private var reduced: Bool {
+    #if DEBUG && targetEnvironment(simulator)
+    systemReduced || GalleryMotionFixture.reduceMotion
+    #else
+    systemReduced
+    #endif
+  }
 
   var body: some View {
     ZStack {
       if let status = interaction.feedback {
-        HStack(spacing: 5) {
-          if status == .refreshing {
-            ProgressView().controlSize(.small)
-          } else {
-            Image(systemName: status == .updated ? "checkmark" : "exclamationmark.circle")
-          }
+        HStack(spacing: 7) {
+          PixShaftRefreshMark(
+            started: interaction.started, finished: interaction.finished, reduced: reduced)
           Text(status.rawValue)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: true, vertical: false)
         }
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(.primary)
-        .padding(.vertical, 7)
-        .padding(.horizontal, 11)
+        .padding(.vertical, 4)
+        .padding(.leading, 5)
+        .padding(.trailing, 11)
         .background(.regularMaterial, in: Capsule())
-        .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
+        .overlay { Capsule().stroke(.primary.opacity(0.08), lineWidth: 0.5) }
+        .shadow(color: .black.opacity(0.11), radius: 5, y: 2)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(status.rawValue)
         .accessibilityIdentifier(status == .refreshing ? "home.refresh.active" : "home.refresh.result")
@@ -156,7 +237,7 @@ private struct HomeRefreshNotice: View {
         .onAppear { homeGestureNote("noticeVisible") }
       }
     }
-    .animation(reduced ? nil : .easeOut(duration: 0.14), value: interaction.feedback)
+    .animation(reduced ? nil : .easeOut(duration: 0.14), value: interaction.feedback != nil)
     .allowsHitTesting(false)
   }
 }
@@ -170,7 +251,11 @@ private struct HomeTabTouchReader: UIViewRepresentable {
 
   func updateUIView(_ view: Observer, context: Context) {
     view.interaction = interaction
+    #if DEBUG && targetEnvironment(simulator)
+    view.reduced = reduced || GalleryMotionFixture.reduceMotion
+    #else
     view.reduced = reduced
+    #endif
     view.refresh = refresh
   }
 
@@ -307,8 +392,9 @@ struct DiscoverView: View {
             .overlay(alignment: .top) {
               if !pureBrowsing {
                 HomeRefreshNotice(interaction: tabInteraction)
-                  .padding(.top, geometry.safeAreaInsets.top + (typeSize.isAccessibilitySize ? 106 : 18))
-                  .padding(.trailing, typeSize.isAccessibilitySize ? 0 : 40)
+                  .padding(.top, geometry.safeAreaInsets.top + (typeSize.isAccessibilitySize ? 106
+                    : geometry.size.width < 386 || typeSize > .large ? 60 : 16))
+                  .padding(.trailing, typeSize > .large || geometry.size.width < 386 ? 0 : 38)
               } else {
                 LinearGradient(colors: [ShaftTheme.background.opacity(0.82), .clear],
                                startPoint: .top, endPoint: .bottom)
