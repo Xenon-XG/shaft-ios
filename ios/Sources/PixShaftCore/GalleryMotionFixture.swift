@@ -23,7 +23,14 @@ public actor GalleryMotionFixture {
   private nonisolated(unsafe) static var inspectedSnapshot = false
   private nonisolated(unsafe) static var blankInViewport = Set<Int64>()
   public static let ratedMotion = ProcessInfo.processInfo.arguments.contains("--gallery-rated-motion")
-  public static let rated = ratedMotion || ProcessInfo.processInfo.arguments.contains("--gallery-rated")
+  public static let searchRunway = ProcessInfo.processInfo.arguments.contains("--gallery-search-runway")
+  public static let searchRunwayBaseline = searchRunway &&
+    ProcessInfo.processInfo.arguments.contains("--search-runway-off")
+  static let searchRunwayGated = searchRunway &&
+    ProcessInfo.processInfo.arguments.contains("--search-runway-gated")
+  static let searchRunwayStale = searchRunway &&
+    ProcessInfo.processInfo.arguments.contains("--search-runway-stale")
+  public static let rated = searchRunway || ratedMotion || ProcessInfo.processInfo.arguments.contains("--gallery-rated")
   public static let enabled = normal || reduceMotion || bookmark || rated || lifecycleScenario != nil
   private static let history = bookmark && ProcessInfo.processInfo.arguments.contains("--related-history")
   private var saved = Set<Int>()
@@ -68,7 +75,9 @@ public actor GalleryMotionFixture {
     lock.withLock {
       if stage == "readingCache" { inspectedSnapshot = true }
       if stage == "waitingVisible" { blankInViewport.insert(id) }
-      let mode = lifecycleScenario.map { "lifecycle-\($0)" }
+      let mode = searchRunway ? searchRunwayBaseline ? "search-baseline"
+        : searchRunwayGated ? "search-gated" : searchRunwayStale ? "search-stale" : "search-ahead"
+        : lifecycleScenario.map { "lifecycle-\($0)" }
         ?? (surface ? "surface" : history ? "history" : slowCover ? "slow" : bookmark && reduceMotion ? "quiet"
           : bookmark ? "bookmark" : reduceMotion ? "reduced" : ratedMotion ? "rated-motion" : "normal")
       let file = URL.cachesDirectory.appending(path: "gallery-\(mode).tsv")
@@ -96,7 +105,10 @@ public actor GalleryMotionFixture {
         Self.note("detailResponse", id: id)
         return (bytes, http)
       }
-      if Self.ratedMotion, [51, 52].contains(id) {
+      if Self.searchRunway {
+        let delay = id == 201 ? 1100 : id == 202 ? 1450 : id >= 200 ? 320 : 120
+        try await Task.sleep(for: .milliseconds(delay))
+      } else if Self.ratedMotion, [51, 52].contains(id) {
         // Ninth and tenth covers are outside the one-shot first wave.
         for _ in 0..<450 {
           if Self.lock.withLock({ Self.blankInViewport.contains(id) }) { break }
@@ -165,6 +177,38 @@ public actor GalleryMotionFixture {
       let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
       let ids: [Int]
       var ratedNext: String?
+      if Self.searchRunway && url.path == "/v1/search/illust" {
+        let word = query.first(where: { $0.name == "word" })?.value
+        let next = query.first(where: { $0.name == "offset" })?.value
+        let known = word == "scenic runway" || word == "coastal runway"
+        let index = next == nil ? 1 : next == "30" ? 2 : 3
+        Self.note("searchNetwork", id: Int64(known ? index : 10), x: Self.searchRunwayGated ? 1 : 0)
+        let ids: [Int]
+        if !known {
+          ids = [301, 302]
+        } else if index == 1 {
+          ids = Array(101...126)
+        } else if index == 2 {
+          do { try await Task.sleep(for: .milliseconds(Self.searchRunwayStale ? 40_000 : 1600)) }
+          catch {
+            Self.note("searchCancelled", id: Int64(index))
+            throw error
+          }
+          ids = [125, 126] + Array(201...220)
+        } else {
+          ids = Array(251...272)
+        }
+        var runway: [String: Any] = ["illusts": Self.works(ids, namespace: namespace, favorites: []).map { item in
+          var copy = item
+          copy["x_restrict"] = Self.searchRunwayGated && known ? 1 : 0
+          return copy
+        }]
+        if known, index < 3 {
+          runway["next_url"] = "https://app-api.pixiv.net/v1/search/illust?word=\(word == "coastal runway" ? "coastal" : "scenic")%20runway&offset=\(index * 30)"
+        }
+        Self.note("searchBatch", id: Int64(known ? index : 10))
+        return (try JSONSerialization.data(withJSONObject: runway), http)
+      }
       switch url.path {
       case "/v1/illust/recommended": ids = [16, 17]
       case "/v1/search/illust":

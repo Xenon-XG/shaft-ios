@@ -28,11 +28,11 @@ jobs:
   smoke:
     name: ${{ matrix.group }}
     runs-on: macos-26
-    timeout-minutes: 38
+    timeout-minutes: 42
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(startsWith(github.ref, 'refs/heads/fix/ios-reader-flow-departure') && '["home","search","protected","edges"]' || startsWith(github.ref, 'refs/heads/fix/ios-reader-flow-return') && '["reading","edges","rated","home","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-reader-flow') && '["reading","edges","rated","home","lifecycle","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press-handoff') && '["home","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press') && '["home"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab') && '["home","lifecycle","motion","card"]' || '["card","lifecycle","motion","navigation","shelf","home"]') }}
+        group: ${{ fromJSON(startsWith(github.ref, 'refs/heads/fix/ios-reader-flow-search-prefetch') && '["runway"]' || startsWith(github.ref, 'refs/heads/fix/ios-reader-flow-departure') && '["home","search","protected","edges"]' || startsWith(github.ref, 'refs/heads/fix/ios-reader-flow-return') && '["reading","edges","rated","home","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-reader-flow') && '["reading","edges","rated","home","lifecycle","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press-handoff') && '["home","motion","card"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab-press') && '["home"]' || startsWith(github.ref, 'refs/heads/fix/ios-home-tab') && '["home","lifecycle","motion","card"]' || '["card","lifecycle","motion","navigation","shelf","home"]') }}
     env:
       GROUP: ${{ matrix.group }}
     steps:
@@ -69,7 +69,7 @@ jobs:
           fi
           xcrun simctl status_bar "$SIM" override --time '9:41'
       - name: Run independent interaction checks
-        timeout-minutes: 19
+        timeout-minutes: 26
         run: |
           set -euo pipefail
           case "$GROUP" in
@@ -80,6 +80,10 @@ jobs:
             edges)
               tests=(testDecodedArtworkTracksBothViewportEdges testHomeHasNoManualFullscreenButton testDiscoverControlsScrollAwayAndReturn)
               export TEST_RUNNER_EXPECT_READING_FLOW=1
+              ;;
+            runway)
+              tests=(testSearchWaterfallLoadsTheNextPageBeforeTheEnd testSearchWaterfallFooterBaseline testEligibleSearchWaterfallPrimesTheNextEligiblePage testLeavingSearchCancelsItsPendingNextPage)
+              export TEST_RUNNER_EXPECT_SEARCH_RUNWAY=1
               ;;
             search) tests=(testUnifiedSearchFocusRecentAndOfficialLinks testMultiWordSearchStaysInOneEditableField testPinnedSearchRestoresFiltersAfterRelaunch) ;;
             protected) tests=(testEligibleSearchRatingAndRankingWaterfallOpenNativeDetail testRatedWaterfallReusesDecodedReadingMotionAndNativeZoom) ;;
@@ -119,6 +123,14 @@ jobs:
             ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
             -resultBundlePath "$RUNNER_TEMP/Review.xcresult" \
             "${selectors[@]}" test-without-building | tee "$RUNNER_TEMP/$GROUP.log"
+      - name: Verify early paginated Search and the real cover requests
+        if: always() && matrix.group == 'runway'
+        run: |
+          set -euo pipefail
+          container=$(xcrun simctl get_app_container "$SIM" org.pixshaft.ios data)
+          cp "$container"/Library/Caches/gallery-search-*.tsv "$RUNNER_TEMP/"
+          python3 ios/UITests/verify-search-runway.py "$RUNNER_TEMP" | tee "$RUNNER_TEMP/gallery-verdict.log"
+          test -s "$RUNNER_TEMP/gallery.mov"
       - name: Verify real reading, navigation and viewport motion
         if: always() && (matrix.group == 'reading' || matrix.group == 'edges')
         run: |

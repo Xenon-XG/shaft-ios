@@ -1215,6 +1215,11 @@ struct ArtworkFeedView<Header: View>: View {
     return filter
   }
 
+  private var searchPagingLane: SearchCoverWarmup.Lane? {
+    if case .search = feed { return .ordinary }
+    return nil
+  }
+
   var body: some View {
     #if DEBUG && targetEnvironment(simulator)
     let key = GalleryMotionFixture.enabled ? nil : feed.snapshotKey(accountID: session.user?.id)
@@ -1228,7 +1233,7 @@ struct ArtworkFeedView<Header: View>: View {
       feed: feed, emptyMessage: emptyMessage,
       contentRevision: contentRevision &+ preferences.filterRevision,
       fallbackURL: feed.pixivWebURL,
-      immersive: immersive,
+      immersive: immersive, searchPagingLane: searchPagingLane,
       snapshot: snapshotReader,
       retainedModel: retainedModel,
       header: header,
@@ -1264,6 +1269,78 @@ struct ArtworkFeedView<Header: View>: View {
   }
 }
 
+/// Scroll geometry is quantized to one third of a viewport. This is a
+/// runway, not a per-row appear callback: a very fast swipe can load while
+/// the current results still fill several hundred points below the screen.
+private struct SearchRunway: Equatable, Sendable {
+  let band: Int
+  let quartersRemaining: Int
+  let short: Bool
+
+  static let unknown = Self(band: -1, quartersRemaining: Int.max, short: false)
+
+  static func measure(_ proxy: GeometryProxy) -> Self {
+    // bounds(of:) converts the scroll viewport INTO this content's coordinates.
+    guard let viewport = proxy.bounds(of: .scrollView), viewport.height >= 40,
+          viewport.height.isFinite, viewport.minY.isFinite, proxy.size.height.isFinite
+    else { return .unknown }
+    let runway = max(0, proxy.size.height - viewport.maxY)
+    let band = max(0, viewport.minY / viewport.height * 3)
+    return Self(band: Int(min(100_000, band)),
+                quartersRemaining: Int(min(100_000, runway / viewport.height * 4).rounded(.up)),
+                short: proxy.size.height < viewport.height * 1.45)
+  }
+}
+
+@MainActor
+private final class SearchPagingDriver {
+  let covers = SearchCoverWarmup()
+  var sample = SearchRunway.unknown
+  var lastBand: Int?
+  private(set) var scope: AnyHashable?
+  private var request: Task<Void, Never>?
+  private var receipt = UUID()
+
+  func useScope(_ value: AnyHashable) {
+    guard scope != value else { return }
+    cancel()
+    scope = value
+    resetRunway()
+  }
+
+  func resetRunway() {
+    lastBand = nil
+    sample = .unknown
+  }
+
+  func cancel() {
+    receipt = UUID()
+    request?.cancel()
+    request = nil
+    covers.discard()
+  }
+
+  func eligible(_ position: SearchRunway) -> Bool {
+    defer { sample = position }
+    guard position.band >= 0, position.quartersRemaining <= 9,
+          position.band >= sample.band,
+          position.band >= 1 || (lastBand == nil && position.short) else { return false }
+    return lastBand.map { position.band > $0 } ?? true
+  }
+
+  func start(_ read: @escaping @MainActor () async -> Void) {
+    guard request == nil else { return }
+    receipt = UUID()
+    let id = receipt
+    lastBand = max(0, sample.band)
+    request = Task { @MainActor [weak self] in
+      defer { if self?.receipt == id { self?.request = nil } }
+      guard !Task.isCancelled else { return }
+      await read()
+    }
+  }
+}
+
 struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: View, Header: View>: View {
   @Environment(SessionStore.self) private var session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1281,17 +1358,20 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
   var partialEmptyMessage: String?
   var fallbackURL: URL?
   var immersive = false
+  var searchPagingLane: SearchCoverWarmup.Lane?
   var snapshot: FeedModel<Source, Item>.SnapshotReader? = nil
   let header: () -> Header
   let loadPage: FeedModel<Source, Item>.Loader
   @ViewBuilder let content: ([Item]) -> Content
   private let retainedModel: FeedModel<Source, Item>?
   @State private var temporaryModel = FeedModel<Source, Item>()
+  @State private var searchPaging = SearchPagingDriver()
   private var model: FeedModel<Source, Item> { retainedModel ?? temporaryModel }
 
   init(
     feed: Source, emptyMessage: String, contentRevision: Int = 0, usesAccount: Bool = true,
     partialEmptyMessage: String? = nil, fallbackURL: URL? = nil, immersive: Bool = false,
+    searchPagingLane: SearchCoverWarmup.Lane? = nil,
     snapshot: FeedModel<Source, Item>.SnapshotReader? = nil,
     retainedModel: FeedModel<Source, Item>? = nil,
     @ViewBuilder header: @escaping () -> Header = { EmptyView() },
@@ -1304,6 +1384,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     self.partialEmptyMessage = partialEmptyMessage
     self.fallbackURL = fallbackURL
     self.immersive = immersive
+    self.searchPagingLane = searchPagingLane
     self.snapshot = snapshot
     self.retainedModel = retainedModel
     self.header = header
@@ -1331,8 +1412,20 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
     let content: Int
   }
 
+  private var identity: FeedIdentity {
+    FeedIdentity(feed: feed, session: session.revision, content: contentRevision)
+  }
+
+  private var usesSearchRunway: Bool {
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.searchRunwayBaseline { return false }
+    #endif
+    return searchPagingLane != nil
+  }
+
   var body: some View {
     let isCurrent = model.isCurrent(feed, session: session.revision, contentRevision: contentRevision)
+    let tracksSearch = searchPagingLane != nil
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(spacing: 12) {
@@ -1374,6 +1467,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
               .environment(\.galleryRefreshHandoff, retainedModel == nil ? nil : interaction?.covers)
               .environment(\.relatedArtworkIDs, model.relatedIDs)
               .environment(\.galleryBookmarkConfirmation, afterBookmark)
+              .environment(\.searchCoverWarmup, usesSearchRunway ? searchPaging.covers : nil)
           }
 
           if isCurrent && model.isLoadingMore {
@@ -1387,7 +1481,7 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
                    systemImage: model.pagingError == nil ? "arrow.down" : "arrow.clockwise") { nextPage() }
               .buttonStyle(ShaftPrimaryButton())
               .onAppear {
-                if model.pageAddedItems, model.pagingError == nil { nextPage() }
+                if !usesSearchRunway, model.pageAddedItems, model.pagingError == nil { nextPage() }
               }
           }
         }
@@ -1396,6 +1490,11 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
         .id("feed-start")
+        .onGeometryChange(for: SearchRunway.self) {
+          tracksSearch ? SearchRunway.measure($0) : .unknown
+        } action: {
+          considerNextSearchPage($0)
+        }
         .background {
           if retainedModel != nil, (homeSelected || immersive), let interaction {
             HomeTabTouchReader(interaction: interaction, reduced: reduceMotion,
@@ -1418,7 +1517,10 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
       .onChange(of: homeSelected) { _, active in
         if !active { model.inspectSnapshot() }
       }
-      .onDisappear { model.inspectSnapshot() }
+      .onDisappear {
+        model.inspectSnapshot()
+        searchPaging.cancel()
+      }
     }
     .background(ShaftTheme.background)
     .refreshable {
@@ -1429,18 +1531,63 @@ struct PagedFeedView<Source: Hashable, Item: Identifiable & Sendable, Content: V
       #endif
       await refresh()
     }
-    .task(id: FeedIdentity(feed: feed, session: session.revision, content: contentRevision)) {
+    .task(id: identity) {
+      if searchPagingLane != nil { searchPaging.useScope(AnyHashable(identity)) }
       await refresh(automatic: true)
+      if !Task.isCancelled { considerNextSearchPage(searchPaging.sample) }
     }
   }
 
-  private func nextPage() {
-    Task {
-      await model.loadMore(feed, session: session, usesAccount: usesAccount, using: loadPage)
+  private func considerNextSearchPage(_ position: SearchRunway) {
+    guard searchPagingLane != nil, searchPaging.scope == AnyHashable(identity) else { return }
+    let available = searchPaging.eligible(position)
+    guard usesSearchRunway, available, model.pagingError == nil, model.pageAddedItems else { return }
+    nextPage(ahead: true)
+  }
+
+  private func nextPage(ahead: Bool = false) {
+    guard model.isCurrent(feed, session: session.revision, contentRevision: contentRevision),
+          !model.isLoading, !model.isLoadingMore, let cursor = model.cursor else { return }
+    #if DEBUG && targetEnvironment(simulator)
+    if GalleryMotionFixture.searchRunway, searchPagingLane != nil {
+      GalleryMotionFixture.note(ahead ? "searchAhead" : "searchFooter", id: Int64(model.items.count),
+                                x: Double(searchPaging.sample.quartersRemaining) / 4)
+    }
+    #endif
+    guard usesSearchRunway, let lane = searchPagingLane else {
+      Task { await model.loadMore(feed, session: session, usesAccount: usesAccount, using: loadPage) }
+      return
+    }
+    let expected = identity
+    let token = AnyHashable(expected)
+    let policy = preferences.filterRevision
+    let requiresEligibility = lane == .eligible
+    let route = preferences.imageRoute
+    let square = !requiresEligibility && !typeSize.isAccessibilitySize && preferences.galleryLayout == .grid
+    searchPaging.start {
+      guard searchPaging.scope == token, model.cursor == cursor,
+            model.isCurrent(expected.feed, session: expected.session, contentRevision: expected.content),
+            session.revision == expected.session, preferences.filterRevision == policy,
+            !requiresEligibility || (preferences.showsRestrictedRanking && session.user != nil)
+      else { return }
+      await model.loadMore(feed, session: session, usesAccount: usesAccount, beforeAppend: { newItems in
+        guard !Task.isCancelled, searchPaging.scope == token, session.revision == expected.session,
+              preferences.filterRevision == policy, preferences.imageRoute == route,
+              !requiresEligibility || (preferences.showsRestrictedRanking && session.user != nil),
+              let works = newItems as? [Artwork] else { return }
+        let local: Set<Int64> = requiresEligibility ? [] : Set(
+          downloads.downloads.lazy.filter { $0.status == .complete }.map(\.id))
+        searchPaging.covers.prepare(works, lane: lane, client: session.client,
+                                   route: route, square: square, downloaded: local)
+      }, using: loadPage)
     }
   }
 
   private func refresh(automatic: Bool = false) async {
+    if !automatic, usesSearchRunway {
+      searchPaging.cancel()
+      searchPaging.resetRunway()
+    }
     let notice = retainedModel != nil ? interaction : nil
     if let notice, !automatic {
       guard notice.feedback != .refreshing, !model.isLoading else { return }

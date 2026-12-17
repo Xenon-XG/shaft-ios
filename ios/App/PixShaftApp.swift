@@ -235,6 +235,7 @@ struct EligibleArtworkFeed<Header: View>: View {
       PagedFeedView(
         feed: source, emptyMessage: emptyMessage, contentRevision: ruleRevision,
         partialEmptyMessage: ratedSearch ? "这几页没有符合筛选的作品，可继续查看后续结果。" : nil,
+        searchPagingLane: ratedSearch ? .eligible : nil,
         header: header,
         loadPage: { source, cursor, access in
           guard preferences.showsRestrictedRanking, session.revision == revision,
@@ -420,6 +421,7 @@ private struct EligibleArtworkDetail: View {
 }
 
 private struct EligibleArtworkImage: View {
+  @Environment(\.searchCoverWarmup) private var searchWarmup
   @Environment(SessionStore.self) private var session
   @Environment(AppPreferences.self) private var preferences
   let url: URL?
@@ -467,33 +469,22 @@ private struct EligibleArtworkImage: View {
         if allowed, loadedURL == url, image != nil { return }
         loadedURL = nil
         image = nil
-        guard allowed, let url, let bytes = try? await session.client.image(at: url, route: .official),
-              allowed, !Task.isCancelled else { return }
+        guard allowed, !Task.isCancelled, let url else { return }
         let size = fitsImage ? 1800 : 840
-        let decoder = Task.detached(priority: .userInitiated) { Self.decode(bytes, size: size) }
-        let bitmap = await withTaskCancellationHandler { await decoder.value } onCancel: { decoder.cancel() }
-        guard allowed, !Task.isCancelled, let bitmap else { return }
+        var prepared: UIImage?
+        if galleryArtworkID != nil, let searchWarmup {
+          prepared = await searchWarmup.image(at: url, size: size, route: .official, lane: .eligible)
+        }
+        guard allowed, !Task.isCancelled else { return }
+        if prepared == nil {
+          prepared = await SearchCoverWarmup.protectedImage(at: url, size: size, client: session.client)
+        }
+        guard allowed, !Task.isCancelled, let prepared else { return }
         withAnimation(fitsImage && !reduceMotion ? .easeOut(duration: 0.22) : nil) {
           loadedURL = url
-          image = UIImage(cgImage: bitmap.image)
+          image = prepared
         }
       }
-  }
-
-  private struct Decoded: @unchecked Sendable { let image: CGImage }
-
-  private nonisolated static func decode(_ data: Data, size: Int) -> Decoded? {
-    // Never goes through the shared image cache or a proxy. This bitmap only
-    // exists in the current eligible cell/route, isolated by session and setting.
-    guard !Task.isCancelled, let source = CGImageSourceCreateWithData(
-      data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary
-    ), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: size,
-      kCGImageSourceShouldCacheImmediately: true,
-    ] as CFDictionary), !Task.isCancelled else { return nil }
-    return Decoded(image: image)
   }
 }
 

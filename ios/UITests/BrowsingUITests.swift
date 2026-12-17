@@ -1766,6 +1766,114 @@ final class BrowsingUITests: XCTestCase {
   }
 
   @MainActor
+  func testSearchWaterfallLoadsTheNextPageBeforeTheEnd() async throws {
+    try requireSearchRunway()
+    let app = searchRunwayApp()
+    try await exerciseSearchRunway(app, prefix: "33-ahead", gated: false)
+  }
+
+  @MainActor
+  func testSearchWaterfallFooterBaseline() async throws {
+    try requireSearchRunway()
+    let app = searchRunwayApp(extra: ["--search-runway-off"])
+    try await exerciseSearchRunway(app, prefix: "33-baseline", gated: false)
+  }
+
+  @MainActor
+  func testEligibleSearchWaterfallPrimesTheNextEligiblePage() async throws {
+    try requireSearchRunway()
+    let app = searchRunwayApp(extra: ["--search-runway-gated", "-showRestrictedRanking.v1", "YES"])
+    app.buttons["search.filters"].tap()
+    let rating = app.descendants(matching: .any).matching(identifier: "search.filters.rating").firstMatch
+    for _ in 0..<7 where !rating.isHittable { app.swipeUp() }
+    XCTAssertTrue(rating.isHittable)
+    rating.tap()
+    let choice = app.buttons["仅 R-18"]
+    XCTAssertTrue(choice.waitForExistence(timeout: 8))
+    choice.tap()
+    app.buttons["search.filters.apply"].tap()
+    try await exerciseSearchRunway(app, prefix: "33-eligible", gated: true)
+  }
+
+  @MainActor
+  func testLeavingSearchCancelsItsPendingNextPage() async throws {
+    try requireSearchRunway()
+    let app = searchRunwayApp(extra: ["--search-runway-stale"])
+    searchRunwaySubmit("coastal runway", in: app)
+    XCTAssertTrue(app.buttons["artwork-101"].waitForExistence(timeout: 12))
+    // Enter the runway, then return to the search header while the server
+    // keeps page 2 in flight. The outgoing query must not append later.
+    for _ in 0..<3 { fastSearchSwipe(app, from: 0.83, to: 0.27) }
+    let revise = app.buttons["search.editQuery"]
+    for _ in 0..<5 where !revise.isHittable { fastSearchSwipe(app, from: 0.27, to: 0.83) }
+    XCTAssertTrue(revise.isHittable)
+    revise.tap()
+    let clear = app.buttons["search.clearDraft"]
+    XCTAssertTrue(clear.waitForExistence(timeout: 8))
+    clear.tap()
+    searchRunwaySubmit("quiet shelf", in: app)
+    let new = app.buttons["artwork-301"]
+    XCTAssertTrue(new.waitForExistence(timeout: 12))
+    XCTAssertFalse(app.buttons["artwork-201"].exists)
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertEqual(app.staticTexts["search.committedQuery"].label, "quiet shelf")
+    capture("33-stale-query-kept-out", app)
+  }
+
+  private func requireSearchRunway() throws {
+    guard ProcessInfo.processInfo.environment["EXPECT_SEARCH_RUNWAY"] == "1" else {
+      throw XCTSkip("Requires the offline Search tap, delayed cursor and thumbnail fixture.")
+    }
+  }
+
+  @MainActor
+  private func searchRunwayApp(extra: [String] = []) -> XCUIApplication {
+    let app = launch(["--gallery-search-runway"] + extra)
+    let tab = app.tabBars.buttons["搜索"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 12))
+    tab.tap()
+    return app
+  }
+
+  @MainActor
+  private func searchRunwaySubmit(_ word: String, in app: XCUIApplication) {
+    let field = app.textFields["search.query"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap()
+    field.typeText(word + "\n")
+    XCTAssertTrue(app.staticTexts["search.committedQuery"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor
+  private func fastSearchSwipe(_ app: XCUIApplication, from: CGFloat, to: CGFloat) {
+    // The center gutter doesn't start a long press on an artwork control.
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to))
+    start.press(forDuration: 0.04, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.055)
+  }
+
+  @MainActor
+  private func exerciseSearchRunway(_ app: XCUIApplication, prefix: String, gated: Bool) async throws {
+    let card = gated ? "eligible.artwork." : "artwork-"
+    searchRunwaySubmit("scenic runway", in: app)
+    XCTAssertTrue(app.buttons[card + "101"].waitForExistence(timeout: 12))
+    if gated { XCTAssertFalse(app.buttons["artwork-101"].exists) }
+    capture(prefix + "-first", app)
+    let next = app.buttons[card + "201"]
+    for _ in 0..<8 {
+      if next.exists && next.isHittable { break }
+      fastSearchSwipe(app, from: 0.83, to: 0.25)
+    }
+    XCTAssertTrue(next.waitForExistence(timeout: 12), "Must append a unique second page via a real scroll")
+    // If the natural deceleration went a little further, scroll back to the seam.
+    for _ in 0..<2 where !next.isHittable { fastSearchSwipe(app, from: 0.26, to: 0.63) }
+    XCTAssertTrue(next.isHittable)
+    try await Task.sleep(for: .milliseconds(1550))
+    XCTAssertFalse(app.buttons[card + "101"].isHittable, "Appending must not jump back to the first result")
+    capture(prefix + "-seam", app)
+  }
+
+  @MainActor
   func testRatedWaterfallReusesDecodedReadingMotionAndNativeZoom() async throws {
     let app = launch(["--gallery-rated-motion", "-showRestrictedRanking.v1", "YES"])
     let rank = app.tabBars.buttons["R-18"]

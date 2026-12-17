@@ -35,6 +35,7 @@ final class ArtworkImageCache {
       if let request, !Task.isCancelled { thumbnails.removeCachedResponse(for: request) }
       throw error
     }
+    try Task.checkCancellation()
     cache.setObject(image, forKey: key, cost: image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0)
     if let request, cached == nil, data.count <= 512 * 1024 {
       let response = URLResponse(
@@ -94,6 +95,150 @@ final class ArtworkImageCache {
 
   // CGImage is immutable and the decoder transfers ownership to the UI.
   private struct DecodedImage: @unchecked Sendable { let image: CGImage }
+}
+
+/// A bounded speculative deck shared by this search result page and its cells.
+/// A visible card joins its exact running read rather than starting it again.
+/// Limit speculative concurrency and let visible cards bypass unstarted slots.
+@MainActor
+final class SearchCoverWarmup {
+  enum Lane: Hashable { case ordinary, eligible }
+
+  private struct Key: Hashable {
+    let url: URL
+    let pixels: Int
+    let route: PixivImageRoute
+    let lane: Lane
+  }
+
+  private struct Entry {
+    let key: Key
+    let artworkID: Int64
+  }
+
+  private var wave = UUID()
+  private var queued: [Entry] = []
+  private var running: [Key: Task<UIImage?, Never>] = [:]
+  private var ready: [Key: UIImage] = [:]
+  private var client: PixivClient?
+
+  func discard() {
+    wave = UUID()
+    queued.removeAll()
+    for read in running.values { read.cancel() }
+    running.removeAll()
+    ready.removeAll()
+    client = nil
+  }
+
+  func prepare(_ works: [Artwork], lane: Lane, client: PixivClient,
+               route: PixivImageRoute, square: Bool, downloaded: Set<Int64>) {
+    guard !works.isEmpty else { return }
+    // Only warm the beginning of one newly received page, not every row.
+    // Keep active work until its subscribers settle; at most 3 reads/resource
+    // decodes are speculative and at most 7 candidates can wait behind them.
+    var keys = Set<Key>()
+    var next: [Entry] = []
+    let pixels = lane == .eligible ? 840 : square ? 480 : 760
+    for work in works.prefix(12) {
+      guard lane == .eligible || !downloaded.contains(work.id),
+            let url = square ? work.thumbnail : work.uncroppedThumbnail ?? work.thumbnail
+      else { continue }
+      let key = Key(url: url, pixels: pixels, route: lane == .eligible ? .official : route, lane: lane)
+      guard keys.insert(key).inserted else { continue }
+      if running[key] == nil, ready[key] == nil {
+        next.append(.init(key: key, artworkID: work.id))
+      }
+      if keys.count == 7 { break }
+    }
+    ready = ready.filter { keys.contains($0.key) }
+    queued = next
+    self.client = client
+    pump()
+  }
+
+  /// Nil means this card follows its ordinary on-screen loader. A waiting
+  /// speculative read is removed if a visible card overtakes the queue.
+  func image(at url: URL, size: Int, route: PixivImageRoute, lane: Lane) async -> UIImage? {
+    let key = Key(url: url, pixels: size, route: route, lane: lane)
+    if let image = ready[key] { return image }
+    if let read = running[key] {
+      let receipt = wave
+      let image = await read.value
+      return receipt == wave && !Task.isCancelled ? image : nil
+    }
+    queued.removeAll { $0.key == key }
+    return nil
+  }
+
+  private func pump() {
+    guard let client else { return }
+    while running.count < 3, !queued.isEmpty {
+      let entry = queued.removeFirst()
+      let key = entry.key
+      let receipt = wave
+      running[key] = Task(priority: .utility) { @MainActor [weak self] in
+        guard !Task.isCancelled else { return nil }
+        #if DEBUG && targetEnvironment(simulator)
+        if GalleryMotionFixture.searchRunway { GalleryMotionFixture.note("searchWarmStart", id: entry.artworkID) }
+        #endif
+        let image: UIImage?
+        if key.lane == .eligible {
+          image = await Self.protectedImage(at: key.url, size: key.pixels, client: client, priority: .utility)
+        } else {
+          image = try? await ArtworkImageCache.shared.image(
+            at: key.url, size: key.pixels, client: client, route: key.route, cacheThumbnail: true)
+        }
+        guard let self, self.wave == receipt, !Task.isCancelled else { return nil }
+        self.running[key] = nil
+        // Eligible covers exist only in the active page's memory, and are
+        // never passed to the shared cache or a proxy.
+        if let image, self.ready.count < 7 { self.ready[key] = image }
+        #if DEBUG && targetEnvironment(simulator)
+        if GalleryMotionFixture.searchRunway, image != nil {
+          GalleryMotionFixture.note("searchWarmReady", id: entry.artworkID)
+        }
+        #endif
+        self.pump()
+        return image
+      }
+    }
+  }
+
+  static func protectedImage(at url: URL, size: Int, client: PixivClient,
+                             priority: TaskPriority = .userInitiated) async -> UIImage? {
+    guard !Task.isCancelled, let bytes = try? await client.image(at: url, route: .official),
+          !Task.isCancelled else { return nil }
+    let decoder = Task.detached(priority: priority) { decode(bytes, size: size) }
+    let bitmap = await withTaskCancellationHandler { await decoder.value } onCancel: { decoder.cancel() }
+    guard !Task.isCancelled, let bitmap else { return nil }
+    return UIImage(cgImage: bitmap.image)
+  }
+
+  private struct Decoded: @unchecked Sendable { let image: CGImage }
+
+  private nonisolated static func decode(_ data: Data, size: Int) -> Decoded? {
+    guard !Task.isCancelled, let source = CGImageSourceCreateWithData(
+      data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary
+    ), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: size,
+      kCGImageSourceShouldCacheImmediately: true,
+    ] as CFDictionary), !Task.isCancelled else { return nil }
+    return Decoded(image: image)
+  }
+}
+
+private struct SearchWarmupKey: EnvironmentKey {
+  static let defaultValue: SearchCoverWarmup? = nil
+}
+
+extension EnvironmentValues {
+  var searchCoverWarmup: SearchCoverWarmup? {
+    get { self[SearchWarmupKey.self] }
+    set { self[SearchWarmupKey.self] = newValue }
+  }
 }
 
 /// A manual Home refresh is a change of pictures, not a change from pictures
@@ -292,6 +437,7 @@ extension EnvironmentValues {
 }
 
 struct PixivImage: View {
+  @Environment(\.searchCoverWarmup) private var searchWarmup
   @Environment(SessionStore.self) private var session
   @Environment(AppPreferences.self) private var preferences
   @Environment(DownloadStore.self) private var downloads
@@ -447,6 +593,12 @@ struct PixivImage: View {
         settleUnavailableSurface()
         return
       }
+      if galleryArtworkID != nil, cacheThumbnail, let searchWarmup,
+         let prepared = await searchWarmup.image(at: url, size: maxPixels, route: key.route, lane: .ordinary) {
+        accept(prepared)
+        return
+      }
+      guard !Task.isCancelled, request == loadReceipt else { return }
       do {
         let loaded = try await ArtworkImageCache.shared.image(
           at: url, size: maxPixels, client: session.client, route: preferences.imageRoute, cacheThumbnail: cacheThumbnail
@@ -523,7 +675,14 @@ private struct GalleryBitmap: View {
         if frame.minY < viewport.minY - 2 { return column * 2 }
         if frame.maxY > viewport.maxY + 2 { return column * 3 }
         return column
-      } action: { side = $0 }
+      } action: { measured in
+        side = measured
+        #if DEBUG && targetEnvironment(simulator)
+        if GalleryMotionFixture.searchRunway, measured != 0 {
+          GalleryMotionFixture.note("searchVisible", id: id)
+        }
+        #endif
+      }
     // Geometry is the only writer. While a detail or another tab covers
     // this page, its measured side stays valid: an equal rectangle will
     // not emit another change on return. Plane handles real detachments.

@@ -215,7 +215,8 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
   }
 
   func loadMore(
-    _ feed: Source, session: SessionStore, usesAccount: Bool, using loader: Loader
+    _ feed: Source, session: SessionStore, usesAccount: Bool,
+    beforeAppend: @MainActor ([Item]) -> Void = { _ in }, using loader: Loader
   ) async {
     guard !isLoading, !isLoadingMore, let cursor, let revision = currentSession,
       currentFeed == feed, revision == session.revision
@@ -232,7 +233,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       try Task.checkCancellation()
       guard requestID == id, session.revision == revision else { return }
       seenCursors.insert(cursor)
-      merge(batch, replacing: false)
+      merge(batch, replacing: false, beforeAppend: beforeAppend)
     } catch {
       guard requestID == id, session.revision == revision, !Task.isCancelled else { return }
       pagingError = error.localizedDescription
@@ -324,7 +325,8 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
     return try await operation(nil)
   }
 
-  private func merge(_ batch: FeedBatch<Item>, replacing: Bool) {
+  private func merge(_ batch: FeedBatch<Item>, replacing: Bool,
+                     beforeAppend: @MainActor ([Item]) -> Void = { _ in }) {
     let previous = Set(items.map(\.id))
     var ids = replacing ? Set<Item.ID>() : previous
     let newItems = batch.items.filter { ids.insert($0.id).inserted }
@@ -338,6 +340,7 @@ final class FeedModel<Source: Hashable, Item: Identifiable & Sendable> {
       resetRelated()
       items = newItems
     } else {
+      beforeAppend(newItems)
       items.append(contentsOf: newItems)
     }
     cursor = batch.next.flatMap { seenCursors.contains($0) ? nil : $0 }
